@@ -113,8 +113,8 @@ def test_registry_contains_all_vendors():
     names = set(REGISTRY) if REGISTRY else set()
     build_parsers(Context())
     names = set(REGISTRY)
-    assert {"paloalto", "fortinet", "cisco", "checkpoint", "juniper", "pfsense", "iptables", "cef", "leef",
-            "kv"} <= names
+    assert {"paloalto", "fortinet", "cisco", "checkpoint", "juniper", "nsx", "pfsense", "iptables", "azure", "cef",
+            "leef", "kv"} <= names
 
 
 def test_paloalto_csv():
@@ -277,6 +277,40 @@ def test_juniper_rt_flow():
     assert bsd_sd["protocol"] == "udp" and bsd_sd["bytes"] == 200
     recs, _ = run_fixture("juniper.log", count_session_start=True)
     assert len(recs) == 6
+
+
+def test_nsx_dfw_packet_logs():
+    recs, p = run_fixture("nsx.log")
+    assert len(recs) == 4  # match PASS and NAT skipped; TERM counts the session
+    term = find(recs, src_ip="10.10.0.11")
+    assert (term["action"], term["rule"], term["device"], term["dst_port"]) == ("allow", "3001", "esx-dc1-01", 8080)
+    assert term["bytes"] == 10500 and term["packets"] == 22 and term["timestamp"].startswith("2026-12-19T10:07:05")
+    drop = find(recs, src_ip="172.16.10.10")
+    assert drop["action"] == "deny" and drop["rule"] == "3006" and drop["dst_port"] == 5432
+    icmp = find(recs, src_ip="198.51.100.7")
+    assert icmp["protocol"] == "icmp" and icmp["action"] == "deny" and icmp["rule"] == "2" and icmp.get("dst_port") is None
+    dns = find(recs, src_ip="10.10.4.5")
+    assert dns["protocol"] == "udp" and dns["rule"] == "2001" and dns["bytes"] == 200
+    recs, _ = run_fixture("nsx.log", count_session_start=True)
+    assert len(recs) == 5
+
+
+def test_azure_firewall_logs():
+    recs, p = run_fixture("azure_firewall.log")
+    assert len(recs) == 7  # application rule to an FQDN skipped
+    assert {r["device"] for r in recs} == {"azfw-hub"}
+    legacy = find(recs, src_ip="10.10.0.12")
+    assert (legacy["action"], legacy["rule"], legacy["dst_port"]) == ("allow", "allow-app-to-db", 5432)
+    assert legacy["timestamp"].startswith("2026-12-19T10:08:00")
+    assert find(recs, src_ip="111.35.136.173")["action"] == "deny"
+    dnat = find(recs, src_ip="203.0.113.9")
+    assert dnat["dst_ip"] == "172.16.10.10" and dnat["action"] == "allow"  # translated destination
+    assert find(recs, src_ip="10.30.0.17")["protocol"] == "icmp"
+    rs = find(recs, src_ip="10.10.4.6")  # resource-specific record inside an Event Hub batch
+    assert (rs["protocol"], rs["dst_port"], rs["rule"]) == ("udp", 53, "allow-dns")
+    assert find(recs, src_ip="203.0.113.10")["dst_ip"] == "172.16.10.10"
+    la = find(recs, src_ip="172.16.10.11")  # flat Log Analytics row
+    assert la["action"] == "deny" and la["rule"] == "deny-dmz-to-db"
 
 
 def test_cef_and_leef():
@@ -468,8 +502,8 @@ def test_dry_run_and_exit_codes(tmp_path, capsys):
     assert cli_main([str(FIX / "*.log"), "--dry-run", "--mapping", str(FIX / "mapping.json")]) == 0
     stats = json.loads(capsys.readouterr().out)
     assert stats["records"] > 40
-    for name in ("paloalto", "fortinet", "cisco", "checkpoint", "juniper", "pfsense", "iptables", "cef", "leef",
-                 "kv"):
+    for name in ("paloalto", "fortinet", "cisco", "checkpoint", "juniper", "nsx", "pfsense", "iptables", "azure",
+                 "cef", "leef", "kv"):
         assert stats["parsers"][name]["matched"] > 0, name
     assert cli_main([str(tmp_path / "missing*.log"), "-q"]) == 4
     assert cli_main([str(FIX / "paloalto.log"), "--format", "nope", "-q"]) == 2

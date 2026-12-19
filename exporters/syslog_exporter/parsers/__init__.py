@@ -8,7 +8,8 @@ import os
 
 from .base import REGISTRY, Context, Parser, build_parsers, make_record, register  # noqa: F401
 
-BUILTIN = ("paloalto", "fortinet", "cisco", "checkpoint", "juniper", "pfsense", "iptables", "cef", "generic")
+BUILTIN = ("paloalto", "fortinet", "cisco", "checkpoint", "juniper", "nsx", "pfsense", "iptables", "azure", "cef",
+           "generic")
 
 
 def load_all() -> None:

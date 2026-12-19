@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 from pathlib import Path
 
 import pytest
@@ -32,6 +33,8 @@ def labels(rule):
 @pytest.mark.parametrize("name,vendor", [
     ("paloalto_set.txt", "paloalto"), ("paloalto.xml", "paloalto"), ("fortigate.conf", "fortigate"),
     ("cisco_asa.txt", "asa"), ("iptables.rules", "iptables"), ("nftables.nft", "nftables"),
+    ("mellanox_onyx.txt", "mellanox"), ("cumulus_nvue.txt", "mellanox"), ("cumulus_acltool.rules", "mellanox"),
+    ("nsx_policy.json", "nsx"), ("azure_firewall_policy.json", "azure"),
 ])
 def test_detect_vendor(name, vendor):
     assert detect_vendor(fixture(name)) == vendor
@@ -334,7 +337,9 @@ def test_paloalto_fixture_on_sample_shows_every_finding(sample_flows):
     assert 0.95 < s["coverage"] < 1.0 and s["used"] >= 15 and s["disabled"] == 1
 
 
-@pytest.mark.parametrize("name", ["paloalto.xml", "fortigate.conf", "cisco_asa.txt", "iptables.rules", "nftables.nft"])
+@pytest.mark.parametrize("name", ["paloalto.xml", "fortigate.conf", "cisco_asa.txt", "iptables.rules", "nftables.nft",
+                                  "mellanox_onyx.txt", "cumulus_nvue.txt", "nsx_policy.json",
+                                  "azure_firewall_policy.json"])
 def test_every_fixture_analyses_sample(sample_flows, name):
     p = parse_ruleset(fixture(name))
     res = analyze(p.rules, sample_flows)
@@ -349,6 +354,164 @@ def test_fortigate_fixture_findings(sample_flows):
     assert "allow-servers-high-ports" in broad
     assert "allow-db-replication" not in {u["name"] for u in res["unused"]}  # disabled
     assert any(s["name"] == "block-direct-db-admin" and s["kind"] == "conflicting" for s in res["shadowed"])
+
+
+# --------------------------------------------------------------------------- NVIDIA / Mellanox
+def test_mellanox_onyx():
+    p = parse_ruleset(fixture("mellanox_onyx.txt"))
+    assert p.vendor == "mellanox" and p.device == "sw-db-tor-01" and p.meta["platform"] == "onyx"
+    assert [r.name for r in p.rules][:3] == ["DB-IN#10", "DB-IN#20", "DB-IN#30"] and len(p.rules) == 11
+    r = by_name(p, "DB-IN#10")
+    assert r.src == ["10.10.0.0/23"] and r.dst == ["10.10.4.0/24"] and labels(r) == ["tcp/5432"]
+    assert r.src_zones == ["vlan 40"] and r.rule_id == "10" and r.line == 15
+    assert labels(by_name(p, "DB-IN#30")) == ["tcp/1024-65535"]
+    assert by_name(p, "DB-IN#50").dst == ["10.30.0.0/24"] and labels(by_name(p, "DB-IN#50")) == ["udp/53"]
+    assert by_name(p, "DB-IN#60").action == "deny" and labels(by_name(p, "DB-IN#60")) == ["tcp"]
+    assert labels(by_name(p, "DB-IN#80")) == ["icmp"] and by_name(p, "DB-IN#80").src == ["10.30.0.16/29"]
+    assert by_name(p, "DB-IN#90").service_any and by_name(p, "MGMT-OOB#20").src_zones == []
+    assert any("telnetz" in w for w in p.warnings) and any("L2-FILTER" in w for w in p.warnings)
+    assert any("MGMT-OOB" in w and "not bound" in w for w in p.warnings)
+
+
+def test_mellanox_onyx_context_mode():
+    text = ("hostname sw1\nipv4 access-list WEB\n   seq-number 20 deny ip any any\n   seq-number 10 permit tcp-udp "
+            "10.0.0.0/24 any dest-port 53\n   permit tcp any 10.0.1.5 mask 255.255.255.255 eq-destination 443\nexit\n"
+            "interface ethernet 1/3\n   ipv4 port access-group WEB\nexit\n")
+    p = parse_ruleset(text, vendor="onyx")
+    assert [r.name for r in p.rules] == ["WEB#10", "WEB#20", "WEB#30"]
+    assert labels(p.rules[0]) == ["tcp/53", "udp/53"] and p.rules[0].src_zones == ["ethernet 1/3"]
+    assert p.rules[2].dst == ["10.0.1.5/32"] and labels(p.rules[2]) == ["tcp/443"]
+
+
+def test_cumulus_nvue_commands_and_json():
+    p = parse_ruleset(fixture("cumulus_nvue.txt"))
+    assert p.device == "leaf-app-01" and p.meta["platform"] == "cumulus-nvue"
+    r = by_name(p, "APP-IN#10")
+    assert r.src == ["10.10.0.0/23"] and r.dst == ["10.20.0.0/24"] and labels(r) == ["tcp/8080", "tcp/9092"]
+    assert r.src_zones == ["swp1", "swp2"]
+    assert by_name(p, "APP-IN#20").action == "deny" and labels(by_name(p, "APP-IN#30")) == ["udp/53"]
+    assert by_name(p, "APP-IN#40").service_any
+    doc = {"set": {"system": {"hostname": "leaf-2"},
+                   "acl": {"A": {"type": "ipv4", "rule": {"5": {"match": {"ip": {
+                       "source-ip": "10.1.0.0/16", "protocol": "tcp", "tcp": {"dest-port": {"22": {}, "443": {}}}}},
+                       "action": {"deny": {}}}}}},
+                   "interface": {"swp9": {"acl": {"A": {"inbound": {}}}}}}}
+    j = parse_ruleset(json.dumps([{"header": {}}, doc]))
+    assert j.vendor == "mellanox" and j.device == "leaf-2"
+    assert j.rules[0].action == "deny" and labels(j.rules[0]) == ["tcp/22", "tcp/443"]
+    assert j.rules[0].src_zones == ["swp9"]
+
+
+def test_cumulus_acltool():
+    p = parse_ruleset(fixture("cumulus_acltool.rules"))
+    assert p.vendor == "mellanox" and p.meta["platform"] == "cumulus-acltool"
+    r = by_name(p, "FORWARD#1")
+    assert r.src_zones == ["swp1:swp4"] and labels(r) == ["tcp/5432"] and r.line == 5
+    assert by_name(p, "FORWARD#2").action == "deny"
+    assert any("ebtables" in w for w in p.warnings)
+
+
+# --------------------------------------------------------------------------- VMware NSX
+def test_nsx_policy_api():
+    p = parse_ruleset(fixture("nsx_policy.json"))
+    assert p.vendor == "nsx" and len(p.rules) == 11
+    # category order: Emergency before Infrastructure before Application; default rule last
+    assert [r.name for r in p.rules][:3] == ["quarantine", "allow-dns-ntp", "allow-monitoring"]
+    assert p.rules[-1].name == "Default Layer3 Rule" and p.rules[-1].action == "deny"
+    assert {r.group for r in p.rules} == {"DFW"}
+    dns = by_name(p, "allow-dns-ntp")
+    assert dns.rule_id == "2001" and dns.dst == ["10.30.0.8/29", "10.30.0.16/29"]  # nested group
+    assert labels(dns) == ["udp/53", "udp/123"]  # predefined services by path
+    shop = by_name(p, "allow-shop-to-app")
+    assert shop.src == ["10.10.0.10/31", "10.10.0.12/30"] and shop.src_names == ["web-shop"]
+    assert labels(shop) == ["tcp/8080", "tcp/8443", "tcp/443"] and "applied to App tier" in shop.comment
+    assert labels(by_name(p, "allow-app-to-db")) == ["tcp/5432", "tcp/1433", "tcp/3306"]  # nested service
+    kafka = by_name(p, "allow-app-to-kafka")
+    assert kafka.dst_unresolved == ["Kafka brokers"]  # tag-based membership
+    assert labels(by_name(p, "allow-app-high-ports")) == ["tcp/1024-65535"]  # inline service entry
+    assert by_name(p, "old-backup").enabled is False
+    assert by_name(p, "allow-web-not-db").dst_negate
+    assert by_name(p, "quarantine").src == ["203.0.113.0/24"]  # IP literal in source_groups
+    assert by_name(p, "allow-dns-ntp").aliases() == {"allow-dns-ntp", "2001"}
+
+
+def test_nsx_concatenated_documents_and_gateway():
+    groups = {"results": [{"resource_type": "Group", "id": "g1", "path": "/infra/domains/default/groups/g1",
+                           "expression": [{"resource_type": "IPAddressExpression", "ip_addresses": ["10.0.0.0/24"]}]}]}
+    gw = {"resource_type": "GatewayPolicy", "id": "gw", "category": "LocalGatewayRules", "rules": [
+        {"resource_type": "Rule", "id": "r1", "rule_id": 5001, "source_groups": ["/infra/domains/default/groups/g1"],
+         "destination_groups": ["ANY"], "services": ["/infra/services/SSH"], "action": "REJECT"}]}
+    dfw = {"resource_type": "SecurityPolicy", "id": "p", "rules": [
+        {"resource_type": "Rule", "id": "r2", "rule_id": 4001, "source_groups": ["ANY"], "destination_groups": ["ANY"],
+         "services": ["/infra/services/custom-missing"], "action": "JUMP_TO_APPLICATION"},
+        {"resource_type": "Rule", "id": "r3", "source_groups": ["/infra/domains/default/groups/missing"],
+         "destination_groups": ["ANY"], "action": "DROP", "sequence_number": 9}]}
+    p = parse_ruleset(json.dumps(groups) + "\n" + json.dumps(gw) + "\n" + json.dumps(dfw))
+    assert p.vendor == "nsx" and [r.name for r in p.rules] == ["r2", "r3", "r1"]
+    assert p.rules[1].src_unresolved == ["missing"]  # group not in the export
+    assert p.rules[0].group == "DFW" and p.rules[0].action == "other"
+    assert p.rules[0].service_unresolved == ["custom-missing"]
+    assert p.rules[2].group == "Gateway" and p.rules[2].action == "deny" and p.rules[2].src == ["10.0.0.0/24"]
+    assert labels(p.rules[2]) == ["tcp/22"]
+
+
+# --------------------------------------------------------------------------- Azure Firewall
+def test_azure_firewall_policy_arm():
+    p = parse_ruleset(fixture("azure_firewall_policy.json"))
+    assert p.vendor == "azure" and p.device == "fwpol-hub" and {r.group for r in p.rules} == {"fwpol-hub"}
+    # DNAT first, then network rules (parent policy first, then RCG / RC priority), application rules last
+    assert [r.name for r in p.rules] == ["dnat-https-to-lb", "allow-dns", "allow-ntp-out", "deny-dmz-to-db",
+                                         "allow-app-to-db", "allow-app-high-ports", "allow-backup-to-storage",
+                                         "allow-updates"]
+    dnat = by_name(p, "dnat-https-to-lb")
+    assert dnat.dst == ["172.16.10.10/32"] and labels(dnat) == ["tcp/443"] and dnat.action == "allow"
+    assert by_name(p, "allow-dns").comment == "inherited from fwpol-base"
+    db = by_name(p, "allow-app-to-db")
+    assert db.src == ["10.10.0.0/23", "10.20.0.0/24"] and db.dst == ["10.10.4.0/24"]  # IP groups resolved
+    assert db.src_names == ["ipgroup:ipg-app-tier"] and db.rule_id == "AppRules/app-to-data/allow-app-to-db"
+    assert labels(db) == ["tcp/5432", "tcp/1433", "tcp/3306"]
+    assert by_name(p, "deny-dmz-to-db").action == "deny" and by_name(p, "deny-dmz-to-db").service_any
+    assert labels(by_name(p, "allow-app-high-ports")) == ["tcp/1024-65535", "udp/1024-65535"]
+    assert by_name(p, "allow-backup-to-storage").dst_unresolved == ["Storage.WestEurope"]
+    upd = by_name(p, "allow-updates")
+    assert upd.dst_unresolved == ["fqdn:*.ubuntu.com", "fqdntag:WindowsUpdate"] and labels(upd) == ["tcp/443"]
+    assert p.meta["policies"] == {"fwpol-hub": "deny"}
+
+
+def test_azure_cli_and_classic():
+    rcgs = [{"id": "/subscriptions/x/resourceGroups/rg/providers/Microsoft.Network/firewallPolicies/pol1/"
+                   "ruleCollectionGroups/DefaultNetworkRuleCollectionGroup",
+             "name": "DefaultNetworkRuleCollectionGroup", "priority": 200, "ruleCollections": [
+                 {"ruleCollectionType": "FirewallPolicyFilterRuleCollection", "name": "rc", "priority": 100,
+                  "action": {"type": "Allow"}, "rules": [
+                      {"ruleType": "NetworkRule", "name": "r1", "ipProtocols": ["TCP"], "sourceAddresses": ["10.0.0.0/24"],
+                       "destinationIpGroups": ["/subscriptions/x/resourceGroups/rg/providers/Microsoft.Network/ipGroups/ipg1"],
+                       "destinationPorts": ["22"]}]}]}]
+    ipg = [{"id": "/subscriptions/x/resourceGroups/rg/providers/Microsoft.Network/ipGroups/ipg1", "name": "ipg1",
+            "ipAddresses": ["10.9.0.1", "10.9.0.2"]}]
+    p = parse_ruleset(json.dumps(rcgs) + json.dumps(ipg))
+    assert p.vendor == "azure" and p.device == "pol1"
+    assert p.rules[0].dst == ["10.9.0.1/32", "10.9.0.2/32"] and labels(p.rules[0]) == ["tcp/22"]
+
+    classic = {"name": "azfw-classic", "type": "Microsoft.Network/azureFirewalls", "properties": {
+        "networkRuleCollections": [{"name": "net", "properties": {"priority": 100, "action": {"type": "Deny"}, "rules": [
+            {"name": "deny-telnet", "protocols": ["TCP"], "sourceAddresses": ["*"], "destinationAddresses": ["*"],
+             "destinationPorts": ["23"]}]}}],
+        "applicationRuleCollections": [{"name": "app", "properties": {"priority": 100, "action": {"type": "Allow"},
+                                        "rules": [{"name": "web", "protocols": [{"protocolType": "Http", "port": 80}],
+                                                   "sourceAddresses": ["10.0.0.0/8"], "targetFqdns": ["example.org"]}]}}],
+        "natRuleCollections": []}}
+    c = parse_ruleset(json.dumps(classic), vendor="azure-firewall")
+    assert [r.name for r in c.rules] == ["deny-telnet", "web"] and c.rules[0].action == "deny"
+    assert labels(c.rules[1]) == ["tcp/80"] and c.rules[1].dst_unresolved == ["fqdn:example.org"]
+
+
+def test_json_vendor_errors():
+    with pytest.raises(RulesetError):
+        parse_ruleset("not json", vendor="nsx")
+    with pytest.raises(RulesetError):
+        parse_ruleset('{"hello": 1}')
+    assert parse_ruleset('{"hello": 1}', vendor="azure").rules == []
 
 
 # --------------------------------------------------------------------------- API
@@ -433,3 +596,24 @@ def test_csv_formula_injection_neutralised(client):
     client.post(f"{API}/{rs['id']}/analyze")
     body = client.get(f"{API}/{rs['id']}/analysis.csv").text
     assert "'=HYPERLINK(1)" in body
+
+
+@pytest.mark.parametrize("name,vendor,count", [("nsx_policy.json", "nsx", 11), ("azure_firewall_policy.json", "azure", 8),
+                                               ("mellanox_onyx.txt", "mellanox", 11)])
+def test_api_import_new_vendors(client, name, vendor, count):
+    rs = _import(client, name)
+    assert rs["vendor"] == vendor and rs["rule_count"] == count
+    res = client.post(f"{API}/{rs['id']}/analyze").json()
+    assert res["summary"]["rules"] == count
+
+
+def test_nsx_logged_rule_id_counts_hits():
+    """dfwpktlogs carry the numeric rule id: it must count as a hit of the named NSX rule."""
+    from datetime import datetime, timezone
+
+    p = parse_ruleset(fixture("nsx_policy.json"))
+    flow = {"src_ip": "10.10.0.11", "dst_ip": "10.20.0.5", "protocol": "tcp", "dst_port": 8080, "action": "allow",
+            "connections": 3, "rule": "3001", "last_seen": datetime(2026, 12, 19, tzinfo=timezone.utc)}
+    res = analyze(p.rules, [flow])
+    hits = {r["name"]: r["hits"]["connections"] for r in res["rules"] if r["hits"]["connections"]}
+    assert hits == {"allow-shop-to-app": 3}

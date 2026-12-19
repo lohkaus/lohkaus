@@ -1,0 +1,54 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {"comment": "SYNTHETIC Azure resource group ARM export (firewall policies, rule collection groups, IP groups) for tests and demos - not a real subscription."},
+  "parameters": {
+    "firewallPolicies_hub_name": {"defaultValue": "fwpol-hub", "type": "String"},
+    "firewallPolicies_base_name": {"defaultValue": "fwpol-base", "type": "String"},
+    "ipGroups_app_name": {"defaultValue": "ipg-app-tier", "type": "String"}
+  },
+  "resources": [
+    {"type": "Microsoft.Network/ipGroups", "apiVersion": "2023-09-01", "name": "[parameters('ipGroups_app_name')]",
+     "location": "westeurope", "properties": {"ipAddresses": ["10.10.0.0/23", "10.20.0.0/24"]}},
+    {"type": "Microsoft.Network/ipGroups", "apiVersion": "2023-09-01", "name": "ipg-db",
+     "location": "westeurope", "properties": {"ipAddresses": ["10.10.4.0/24"]}},
+    {"type": "Microsoft.Network/firewallPolicies", "apiVersion": "2023-09-01", "name": "[parameters('firewallPolicies_base_name')]",
+     "location": "westeurope", "properties": {"sku": {"tier": "Premium"}, "threatIntelMode": "Alert"}},
+    {"type": "Microsoft.Network/firewallPolicies", "apiVersion": "2023-09-01", "name": "[parameters('firewallPolicies_hub_name')]",
+     "location": "westeurope", "properties": {"sku": {"tier": "Premium"},
+       "basePolicy": {"id": "[resourceId('Microsoft.Network/firewallPolicies', parameters('firewallPolicies_base_name'))]"}}},
+    {"type": "Microsoft.Network/firewallPolicies/ruleCollectionGroups", "apiVersion": "2023-09-01",
+     "name": "[concat(parameters('firewallPolicies_base_name'), '/BaseRules')]",
+     "properties": {"priority": 300, "ruleCollections": [
+       {"ruleCollectionType": "FirewallPolicyFilterRuleCollection", "name": "infra", "priority": 100, "action": {"type": "Allow"},
+        "rules": [
+          {"ruleType": "NetworkRule", "name": "allow-dns", "ipProtocols": ["UDP"], "sourceAddresses": ["*"],
+           "destinationAddresses": ["10.30.0.8/29"], "destinationPorts": ["53"]},
+          {"ruleType": "NetworkRule", "name": "allow-ntp-out", "ipProtocols": ["UDP"], "sourceAddresses": ["10.30.0.8/29"],
+           "destinationAddresses": ["*"], "destinationPorts": ["123"]}]}]}},
+    {"type": "Microsoft.Network/firewallPolicies/ruleCollectionGroups", "apiVersion": "2023-09-01",
+     "name": "[concat(parameters('firewallPolicies_hub_name'), '/AppRules')]",
+     "properties": {"priority": 200, "ruleCollections": [
+       {"ruleCollectionType": "FirewallPolicyFilterRuleCollection", "name": "block-dmz", "priority": 100, "action": {"type": "Deny"},
+        "rules": [
+          {"ruleType": "NetworkRule", "name": "deny-dmz-to-db", "ipProtocols": ["Any"], "sourceAddresses": ["172.16.10.0/24"],
+           "destinationIpGroups": ["[resourceId('Microsoft.Network/ipGroups', 'ipg-db')]"], "destinationPorts": ["*"]}]},
+       {"ruleCollectionType": "FirewallPolicyFilterRuleCollection", "name": "app-to-data", "priority": 200, "action": {"type": "Allow"},
+        "rules": [
+          {"ruleType": "NetworkRule", "name": "allow-app-to-db", "ipProtocols": ["TCP"],
+           "sourceIpGroups": ["[resourceId('Microsoft.Network/ipGroups', parameters('ipGroups_app_name'))]"],
+           "destinationIpGroups": ["[resourceId('Microsoft.Network/ipGroups', 'ipg-db')]"], "destinationPorts": ["5432", "1433", "3306"]},
+          {"ruleType": "NetworkRule", "name": "allow-app-high-ports", "ipProtocols": ["TCP", "UDP"], "sourceAddresses": ["10.10.0.0/23"],
+           "destinationAddresses": ["10.20.0.0/24"], "destinationPorts": ["1024-65535"]},
+          {"ruleType": "NetworkRule", "name": "allow-backup-to-storage", "ipProtocols": ["TCP"], "sourceAddresses": ["10.10.4.0/24"],
+           "destinationAddresses": ["Storage.WestEurope"], "destinationPorts": ["443"]}]},
+       {"ruleCollectionType": "FirewallPolicyFilterRuleCollection", "name": "internet-out", "priority": 300, "action": {"type": "Allow"},
+        "rules": [
+          {"ruleType": "ApplicationRule", "name": "allow-updates", "protocols": [{"protocolType": "Https", "port": 443}],
+           "sourceAddresses": ["10.10.0.0/23"], "targetFqdns": ["*.ubuntu.com"], "fqdnTags": ["WindowsUpdate"]}]},
+       {"ruleCollectionType": "FirewallPolicyNatRuleCollection", "name": "inbound-web", "priority": 100, "action": {"type": "Dnat"},
+        "rules": [
+          {"ruleType": "NatRule", "name": "dnat-https-to-lb", "ipProtocols": ["TCP"], "sourceAddresses": ["*"],
+           "destinationAddresses": ["20.50.10.4"], "destinationPorts": ["443"], "translatedAddress": "172.16.10.10", "translatedPort": "443"}]}]}}
+  ]
+}

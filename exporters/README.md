@@ -75,7 +75,7 @@ The default subcommand is `read`, so `python3 -m syslog_exporter FILE ...` is th
 
 | option | meaning |
 |---|---|
-| `--format NAME[,NAME]` | use only these parsers, with no auto-detection (`paloalto`, `fortinet`, `cisco`, `checkpoint`, `juniper`, `pfsense`, `iptables`, `cef`, `leef`, `kv`) |
+| `--format NAME[,NAME]` | use only these parsers, with no auto-detection (`paloalto`, `fortinet`, `cisco`, `checkpoint`, `juniper`, `nsx`, `pfsense`, `iptables`, `azure`, `cef`, `leef`, `kv`) |
 | `--mapping FILE` | JSON/INI field mapping for the generic `kv`/CEF/LEEF parsers (see below) |
 | `--plugin FILE.py` | load an extra parser module |
 | `--count-session-start` (alias `--asa-count-built`) | count sessions on their start/built event instead of the end/teardown event |
@@ -130,8 +130,10 @@ action)` within one run (or one flush in follow/listen mode). For each group, `c
 | `cisco` | ASA / FTD `%ASA-`/`%FTD-` | 302014/302016 teardown (TCP/UDP, with bytes), 302021 (ICMP), 106001, 106006/7, 106015, 106023, 106100 denied (hit-cnt = connections), 710002/710003, FTD 430003 | Built messages (302013/15/20) are not counted. They only record the direction of each connection id, so a teardown can tell initiator from responder (inbound: first endpoint is the source; outbound: the second). If a teardown arrives without its built message, the side with the lower port is taken as the responder. With `--count-session-start`, built and 430002 are counted and teardown/430003 are skipped. Either way a connection is never counted twice. |
 | `checkpoint` | Log Exporter `[key:"value"; ...]` and LEA/legacy key=value | logs with src+dst | Keys: action (Accept → allow; Drop/Reject/Block → deny), src, dst, s_port, service (a port or a name), proto, origin (device), rule_name, inzone/outzone, time (epoch), client_* bytes and packets. CEF output is handled by the `cef` parser. |
 | `juniper` | SRX `RT_FLOW_SESSION_CLOSE` / `_DENY` (`_CREATE` with `--count-session-start`) | | Structured data (RFC 5424, or `[junos@...]` inside a BSD line) and the brief text form (`src/sport->dst/dport ... proto policy from-zone to-zone session-id pkts(bytes) pkts(bytes)`). |
+| `nsx` | VMware NSX distributed firewall packet logs (`dfwpktlogs`), NSX-V 6.x, NSX-T 3.x, NSX 4.x, with or without the `[nsx@6876 ...]` structured data | `TERM` (allowed session end, with packets and bytes) and `match DROP`/`REJECT` (`match PASS` with `--count-session-start`) | Fields: `INET`/`INET6`, `match` + action or `TERM`, `[ruleset/]rule-id`, direction, length, protocol (`TCP`, `UDP`, `ICMP`, `PROTO n`), `src[/port]->dst[/port]`, TERM counters `pkts/pkts bytes/bytes`. Rule = the numeric rule id, which the NSX ruleset import keeps as the rule id, so hits count per rule. Device = ESXi host from the syslog header. Enable logging on the DFW rules you want to see. |
 | `pfsense` | pfSense / OPNsense `filterlog` CSV, IPv4 and IPv6 | every line (one line = first packet of a state) | pass → allow; block/reject → deny. Rule = tracker id. Zone = interface. Bytes = IP length. |
 | `iptables` | Linux netfilter kernel log: iptables, nftables, UFW, firewalld (`IN= OUT= SRC= DST= PROTO= SPT= DPT=`) | every line (one packet) | The action is taken from the log prefix with regexes. User rules (`--iptables-action`, or the mapping's `iptables_actions`) are tried first, then `block\|drop\|deny\|reject\|refuse` → deny and `accept\|allow\|pass\|permit` → allow, else `--iptables-default-action`. Zones = IN/OUT interface. |
+| `azure` | Azure Firewall diagnostic logs as JSON lines (Storage account `PT1H.json` blobs, Event Hub messages with `records`, or a Log Analytics export): resource-specific `AZFWNetworkRule` / `AZFWNatRule` and legacy `AzureFirewallNetworkRule` / `AzureFirewallApplicationRule` (`properties.msg`) | every network / NAT record (one connection) | Fields `SourceIp`, `SourcePort`, `DestinationIp`, `DestinationPort`, `Protocol`, `Action`, `Rule`. NAT records use `TranslatedIp:TranslatedPort` as the destination and count as allow. Application rule records name an FQDN instead of a destination IP and are skipped. Device = firewall name from `resourceId`. Pretty-printed (multi-line) JSON is not supported: one object per line. |
 | `kv` | generic fallback for key=value, `key:"value";` or JSON lines | lines with a source and destination IP | Common key names (src/srcip/source_address/..., see `DEFAULT_FIELDS` in `parsers/generic.py`). Can be extended with `--mapping`. |
 
 ### Syslog envelope
@@ -252,6 +254,14 @@ the exporter output through the real app.
   formats. Other custom formats need `--mapping` with the `kv` parser. Addresses are pre-NAT.
 - iptables/pfSense log packets, not sessions. `connections` counts logged packets, so log only
   NEW/SYN packets for meaningful numbers.
+- NVIDIA/Mellanox switches: Onyx ACLs have no per-flow syslog, and switch flow telemetry (sFlow)
+  is not a syslog format, so there is no Onyx parser. Cumulus Linux ACL rules with a `LOG` action
+  write netfilter kernel lines, which the `iptables` parser reads (`--iptables-action` maps the
+  log prefix to an action). Switch ACLs can still be imported for rule analysis.
+- NSX: allowed sessions are counted from `TERM` records. If your NSX version or rule logging does
+  not write them, use `--count-session-start` to count `match PASS` instead.
+- Azure Firewall: application rule logs carry the FQDN, not the destination IP, so they are not
+  flows. Network, NAT and (with explicit IP destinations) legacy records are.
 - Aggregation is per run or per flush. The server aggregates further on import.
 - RFC 3164 timestamps have no zone. Set `--assume-tz` to match your syslog server.
 - The built-in listener has no TLS (RFC 5425) and no rate limiting. For production ingestion,
