@@ -27,6 +27,7 @@ Netflow Visualizer shows the network flows between applications in an existing e
 * **Firewall rules** for the target design are exported as JSON, CSV, iptables, nftables, Palo Alto (set commands), FortiGate or Cisco ASA.
 * **Rule analysis of existing firewalls** ([API](docs/API.md#rule-analysis-existing-rulesets), UI "Rule analysis"). Import today's ruleset (PAN-OS set commands or XML, FortiGate, Cisco ASA, iptables-save, `nft list ruleset`, NVIDIA/Mellanox switch ACLs from Onyx or Cumulus Linux, VMware NSX distributed / gateway firewall rules from the Policy API, Azure Firewall policies from an ARM export or the `az` CLI; objects and groups are resolved) and compare it with the observed flows: hits per rule (the `rule` name in flow logs counts directly, first-match evaluation otherwise), unused rules, overly broad rules (any/any, large port ranges, /16+ destinations) with the traffic that really uses them and a suggested tightened rule, shadowed rules (redundant or conflicting), denied flows that may indicate breakage, and allowed flows no rule permits. Findings export as CSV. Synthetic sample configs for the demo data are in `tests/fixtures/rulesets/`.
 * **Phased migration plan** from today's addressing to the proposed subnets ([API](docs/API.md#migration-plan)). Wave 0 prepares the new subnets and target rules. Applications then move in waves, lowest risk first, with coupled apps and `together` groups moving together and shared infrastructure last. Each wave lists the temporary firewall rules it needs (new subnet ↔ old addresses of peers that haven't moved), which earlier rules can be removed, pre-checks, rollback notes and blast radius. A final cleanup wave removes legacy rules and decommissions the old subnets. A validator checks that every observed flow stays permitted in every intermediate state; `deny_flow` traffic gets no temporary rule. An optional AI review may reorder the waves; its order is used only if it passes validation and doesn't add more than 10% temporary rules. Export as Markdown or CSV.
+* **PowerShell module** ([powershell/](powershell/README.md)) for Windows PowerShell 5.1 and PowerShell 7+: import flows and server lists from files or from any objects in the pipeline, import firewall rulesets, and export flows, the inventory, firewall rules, migration plans and rule analysis findings to files or as objects.
 * **Syslog exporters** ([exporters/](exporters/README.md)) are standard-library Python only. They parse Palo Alto, FortiGate, Cisco ASA/FTD, Check Point, Juniper SRX, VMware NSX distributed firewall (`dfwpktlogs`), Azure Firewall diagnostic logs, pfSense/OPNsense, iptables/nftables (also Cumulus Linux ACL `LOG` lines), CEF/LEEF and generic key=value logs. Output is canonical files, or batches pushed to the API, with resume state for cron runs or a follow mode.
 
 ## Quick start
@@ -45,6 +46,16 @@ netflowviz import-servers servers.csv          # name, ip, server_type, environm
 # or over HTTP
 curl -F file=@flows.csv "http://localhost:8000/api/v1/flows/import/file?source=fw-dc1"
 curl -F file=@servers.csv http://localhost:8000/api/v1/servers/import
+```
+
+Or from PowerShell (Windows PowerShell 5.1 or PowerShell 7+, see [powershell/README.md](powershell/README.md)):
+
+```powershell
+Import-Module ./powershell/NetflowViz
+Connect-NetflowViz http://localhost:8000
+Import-NfvFlow -Path flows.csv -Source fw-dc1 -SourceKind paloalto
+Import-NfvServer -Path servers.csv
+Export-NfvFlow -Path backup.ndjson
 ```
 
 Export from syslog servers (see [exporters/README.md](exporters/README.md)):
@@ -222,6 +233,7 @@ Every response sets `Content-Security-Policy` (same-origin scripts only, no inli
 | `netflowviz/analysis/` | Subnet optimizer, AI refinement (Claude / OpenAI-compatible), firewall rule generation |
 | `netflowviz/static/` | Web UI (plain ES modules, Cytoscape.js bundled, no build step) |
 | `exporters/` | Standalone syslog exporters |
+| `powershell/` | `NetflowViz` PowerShell module for importing and exporting data |
 | `tests/` | pytest suite, including Playwright UI smoke tests in `tests/e2e/` |
 
 ## Development
