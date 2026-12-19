@@ -32,8 +32,8 @@ jobs:
     env:
       NETFLOWVIZ_TEST_DATABASE_URL: ${{ matrix.db == 'postgres' && 'postgresql+psycopg://postgres:netflowviz@localhost:5432/netflowviz' || '' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -51,17 +51,15 @@ jobs:
   exporter:
     name: Syslog exporter (Python 3.9 + .pyz)
     runs-on: ubuntu-latest
+    container: python:3.9-slim   # oldest supported Python; no longer offered by setup-python on new runners
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.9"
+      - uses: actions/checkout@v5
       - run: pip install pytest
       - name: Exporter tests on Python 3.9 (stdlib only)
         run: python -m pytest -q tests/test_exporters.py
       - name: Build zipapp
         run: cd exporters && ./build_pyz.sh && python3 dist/syslog-exporter.pyz formats
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: syslog-exporter
           path: exporters/dist/syslog-exporter.pyz
@@ -70,7 +68,7 @@ jobs:
     name: Container image build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v3
       - name: Build (no push)
         uses: docker/build-push-action@v6
