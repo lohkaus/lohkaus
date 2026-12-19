@@ -1,0 +1,764 @@
+#Requires -Version 5.1
+<#
+    NetflowViz PowerShell module: import and export data through the Netflow Visualizer REST API (/api/v1).
+    Works on Windows PowerShell 5.1 and PowerShell 7+. See powershell/README.md.
+#>
+
+if ($PSVersionTable.PSEdition -ne 'Core') {
+    # Windows PowerShell 5.1 does not offer TLS 1.2 by default on older .NET setups.
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+}
+
+$script:Connection = $null
+$script:Utf8 = New-Object System.Text.UTF8Encoding($false)
+
+# --------------------------------------------------------------------------- private helpers
+
+function ConvertFrom-NfvSecret {
+    param([object]$Value)
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [securestring]) {
+        $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Value)
+        try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
+        finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+    }
+    return [string]$Value
+}
+
+function New-NfvConnection {
+    param([string]$Uri, [string]$ApiKey, [string]$BearerToken, [bool]$SkipCertificateCheck)
+    $base = $Uri.TrimEnd('/')
+    if ($base -match '/api/v1$') { $base = $base.Substring(0, $base.Length - 7) }
+    $headers = @{}
+    if ($ApiKey) { $headers['X-API-Key'] = $ApiKey }
+    if ($BearerToken) { $headers['Authorization'] = "Bearer $BearerToken" }
+    [pscustomobject]@{
+        Uri                  = $base
+        Headers              = $headers
+        SkipCertificateCheck = $SkipCertificateCheck
+    }
+}
+
+function Get-NfvActiveConnection {
+    if ($script:Connection) { return $script:Connection }
+    if ($env:NETFLOWVIZ_URL) {
+        # Non-interactive use (scheduled tasks, CI): connect from environment variables.
+        $script:Connection = New-NfvConnection -Uri $env:NETFLOWVIZ_URL -ApiKey $env:NETFLOWVIZ_API_KEY `
+            -BearerToken $env:NETFLOWVIZ_BEARER_TOKEN -SkipCertificateCheck $false
+        return $script:Connection
+    }
+    throw 'Not connected to Netflow Visualizer. Run Connect-NetflowViz -Uri <url> first, or set $env:NETFLOWVIZ_URL.'
+}
+
+function Get-NfvQueryString {
+    param([System.Collections.IDictionary]$Query)
+    if (-not $Query) { return '' }
+    $parts = foreach ($key in $Query.Keys) {
+        $value = $Query[$key]
+        if ($null -eq $value -or ($value -is [string] -and $value -eq '')) { continue }
+        if ($value -is [bool]) { $value = $value.ToString().ToLowerInvariant() }
+        '{0}={1}' -f [uri]::EscapeDataString([string]$key), [uri]::EscapeDataString([string]$value)
+    }
+    if ($parts) { return '?' + ($parts -join '&') }
+    return ''
+}
+
+function Get-NfvErrorMessage {
+    param([System.Management.Automation.ErrorRecord]$ErrorRecord)
+    $status = $null
+    $response = $null
+    if ($ErrorRecord.Exception.PSObject.Properties['Response']) { $response = $ErrorRecord.Exception.Response }
+    if ($response) { try { $status = [int]$response.StatusCode } catch { $status = $null } }
+    $detail = $null
+    if ($ErrorRecord.ErrorDetails -and $ErrorRecord.ErrorDetails.Message) {
+        $detail = $ErrorRecord.ErrorDetails.Message
+        try {
+            $parsed = $detail | ConvertFrom-Json -ErrorAction Stop
+            if ($parsed.PSObject.Properties['detail']) {
+                $detail = $parsed.detail
+                if ($detail -isnot [string]) { $detail = $detail | ConvertTo-Json -Depth 6 -Compress }
+            }
+        } catch { $null = $_ }
+    }
+    if (-not $detail) { $detail = $ErrorRecord.Exception.Message }
+    if ($status) { return "HTTP $status - $detail" }
+    return $detail
+}
+
+function Invoke-NfvRequest {
+    <# Sends one request to /api/v1/<Endpoint>. Returns the web response, or nothing with -OutFile. #>
+    param(
+        [string]$Method = 'GET',
+        [Parameter(Mandatory)][string]$Endpoint,
+        [System.Collections.IDictionary]$Query,
+        [object]$Body,
+        [string]$InFile,
+        [string]$OutFile,
+        [string]$ContentType
+    )
+    $conn = Get-NfvActiveConnection
+    $uri = '{0}/api/v1/{1}{2}' -f $conn.Uri, $Endpoint.TrimStart('/'), (Get-NfvQueryString $Query)
+    $params = @{
+        Uri             = $uri
+        Method          = $Method
+        Headers         = $conn.Headers
+        UseBasicParsing = $true
+        ErrorAction     = 'Stop'
+    }
+    if ($conn.SkipCertificateCheck) { $params['SkipCertificateCheck'] = $true }
+    if ($ContentType) { $params['ContentType'] = $ContentType }
+    if ($PSBoundParameters.ContainsKey('Body')) { $params['Body'] = $Body }
+    if ($InFile) { $params['InFile'] = $InFile }
+    if ($OutFile) { $params['OutFile'] = $OutFile }
+    Write-Verbose "$Method $uri"
+    $oldProgress = $ProgressPreference
+    try {
+        $ProgressPreference = 'SilentlyContinue'   # the progress bar makes Windows PowerShell 5.1 downloads very slow
+        Invoke-WebRequest @params
+    } catch {
+        throw "Netflow Visualizer API $Method /api/v1/$($Endpoint.TrimStart('/')) failed: $(Get-NfvErrorMessage $_)"
+    } finally {
+        $ProgressPreference = $oldProgress
+    }
+}
+
+function Get-NfvResponseText {
+    param($Response)
+    # Decode as UTF-8 on every PowerShell version (5.1 falls back to ISO-8859-1 without a charset).
+    return $script:Utf8.GetString($Response.RawContentStream.ToArray())
+}
+
+function Invoke-NfvJson {
+    param(
+        [string]$Method = 'GET',
+        [Parameter(Mandatory)][string]$Endpoint,
+        [System.Collections.IDictionary]$Query,
+        [object]$Body
+    )
+    $request = @{ Method = $Method; Endpoint = $Endpoint; Query = $Query }
+    if ($PSBoundParameters.ContainsKey('Body') -and $null -ne $Body) {
+        if ($Body -isnot [string] -and $Body -isnot [byte[]]) { $Body = ConvertTo-Json -InputObject $Body -Depth 20 -Compress }
+        if ($Body -is [string]) { $Body = $script:Utf8.GetBytes($Body) }
+        $request['Body'] = $Body
+        $request['ContentType'] = 'application/json; charset=utf-8'
+    }
+    $response = Invoke-NfvRequest @request
+    $text = Get-NfvResponseText $response
+    if ([string]::IsNullOrWhiteSpace($text)) { return }
+    # Write-Output -NoEnumerate is not reliable on 5.1; unroll arrays so the pipeline gets the items.
+    $parsed = $text | ConvertFrom-Json
+    if ($parsed -is [array]) { foreach ($item in $parsed) { $item } } else { $parsed }
+}
+
+function Resolve-NfvFormat {
+    param([string]$Path, [string]$Format)
+    if ($Format) { return $Format }
+    if (-not $Path) { return $null }
+    switch -Regex ([IO.Path]::GetExtension($Path)) {
+        '^\.csv$' { return 'csv' }
+        '^\.json$' { return 'json' }
+        '^\.(ndjson|jsonl)$' { return 'ndjson' }
+    }
+    return $null   # the server sniffs the content
+}
+
+function Get-NfvContentType {
+    param([string]$Format)
+    switch ($Format) {
+        'csv' { 'text/csv' }
+        'json' { 'application/json' }
+        'ndjson' { 'application/x-ndjson' }
+        default { 'application/octet-stream' }
+    }
+}
+
+function Resolve-NfvInputFile {
+    param([System.Management.Automation.PSCmdlet]$Cmdlet, [string[]]$Path, [string[]]$LiteralPath)
+    $items = if ($LiteralPath) { Get-Item -LiteralPath $LiteralPath -ErrorAction Stop } else { Get-Item -Path $Path -ErrorAction Stop }
+    foreach ($item in $items) {
+        if ($item.PSIsContainer) {
+            $Cmdlet.WriteError((New-Object Management.Automation.ErrorRecord (
+                        New-Object ArgumentException "'$($item.FullName)' is a directory."), 'NfvPathIsDirectory', 'InvalidArgument', $item))
+            continue
+        }
+        $item.FullName
+    }
+}
+
+function Resolve-NfvOutputFile {
+    param([System.Management.Automation.PSCmdlet]$Cmdlet, [string]$Path, [bool]$Force)
+    $full = $Cmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    if ((Test-Path -LiteralPath $full) -and -not $Force) {
+        throw "File '$full' already exists. Use -Force to overwrite it."
+    }
+    return $full
+}
+
+function ConvertTo-NfvRecord {
+    <# Object / hashtable -> ordered dictionary without null or empty values (Import-Csv gives '' for empty cells). #>
+    param([object]$InputObject)
+    $record = [ordered]@{}
+    if ($InputObject -is [System.Collections.IDictionary]) {
+        foreach ($key in $InputObject.Keys) { $record[[string]$key] = $InputObject[$key] }
+    } else {
+        foreach ($prop in $InputObject.PSObject.Properties) {
+            if ($prop.MemberType -notmatch 'Property$' -or -not $prop.IsGettable) { continue }
+            $record[$prop.Name] = $prop.Value
+        }
+    }
+    foreach ($key in @($record.Keys)) {
+        $value = $record[$key]
+        if ($null -eq $value -or ($value -is [string] -and [string]::IsNullOrWhiteSpace($value))) { $record.Remove($key) }
+    }
+    return $record
+}
+
+function ConvertFrom-NfvNdjson {
+    param([string]$Text)
+    foreach ($line in $Text -split "`r?`n") {
+        if ($line.Trim()) { $line | ConvertFrom-Json }
+    }
+}
+
+function New-NfvTotal {
+    param([string[]]$Counters, [string]$Source)
+    $total = [ordered]@{ Path = $null }
+    if ($Source) { $total['Source'] = $Source }
+    $total['Batches'] = 0
+    foreach ($c in $Counters) { $total[$c] = 0 }
+    $total['Errors'] = New-Object System.Collections.Generic.List[string]
+    return $total
+}
+
+function Add-NfvTotal {
+    param([System.Collections.IDictionary]$Total, $Result, [string[]]$Counters)
+    $Total.Batches++
+    foreach ($c in $Counters) {
+        $name = $c.ToLowerInvariant()
+        if ($Result.PSObject.Properties[$name]) { $Total[$c] += [long]$Result.$name }
+    }
+    if ($Result.PSObject.Properties['errors']) {
+        foreach ($e in $Result.errors) {
+            $Total.Errors.Add(('batch {0}: {1}' -f $Total.Batches, $e))
+        }
+    }
+}
+
+# --------------------------------------------------------------------------- connection
+
+function Connect-NetflowViz {
+    <#
+    .SYNOPSIS
+        Connects to a Netflow Visualizer server for the other NetflowViz commands.
+    .DESCRIPTION
+        Checks that the server answers (GET /api/v1/health) and shows how it authenticates you
+        (GET /api/v1/auth/me). The connection is kept for this PowerShell session.
+        Without Connect-NetflowViz the commands use $env:NETFLOWVIZ_URL with $env:NETFLOWVIZ_API_KEY
+        or $env:NETFLOWVIZ_BEARER_TOKEN, which suits scheduled tasks.
+    .PARAMETER Uri
+        Base URL of the server, for example http://netflowviz:8000.
+    .PARAMETER ApiKey
+        An API token (nfv_...) or the server's NETFLOWVIZ_API_KEY, sent as X-API-Key. String or SecureString.
+    .PARAMETER BearerToken
+        An OIDC access / ID token, sent as Authorization: Bearer. String or SecureString.
+    .PARAMETER SkipCertificateCheck
+        Accept self-signed TLS certificates (PowerShell 7+ only).
+    .EXAMPLE
+        Connect-NetflowViz -Uri http://localhost:8000
+    .EXAMPLE
+        Connect-NetflowViz -Uri https://netflowviz.example.com -ApiKey (Read-Host -AsSecureString 'API token')
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory, Position = 0)][uri]$Uri,
+        [object]$ApiKey,
+        [object]$BearerToken,
+        [switch]$SkipCertificateCheck
+    )
+    if ($SkipCertificateCheck -and $PSVersionTable.PSVersion.Major -lt 6) {
+        throw '-SkipCertificateCheck needs PowerShell 7 or later.'
+    }
+    $previous = $script:Connection
+    $script:Connection = New-NfvConnection -Uri $Uri.AbsoluteUri -ApiKey (ConvertFrom-NfvSecret $ApiKey) `
+        -BearerToken (ConvertFrom-NfvSecret $BearerToken) -SkipCertificateCheck ([bool]$SkipCertificateCheck)
+    try {
+        $health = Invoke-NfvJson -Endpoint 'health'
+        $me = Invoke-NfvJson -Endpoint 'auth/me'
+    } catch {
+        $script:Connection = $previous
+        throw
+    }
+    if ($me.mode -eq 'oidc' -and -not $me.authenticated) {
+        Write-Warning 'The server uses OIDC login and these credentials were not accepted; pass -ApiKey with an API token or -BearerToken.'
+    } elseif ($me.api_key_required -and -not $ApiKey -and -not $BearerToken) {
+        Write-Warning 'The server needs an API key for imports and other writes; reads will work. Reconnect with -ApiKey to write.'
+    }
+    Get-NfvConnection
+}
+
+function Disconnect-NetflowViz {
+    <#
+    .SYNOPSIS
+        Forgets the current Netflow Visualizer connection and its credentials.
+    #>
+    [CmdletBinding()]
+    param()
+    $script:Connection = $null
+}
+
+function Get-NfvConnection {
+    <#
+    .SYNOPSIS
+        Shows the server, version and role of the current connection.
+    #>
+    [CmdletBinding()]
+    param()
+    $conn = Get-NfvActiveConnection
+    $health = Invoke-NfvJson -Endpoint 'health'
+    $me = Invoke-NfvJson -Endpoint 'auth/me'
+    [pscustomobject]@{
+        PSTypeName    = 'NetflowViz.Connection'
+        Uri           = $conn.Uri
+        Version       = $health.version
+        AuthMode      = $me.mode
+        Authenticated = $me.authenticated
+        User          = $me.user
+        Role          = $me.role
+        SourceScope   = $me.source_scope
+    }
+}
+
+function Invoke-NfvApi {
+    <#
+    .SYNOPSIS
+        Calls any Netflow Visualizer API endpoint with the current connection and returns the JSON answer.
+    .PARAMETER Endpoint
+        Path under /api/v1, for example 'stats' or 'recommendations/3'.
+    .PARAMETER Query
+        Query string parameters as a hashtable.
+    .PARAMETER Body
+        Request body: an object or hashtable (sent as JSON) or a JSON string.
+    .EXAMPLE
+        Invoke-NfvApi stats
+    .EXAMPLE
+        Invoke-NfvApi -Method POST -Endpoint recommendations -Body @{ name = 'weekly'; base_cidr = '10.0.0.0/16'; use_ai = $false }
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory, Position = 0)][string]$Endpoint,
+        [ValidateSet('GET', 'POST', 'PUT', 'PATCH', 'DELETE')][string]$Method = 'GET',
+        [System.Collections.IDictionary]$Query,
+        [object]$Body
+    )
+    $request = @{ Method = $Method; Endpoint = $Endpoint; Query = $Query }
+    if ($PSBoundParameters.ContainsKey('Body')) { $request['Body'] = $Body }
+    Invoke-NfvJson @request
+}
+
+# --------------------------------------------------------------------------- flows
+
+function Import-NfvFlow {
+    <#
+    .SYNOPSIS
+        Imports flow records from files or from objects in the pipeline.
+    .DESCRIPTION
+        Files (CSV, JSON or NDJSON canonical flow records) are uploaded as they are to
+        POST /api/v1/flows/import/file. The format comes from -Format, else the file extension, else the
+        server sniffs the content.
+        Objects (Import-Csv rows, hashtables, Export-NfvFlow output, objects you build) are sent in batches
+        to POST /api/v1/flows/import. Property names are the canonical field names (src_ip, dst_ip,
+        dst_port, protocol, action, connections, bytes, ...); empty values are left out.
+        Invalid records are skipped and reported in Errors; valid ones are imported.
+        A record with its own `source` field (Export-NfvFlow output has one) is stored under that source,
+        not under -Source. To re-import an export under another name, drop the field:
+        Import-Csv .\flows.csv | Select-Object * -ExcludeProperty source | Import-NfvFlow -Source new-name
+    .PARAMETER Source
+        Source name the flows belong to (for example the firewall), created if missing. Default: default.
+    .PARAMETER SourceKind
+        Kind of a new source, for example paloalto, fortigate, netflow. Default: generic.
+    .PARAMETER BatchSize
+        Records per request when importing objects. Default 5000.
+    .EXAMPLE
+        Import-NfvFlow -Path .\flows.csv -Source fw-dc1 -SourceKind paloalto
+    .EXAMPLE
+        Get-ChildItem D:\exports\*.ndjson | Import-NfvFlow -Source fw-dc1
+    .EXAMPLE
+        Import-Csv .\azure-flows.csv | ForEach-Object {
+            [pscustomobject]@{ src_ip = $_.SrcIp; dst_ip = $_.DestIp; dst_port = $_.DestPort; protocol = $_.Proto; action = $_.Action }
+        } | Import-NfvFlow -Source azure-nsg
+    #>
+    [CmdletBinding(DefaultParameterSetName = 'Path', SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, Position = 0, ParameterSetName = 'Path')][SupportsWildcards()][string[]]$Path,
+        [Parameter(Mandatory, ParameterSetName = 'LiteralPath')][Alias('PSPath')][string[]]$LiteralPath,
+        [Parameter(Mandatory, ValueFromPipeline, ParameterSetName = 'InputObject')][object[]]$InputObject,
+        [string]$Source = 'default',
+        [string]$SourceKind = 'generic',
+        [ValidateSet('csv', 'ndjson', 'json')][string]$Format,
+        [ValidateRange(1, 1000000)][int]$BatchSize = 5000
+    )
+    begin {
+        $counters = @('Received', 'Imported', 'Failed')
+        $total = New-NfvTotal $counters -Source $Source
+        $batch = New-Object System.Collections.Generic.List[object]
+        $self = $PSCmdlet
+
+        function Send-FlowFile([string]$File) {
+            if (-not $self.ShouldProcess($File, "Import flows into source '$Source'")) { return }
+            $fmt = Resolve-NfvFormat -Path $File -Format $Format
+            $query = [ordered]@{ source = $Source; source_kind = $SourceKind; format = $fmt }
+            $response = Invoke-NfvRequest -Method POST -Endpoint 'flows/import/file' -Query $query -InFile $File -ContentType (Get-NfvContentType $fmt)
+            $result = (Get-NfvResponseText $response) | ConvertFrom-Json
+            [pscustomobject]@{
+                PSTypeName = 'NetflowViz.FlowImportResult'
+                Path       = $File
+                Source     = $result.source
+                BatchId    = $result.batch_id
+                Received   = $result.received
+                Imported   = $result.imported
+                Failed     = $result.failed
+                Errors     = @($result.errors)
+            }
+        }
+
+        function Send-FlowBatch {
+            if ($batch.Count -eq 0) { return }
+            if ($self.ShouldProcess("$($batch.Count) flow records", "Import into source '$Source'")) {
+                $body = @{ source = $Source; source_kind = $SourceKind; flows = $batch.ToArray() }
+                $result = Invoke-NfvJson -Method POST -Endpoint 'flows/import' -Body $body
+                Add-NfvTotal -Total $total -Result $result -Counters $counters
+            }
+            $batch.Clear()
+        }
+    }
+    process {
+        if ($PSCmdlet.ParameterSetName -ne 'InputObject') {
+            foreach ($file in (Resolve-NfvInputFile -Cmdlet $PSCmdlet -Path $Path -LiteralPath $LiteralPath)) { Send-FlowFile $file }
+            return
+        }
+        foreach ($item in $InputObject) {
+            if ($null -eq $item) { continue }
+            if ($item -is [IO.FileInfo]) { Send-FlowFile $item.FullName; continue }
+            $batch.Add((ConvertTo-NfvRecord $item))
+            if ($batch.Count -ge $BatchSize) { Send-FlowBatch }
+        }
+    }
+    end {
+        Send-FlowBatch
+        if ($total.Batches -gt 0) {
+            $out = [pscustomobject]$total
+            $out.PSObject.TypeNames.Insert(0, 'NetflowViz.FlowImportResult')
+            $out.Errors = $total.Errors.ToArray()
+            $out
+        }
+    }
+}
+
+function Export-NfvFlow {
+    <#
+    .SYNOPSIS
+        Exports flow records, to a file or as objects.
+    .DESCRIPTION
+        GET /api/v1/flows/export: aggregated canonical records (connections = count). The output
+        round-trips through Import-NfvFlow.
+        With -Path the file is written in -Format, else the format of the extension (.csv, .json,
+        .ndjson / .jsonl), else CSV. Without -Path the records are returned as objects.
+    .PARAMETER Source
+        Only export the flows of this source.
+    .EXAMPLE
+        Export-NfvFlow -Path .\flows.csv
+    .EXAMPLE
+        Export-NfvFlow -Source fw-dc1 | Where-Object action -eq deny | Sort-Object connections -Descending
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Position = 0)][string]$Path,
+        [ValidateSet('csv', 'ndjson', 'json')][string]$Format,
+        [string]$Source,
+        [switch]$Force
+    )
+    Export-NfvRecordSet -Cmdlet $PSCmdlet -Endpoint 'flows/export' -Path $Path -Format $Format -Force:$Force `
+        -Query ([ordered]@{ source = $Source })
+}
+
+function Export-NfvRecordSet {
+    # Shared by Export-NfvFlow and Export-NfvServer.
+    param($Cmdlet, [string]$Endpoint, [string]$Path, [string]$Format, [switch]$Force, [System.Collections.IDictionary]$Query)
+    if (-not $Query) { $Query = [ordered]@{} }
+    if ($Path) {
+        $file = Resolve-NfvOutputFile -Cmdlet $Cmdlet -Path $Path -Force $Force
+        $fmt = Resolve-NfvFormat -Path $file -Format $Format
+        if (-not $fmt) { $fmt = 'csv' }
+        $Query['format'] = $fmt
+        Invoke-NfvRequest -Endpoint $Endpoint -Query $Query -OutFile $file
+        Get-Item -LiteralPath $file
+    } else {
+        $Query['format'] = 'ndjson'   # streamable, typed, and no JSON size limits on Windows PowerShell
+        $response = Invoke-NfvRequest -Endpoint $Endpoint -Query $Query
+        ConvertFrom-NfvNdjson (Get-NfvResponseText $response)
+    }
+}
+
+function Get-NfvImport {
+    <#
+    .SYNOPSIS
+        Lists recent flow import batches (source, format, received, imported, failed, errors).
+    .EXAMPLE
+        Get-NfvImport -Limit 10 | Format-Table id, source, received, imported, failed, created_at
+    #>
+    [CmdletBinding()]
+    param([ValidateRange(1, 1000)][int]$Limit = 50)
+    Invoke-NfvJson -Endpoint 'imports' -Query @{ limit = $Limit }
+}
+
+# --------------------------------------------------------------------------- server inventory
+
+function Import-NfvServer {
+    <#
+    .SYNOPSIS
+        Imports a server list (CMDB / VM inventory) from files or from objects in the pipeline.
+    .DESCRIPTION
+        Gives endpoints a name, server type, environment, security zone and application.
+        Columns / properties: name, ip (required; several separated by ; | , or space, or an array),
+        server_type, environment, zone, application, owner, description, current_subnet, tags.
+        Common aliases are accepted by the server (hostname, ip_address, env, security_zone, app ...).
+        Upsert by IP: only non-empty values change an endpoint.
+        Files go to POST /api/v1/servers/import as they are; objects are sent as JSON in batches.
+    .EXAMPLE
+        Import-NfvServer -Path .\servers.csv
+    .EXAMPLE
+        Get-VM | ForEach-Object {
+            [pscustomobject]@{ name = $_.Name; ip = @($_.NetworkAdapters.IPAddresses); server_type = 'vm'; environment = 'prod' }
+        } | Import-NfvServer
+    #>
+    [CmdletBinding(DefaultParameterSetName = 'Path', SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, Position = 0, ParameterSetName = 'Path')][SupportsWildcards()][string[]]$Path,
+        [Parameter(Mandatory, ParameterSetName = 'LiteralPath')][Alias('PSPath')][string[]]$LiteralPath,
+        [Parameter(Mandatory, ValueFromPipeline, ParameterSetName = 'InputObject')][object[]]$InputObject,
+        [ValidateSet('csv', 'ndjson', 'json')][string]$Format,
+        [ValidateRange(1, 1000000)][int]$BatchSize = 5000
+    )
+    begin {
+        $counters = @('Received', 'Created', 'Updated', 'Failed')
+        $total = New-NfvTotal $counters
+        $batch = New-Object System.Collections.Generic.List[object]
+        $self = $PSCmdlet
+
+        function Send-ServerFile([string]$File) {
+            if (-not $self.ShouldProcess($File, 'Import server list')) { return }
+            $fmt = Resolve-NfvFormat -Path $File -Format $Format
+            $response = Invoke-NfvRequest -Method POST -Endpoint 'servers/import' -Query ([ordered]@{ format = $fmt }) `
+                -InFile $File -ContentType (Get-NfvContentType $fmt)
+            $result = (Get-NfvResponseText $response) | ConvertFrom-Json
+            [pscustomobject]@{
+                PSTypeName = 'NetflowViz.ServerImportResult'
+                Path       = $File
+                Received   = $result.received
+                Created    = $result.created
+                Updated    = $result.updated
+                Failed     = $result.failed
+                Errors     = @($result.errors)
+            }
+        }
+
+        function Send-ServerBatch {
+            if ($batch.Count -eq 0) { return }
+            if ($self.ShouldProcess("$($batch.Count) server records", 'Import server list')) {
+                $result = Invoke-NfvJson -Method POST -Endpoint 'servers/import' -Query @{ format = 'json' } `
+                    -Body (ConvertTo-Json -InputObject $batch.ToArray() -Depth 10 -Compress)
+                Add-NfvTotal -Total $total -Result $result -Counters $counters
+            }
+            $batch.Clear()
+        }
+    }
+    process {
+        if ($PSCmdlet.ParameterSetName -ne 'InputObject') {
+            foreach ($file in (Resolve-NfvInputFile -Cmdlet $PSCmdlet -Path $Path -LiteralPath $LiteralPath)) { Send-ServerFile $file }
+            return
+        }
+        foreach ($item in $InputObject) {
+            if ($null -eq $item) { continue }
+            if ($item -is [IO.FileInfo]) { Send-ServerFile $item.FullName; continue }
+            $batch.Add((ConvertTo-NfvRecord $item))
+            if ($batch.Count -ge $BatchSize) { Send-ServerBatch }
+        }
+    }
+    end {
+        Send-ServerBatch
+        if ($total.Batches -gt 0) {
+            $out = [pscustomobject]$total
+            $out.PSObject.TypeNames.Insert(0, 'NetflowViz.ServerImportResult')
+            $out.Errors = $total.Errors.ToArray()
+            $out
+        }
+    }
+}
+
+function Export-NfvServer {
+    <#
+    .SYNOPSIS
+        Exports the server inventory (one record per endpoint), to a file or as objects.
+    .DESCRIPTION
+        GET /api/v1/servers/export: the import columns plus external, effective_environment and
+        effective_zone. Round-trips through Import-NfvServer.
+    .EXAMPLE
+        Export-NfvServer -Path .\servers.csv
+    .EXAMPLE
+        Export-NfvServer | Where-Object { -not $_.application } | Select-Object ip, name
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Position = 0)][string]$Path,
+        [ValidateSet('csv', 'ndjson', 'json')][string]$Format,
+        [switch]$Force
+    )
+    Export-NfvRecordSet -Cmdlet $PSCmdlet -Endpoint 'servers/export' -Path $Path -Format $Format -Force:$Force
+}
+
+# --------------------------------------------------------------------------- rulesets and generated artefacts
+
+function Import-NfvRuleset {
+    <#
+    .SYNOPSIS
+        Imports an existing firewall ruleset for rule analysis.
+    .DESCRIPTION
+        POST /api/v1/rulesets/import with the configuration text. Vendors: auto (default), paloalto,
+        fortigate, asa, iptables, nftables, mellanox (onyx, cumulus, nvue), nsx, azure.
+        Returns the stored ruleset with its rules and parse warnings.
+    .PARAMETER Name
+        Ruleset name. Default: the file name without extension.
+    .PARAMETER Device
+        Device name that flows from this firewall carry (Flow.device), used to pick flows for analysis.
+    .PARAMETER Source
+        Flow source to analyse against by default.
+    .PARAMETER Analyze
+        Run the rule analysis right after the import and return its summary as well.
+    .EXAMPLE
+        Import-NfvRuleset -Path .\pa-dc1.set -Vendor paloalto -Source fw-dc1
+    .EXAMPLE
+        az network firewall policy rule-collection-group list -g rg -n policy > azfw.json
+        Import-NfvRuleset .\azfw.json -Vendor azure -Analyze
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, Position = 0, ValueFromPipelineByPropertyName)][Alias('PSPath')][string[]]$Path,
+        [string]$Name,
+        [string]$Vendor = 'auto',
+        [string]$Device,
+        [string]$Source,
+        [switch]$Analyze
+    )
+    process {
+        foreach ($file in (Resolve-NfvInputFile -Cmdlet $PSCmdlet -LiteralPath $Path)) {
+            $rsName = if ($Name) { $Name } else { [IO.Path]::GetFileNameWithoutExtension($file) }
+            if (-not $PSCmdlet.ShouldProcess($file, "Import ruleset '$rsName' ($Vendor)")) { continue }
+            $query = [ordered]@{ name = $rsName; vendor = $Vendor; device = $Device; source = $Source }
+            $response = Invoke-NfvRequest -Method POST -Endpoint 'rulesets/import' -Query $query -InFile $file -ContentType 'text/plain'
+            $ruleset = (Get-NfvResponseText $response) | ConvertFrom-Json
+            $ruleset | Add-Member -NotePropertyName path -NotePropertyValue $file
+            if ($Analyze) {
+                $analysis = Invoke-NfvJson -Method POST -Endpoint "rulesets/$($ruleset.id)/analyze"
+                $ruleset | Add-Member -NotePropertyName analysis_summary -NotePropertyValue $analysis.summary
+            }
+            $ruleset
+        }
+    }
+}
+
+function Export-NfvFirewallRule {
+    <#
+    .SYNOPSIS
+        Exports the firewall rules of a recommendation or a subnet plan.
+    .DESCRIPTION
+        Formats: json, csv, iptables, nftables, paloalto, fortigate, cisco-asa.
+        With -Path the rules are written to the file. Without it json / csv come back as objects and
+        the other formats as text.
+    .EXAMPLE
+        Export-NfvFirewallRule -RecommendationId 3 -Format paloalto -Path .\rules.set
+    .EXAMPLE
+        Export-NfvFirewallRule -PlanId 2 | Format-Table name, src_cidr, dst_cidr, protocol, port
+    #>
+    [CmdletBinding(DefaultParameterSetName = 'Recommendation')]
+    param(
+        [Parameter(Mandatory, ParameterSetName = 'Recommendation')][int]$RecommendationId,
+        [Parameter(Mandatory, ParameterSetName = 'Plan')][int]$PlanId,
+        [ValidateSet('json', 'csv', 'iptables', 'nftables', 'paloalto', 'fortigate', 'cisco-asa')][string]$Format,
+        [string]$Path,
+        [switch]$Force
+    )
+    $endpoint = if ($PSCmdlet.ParameterSetName -eq 'Plan') { "plans/$PlanId/firewall-rules" } else { "recommendations/$RecommendationId/firewall-rules" }
+    if (-not $Format) { $Format = if ($Path -and [IO.Path]::GetExtension($Path) -eq '.csv') { 'csv' } else { 'json' } }
+    Export-NfvDocument -Cmdlet $PSCmdlet -Endpoint $endpoint -Query @{ format = $Format } -Path $Path -Force:$Force -Kind $Format
+}
+
+function Export-NfvMigrationPlan {
+    <#
+    .SYNOPSIS
+        Exports the phased migration plan of a recommendation as Markdown or CSV.
+    .DESCRIPTION
+        The plan must have been generated first (UI, or Invoke-NfvApi -Method POST "recommendations/<id>/migration-plan").
+        Without -Path Markdown comes back as text and CSV as objects (wave, wave_kind, action, object, details).
+    .EXAMPLE
+        Export-NfvMigrationPlan -RecommendationId 3 -Path .\migration.md
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory, Position = 0)][int]$RecommendationId,
+        [ValidateSet('markdown', 'csv')][string]$Format,
+        [string]$Path,
+        [switch]$Force
+    )
+    if (-not $Format) { $Format = if ($Path -and [IO.Path]::GetExtension($Path) -eq '.csv') { 'csv' } else { 'markdown' } }
+    $ext = if ($Format -eq 'csv') { 'csv' } else { 'md' }
+    Export-NfvDocument -Cmdlet $PSCmdlet -Endpoint "recommendations/$RecommendationId/migration-plan.$ext" -Path $Path -Force:$Force -Kind $Format
+}
+
+function Export-NfvRuleAnalysis {
+    <#
+    .SYNOPSIS
+        Exports the latest rule analysis findings of a ruleset.
+    .DESCRIPTION
+        CSV findings (type, severity, rule_position, rule, detail, connections, suggestion) to -Path or as
+        objects. With -Format json the full stored analysis is returned instead.
+    .EXAMPLE
+        Export-NfvRuleAnalysis -RulesetId 1 -Path .\findings.csv
+    .EXAMPLE
+        Export-NfvRuleAnalysis 1 | Where-Object type -eq unused
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory, Position = 0)][int]$RulesetId,
+        [ValidateSet('csv', 'json')][string]$Format = 'csv',
+        [string]$Path,
+        [switch]$Force
+    )
+    $endpoint = if ($Format -eq 'csv') { "rulesets/$RulesetId/analysis.csv" } else { "rulesets/$RulesetId/analysis" }
+    Export-NfvDocument -Cmdlet $PSCmdlet -Endpoint $endpoint -Path $Path -Force:$Force -Kind $Format
+}
+
+function Export-NfvDocument {
+    # Writes the response to -Path, or returns objects (json / csv) or text.
+    param($Cmdlet, [string]$Endpoint, [System.Collections.IDictionary]$Query, [string]$Path, [switch]$Force, [string]$Kind)
+    if ($Path) {
+        $file = Resolve-NfvOutputFile -Cmdlet $Cmdlet -Path $Path -Force $Force
+        Invoke-NfvRequest -Endpoint $Endpoint -Query $Query -OutFile $file
+        Get-Item -LiteralPath $file
+        return
+    }
+    switch ($Kind) {
+        'json' { Invoke-NfvJson -Endpoint $Endpoint -Query $Query }
+        'csv' {
+            $text = Get-NfvResponseText (Invoke-NfvRequest -Endpoint $Endpoint -Query $Query)
+            if ($text.Trim()) { $text | ConvertFrom-Csv }
+        }
+        default { Get-NfvResponseText (Invoke-NfvRequest -Endpoint $Endpoint -Query $Query) }
+    }
+}
+
+Export-ModuleMember -Function @(
+    'Connect-NetflowViz', 'Disconnect-NetflowViz', 'Get-NfvConnection', 'Invoke-NfvApi',
+    'Import-NfvFlow', 'Export-NfvFlow', 'Get-NfvImport',
+    'Import-NfvServer', 'Export-NfvServer',
+    'Import-NfvRuleset', 'Export-NfvFirewallRule', 'Export-NfvMigrationPlan', 'Export-NfvRuleAnalysis'
+)
