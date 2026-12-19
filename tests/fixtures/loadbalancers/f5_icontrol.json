@@ -1,0 +1,31 @@
+{"kind": "tm:ltm:virtual:virtualcollectionstate", "items": [
+  {"kind": "tm:ltm:virtual:virtualstate", "name": "vs_shop", "partition": "Common", "fullPath": "/Common/vs_shop",
+   "destination": "/Common/192.0.2.80:443", "ipProtocol": "tcp", "pool": "/Common/shop_pool", "enabled": true,
+   "sourceAddressTranslation": {"type": "automap"}, "rules": ["/Common/shop_irule"],
+   "policiesReference": {"items": [{"name": "shop_policy", "partition": "Common", "fullPath": "/Common/shop_policy"}]}}
+]}
+{"kind": "tm:ltm:pool:poolcollectionstate", "items": [
+  {"kind": "tm:ltm:pool:poolstate", "name": "shop_pool", "fullPath": "/Common/shop_pool", "monitor": "/Common/http",
+   "membersReference": {"items": [
+     {"kind": "tm:ltm:pool:members:membersstate", "name": "10.60.0.11:8080", "fullPath": "/Common/10.60.0.11:8080", "address": "10.60.0.11", "session": "monitor-enabled", "state": "up"},
+     {"kind": "tm:ltm:pool:members:membersstate", "name": "10.60.0.12:8080", "fullPath": "/Common/10.60.0.12:8080", "address": "10.60.0.12", "session": "user-disabled", "state": "up"}]}},
+  {"kind": "tm:ltm:pool:poolstate", "name": "checkout_pool", "fullPath": "/Common/checkout_pool",
+   "membersReference": {"items": [
+     {"kind": "tm:ltm:pool:members:membersstate", "name": "co1:9443", "fullPath": "/Common/co1:9443", "address": "10.60.1.21"}]}}
+]}
+{"kind": "tm:ltm:policy:policycollectionstate", "items": [
+  {"kind": "tm:ltm:policy:policystate", "name": "shop_policy", "fullPath": "/Common/shop_policy",
+   "rulesReference": {"items": [
+     {"name": "checkout", "ordinal": 1,
+      "conditionsReference": {"items": [
+        {"name": "0", "httpHost": true, "host": true, "equals": true, "values": ["shop.example.net"]},
+        {"name": "1", "httpUri": true, "path": true, "startsWith": true, "values": ["/checkout"]}]},
+      "actionsReference": {"items": [{"name": "0", "forward": true, "select": true, "pool": "/Common/checkout_pool"}]}}]}}
+]}
+{"kind": "tm:ltm:rule:rulecollectionstate", "items": [
+  {"kind": "tm:ltm:rule:rulestate", "name": "shop_irule", "fullPath": "/Common/shop_irule",
+   "apiAnonymous": "when HTTP_REQUEST {\n  if { [HTTP::host] ends_with \".m.example.net\" } {\n    pool checkout_pool\n  }\n}"}
+]}
+{"kind": "tm:net:self:selfcollectionstate", "items": [
+  {"kind": "tm:net:self:selfstate", "name": "ext_self", "fullPath": "/Common/ext_self", "address": "10.60.0.5/24"}
+]}

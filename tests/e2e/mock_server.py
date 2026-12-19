@@ -930,6 +930,7 @@ def create_app() -> FastAPI:
 
     _add_ruleset_routes(app, st, V)
     _add_plan_routes(app, st, V)
+    _add_lb_routes(app, st, V)
     return app
 
 
@@ -1124,6 +1125,100 @@ def _add_ruleset_routes(app: FastAPI, st: Store, V: str) -> None:
         w.writerows(findings_rows(res))
         return PlainTextResponse(buf.getvalue(), media_type="text/csv")
 
+
+
+def _add_lb_routes(app: FastAPI, st: Store, V: str) -> None:
+    """/api/v1/loadbalancers: in-memory, using the real parsers and analysis engine."""
+    from netflowviz.analysis.lb_analysis import DNS_FIELDS, RULE_FIELDS, analyze, csv_rows, dns_map
+    from netflowviz.analysis.loadbalancers import LbError, ParsedLb, parse_lb
+
+    configs: list[dict[str, Any]] = []
+
+    def _get(cid: int) -> dict:
+        c = next((x for x in configs if x["id"] == cid), None)
+        if c is None:
+            raise HTTPException(404, f"load balancer config {cid} not found")
+        return c
+
+    def _out(c: dict, full: bool = False) -> dict:
+        out = {k: v for k, v in c.items() if k not in ("config", "warnings")}
+        out["warning_count"] = len(c["warnings"])
+        out["pool_count"] = len(c["config"].get("pools") or {})
+        if full:
+            out["config"], out["warnings"] = c["config"], c["warnings"]
+        return out
+
+    def _analysis(c: dict) -> dict:
+        eps = {}
+        for e in st.endpoints:
+            app_ = st.app_of_ip(e["ip"])
+            eps[e["ip"]] = {"app": app_["name"] if app_ else None, "external": e.get("external", False)}
+        res = analyze(ParsedLb.from_dict(c["config"]), eps, [st.flow_out(f) for f in st.flows])
+        res["config"] = {"id": c["id"], "name": c["name"], "vendor": c["vendor"], "device": c["device"]}
+        return res
+
+    @app.post(V + "/loadbalancers/import", status_code=201)
+    async def lb_import(request: Request, name: str = "", vendor: str = "auto", device: str = ""):
+        filename = None
+        if request.headers.get("content-type", "").startswith("multipart/form-data"):
+            form = await request.form()
+            up = form.get("file")
+            if up is None or isinstance(up, str):
+                raise HTTPException(422, "multipart field 'file' is required")
+            filename, data = up.filename, await up.read()
+        else:
+            data = await request.body()
+        try:
+            parsed = parse_lb(data.decode("utf-8", "replace"), vendor or "auto", device or None)
+        except LbError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        cid = st.next_id("lbconfig", configs)
+        c = {"id": cid, "name": name or filename or f"{parsed.vendor} config", "vendor": parsed.vendor,
+             "device": device or parsed.device, "filename": filename, "size": len(data), "sha256": None,
+             "virtual_server_count": len(parsed.virtual_servers), "dns_record_count": len(parsed.dns),
+             "meta": parsed.meta, "created_by": None, "created_at": NOW.isoformat(),
+             "config": parsed.to_dict(), "warnings": parsed.warnings}
+        configs.insert(0, c)
+        return _out(c, True)
+
+    @app.get(V + "/loadbalancers")
+    def lb_list():
+        return [_out(c) for c in configs]
+
+    @app.get(V + "/loadbalancers/{cid}")
+    def lb_get(cid: int):
+        return _out(_get(cid), True)
+
+    @app.delete(V + "/loadbalancers/{cid}", status_code=204)
+    def lb_delete(cid: int):
+        _get(cid)
+        configs[:] = [c for c in configs if c["id"] != cid]
+        return Response(status_code=204)
+
+    @app.get(V + "/loadbalancers/{cid}/analysis")
+    def lb_analysis(cid: int):
+        return _analysis(_get(cid))
+
+    def _csv(rows, fields):
+        buf = io.StringIO()
+        w = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(csv_rows(rows, fields))
+        return PlainTextResponse(buf.getvalue(), media_type="text/csv")
+
+    @app.get(V + "/loadbalancers/{cid}/dns.csv")
+    def lb_dns_csv(cid: int):
+        return _csv(dns_map(ParsedLb.from_dict(_get(cid)["config"])), DNS_FIELDS)
+
+    @app.get(V + "/loadbalancers/{cid}/rules.csv")
+    def lb_rules_csv(cid: int):
+        return _csv(_analysis(_get(cid))["rules"], RULE_FIELDS)
+
+    @app.post(V + "/loadbalancers/{cid}/apply")
+    def lb_apply(cid: int, body: dict):
+        res = _analysis(_get(cid))
+        return {"dns_records": len([r for r in res["dns"] if "*" not in r["fqdn"]]), "endpoints_tagged": 0,
+                "vips_assigned": 0, "hostnames_set": 0}
 
 if __name__ == "__main__":
     import uvicorn

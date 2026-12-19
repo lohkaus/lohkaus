@@ -36,6 +36,8 @@ For scheduled tasks, skip `Connect-NetflowViz` and set `NETFLOWVIZ_URL` plus `NE
 | `Import-NfvServer` | Uploads a server list file, or sends objects from the pipeline. Supports `-WhatIf` |
 | `Export-NfvServer` | Writes the inventory to `-Path` or returns it as objects |
 | `Import-NfvRuleset` | Imports a firewall configuration for rule analysis (`-Vendor auto`, paloalto, fortigate, asa, iptables, nftables, mellanox, nsx, azure). `-Analyze` runs the analysis straight away |
+| `Import-NfvLoadBalancer` | Imports a load balancer / reverse proxy configuration (`-Vendor auto`, netscaler, f5, avi, azure). `-Apply` writes its DNS names and endpoint tags into the inventory |
+| `Export-NfvLoadBalancer` | Exports the DNS name → VIP → backend map (`-Kind dns`), the firewall rules for both legs (`-Kind rules`) or the full analysis (`-Kind analysis`) to a file or as objects |
 | `Export-NfvRuleAnalysis` | Latest rule analysis findings as CSV (file or objects), or `-Format json` for the full result |
 | `Export-NfvFirewallRule` | Firewall rules of a recommendation (`-RecommendationId`) or subnet plan (`-PlanId`) in json, csv, iptables, nftables, paloalto, fortigate or cisco-asa |
 | `Export-NfvMigrationPlan` | Migration plan of a recommendation as Markdown or CSV |
@@ -104,10 +106,12 @@ Export-NfvFlow -Source fw-dc1 | Where-Object action -eq deny |
 Export-NfvServer | Where-Object { -not $_.application } | Select-Object ip, name
 ```
 
-Rulesets, recommendations and migration plans:
+Rulesets, load balancers, recommendations and migration plans:
 
 ```powershell
 $rs = Import-NfvRuleset .\pa-dc1.xml -Vendor paloalto -Source fw-dc1 -Analyze
+$lb = Import-NfvLoadBalancer .\ns.conf -Vendor netscaler -Apply
+Export-NfvLoadBalancer $lb.id -Path .\lb-dns.csv
 $rs.analysis_summary
 Export-NfvRuleAnalysis $rs.id | Where-Object type -eq unused
 
