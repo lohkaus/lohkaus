@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from netflowviz import __version__
 from netflowviz.sample import generate_records, load_sample
 
 API = "/api/v1"
@@ -30,7 +31,7 @@ def do_import(client, flows=FLOWS, source="fw1"):
 
 
 def test_health_and_index(client):
-    assert client.get(f"{API}/health").json() == {"status": "ok", "version": "0.1.0"}
+    assert client.get(f"{API}/health").json() == {"status": "ok", "version": __version__}
     r = client.get("/")
     assert r.status_code == 200 and "text/html" in r.headers["content-type"]
     assert client.get("/openapi.json").status_code == 200
