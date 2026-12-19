@@ -46,7 +46,8 @@ def no_errors(page):
 def cy_counts(page, selector="#cy"):
     return page.evaluate(
         """(sel) => { const el = document.querySelector(sel); const cy = el && el._cy;
-        return cy ? {nodes: cy.nodes().filter(n => !n.isParent()).length, parents: cy.nodes().filter(n => n.isParent()).length, edges: cy.edges().length} : null; }""",
+        return cy ? {nodes: cy.nodes().filter(n => !n.isParent()).length, parents: cy.nodes().filter(n => n.isParent()).length,
+                     groups: cy.nodes().filter(n => n.data('type') === 'group').length, edges: cy.edges().length} : null; }""",
         selector,
     )
 
@@ -67,10 +68,12 @@ def test_flow_map(page):
     counts = cy_counts(page)
     assert counts["nodes"] >= 20 and counts["edges"] >= 20, counts
     assert page.is_visible("#legend")
-    # group by subnet -> compound parents
+    # group by subnet -> one node per group, edges between groups only
     page.click("[data-seg=groupBy] button[data-v=subnet]")
-    page.wait_for_timeout(600)
-    assert cy_counts(page)["parents"] >= 3
+    page.wait_for_function("() => document.querySelector('#cy')._cy.nodes().filter(n => n.data('type') === 'group').length >= 3")
+    assert page.evaluate("() => document.querySelector('#cy')._cy.getElementById('app:orders').length") == 0
+    page.click("[data-seg=groupBy] button[data-v=none]")
+    page.wait_for_function("() => document.querySelector('#cy')._cy.getElementById('app:orders').length === 1")
     # click a node -> details panel with flows
     page.evaluate("() => document.querySelector('#cy')._cy.getElementById('app:orders').emit('tap')")
     page.wait_for_selector("#panel:not(.hidden) #node-flows table")
@@ -158,7 +161,9 @@ def test_recommendations(page):
     page.wait_for_function("() => document.querySelector('#fw-text').value.startsWith('access-list')")
     page.wait_for_function("() => { const c = document.querySelector('#topo-cy')._cy; return c && c.nodes().length > 5; }")
     counts = cy_counts(page, "#topo-cy")
-    assert counts["parents"] == 8, counts
+    assert counts["groups"] == 8, counts
+    page.check("#topo-detail")
+    page.wait_for_function("() => document.querySelector('#topo-cy')._cy.nodes(':parent').length === 8")
     assert page.locator(".ai-card >> text=Changes applied").count() == 1
     # run a new recommendation from the form
     page.fill("#rec-form input[name=name]", "e2e run")
@@ -254,8 +259,14 @@ def test_flow_map_borders(page):
     page.wait_for_timeout(300)
     assert "environment" in page.inner_text("#legend").lower()
     page.click("[data-seg=groupBy] button[data-v=environment]")
-    page.wait_for_timeout(600)
-    assert cy_counts(page)["parents"] == 2
+    page.wait_for_function("() => document.querySelector('#cy')._cy.nodes().filter(n => n.data('type') === 'group').length === 2")
+    # expand a group -> drill down with environment filter, then back
+    page.evaluate("() => document.querySelector('#cy')._cy.getElementById('grp:environment:test').emit('tap')")
+    page.click("#panel #expand")
+    page.wait_for_selector("#f-envs .chip.active[data-value=test]")
+    page.wait_for_function("() => document.querySelector('#cy')._cy.nodes().filter(n => n.data('type') === 'group').length === 0")
+    page.click("#drill-back")
+    page.wait_for_function("() => document.querySelector('#cy')._cy.nodes().filter(n => n.data('type') === 'group').length === 2")
     page.click("[data-seg=groupBy] button[data-v=none]")
     page.click("[data-seg=colorBy] button[data-v=zone]")
     # border crossings table
@@ -288,4 +299,22 @@ def test_environment_isolation_policy(page):
     page.wait_for_selector("#subnets-table tbody tr")
     assert "Environment" in page.inner_text("#subnets-table thead")
     assert "test" in page.inner_text("#subnets-table")
+    no_errors(page)
+
+
+def test_flow_map_filters(page):
+    goto(page, "map")
+    page.wait_for_function("() => { const c = document.querySelector('#cy')._cy; return c && c.nodes().length > 5; }")
+    total = page.evaluate("() => document.querySelector('#cy')._cy.nodes().length")
+    page.click("#f-envs .chip[data-value=test]")
+    page.wait_for_function(f"() => document.querySelector('#cy')._cy.nodes().length < {total}")
+    page.click("#f-envs .chip[data-value=test]")
+    page.wait_for_function(f"() => document.querySelector('#cy')._cy.nodes().length === {total}")
+    page.fill("#app-input", "orders")
+    page.press("#app-input", "Enter")
+    page.wait_for_selector("#f-apps .chip[data-value=orders]")
+    page.wait_for_function(f"() => document.querySelector('#cy')._cy.nodes().length < {total}")
+    assert page.evaluate("() => document.querySelector('#cy')._cy.getElementById('app:orders').length") == 1
+    page.click("#f-clear")
+    page.wait_for_function(f"() => document.querySelector('#cy')._cy.nodes().length === {total}")
     no_errors(page)

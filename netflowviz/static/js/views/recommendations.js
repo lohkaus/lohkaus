@@ -172,11 +172,10 @@ function renderDetail(box, rec) {
     <div class="card flush">
       <div class="card-head" style="padding:12px 16px 4px"><h2>Proposed topology</h2>
         <span class="spacer"></span>
-        <label class="check small"><input type="checkbox" id="topo-intra" checked> intra-subnet edges</label>
+        <label class="check small" title="Draw each application inside its subnet instead of one node per subnet"><input type="checkbox" id="topo-detail"> show applications</label>
         <button class="btn small" id="topo-fit">⤢ Fit</button><button class="btn small" id="topo-png">⇩ PNG</button></div>
-      <div class="topo-legend small muted" style="padding:0 16px 10px;margin:0"><span class="sw-line" style="border-color:var(--edge-hi)"></span>crosses subnets → needs a rule
-        <span class="sw-line" style="border-top-style:dotted;border-color:var(--edge)"></span>stays inside a subnet
-        <span class="dot" style="border-radius:3px;background:var(--group-bg);border:1.5px solid var(--group-border)"></span>proposed subnet</div>
+      <div class="topo-legend small muted" style="padding:0 16px 10px;margin:0"><span class="dot" style="border-radius:3px;background:var(--accent)"></span>proposed subnet (members), colour = zone
+        <span class="sw-line" style="border-color:var(--edge-hi)"></span>traffic between subnets → needs firewall rules · width ~ log(connections)</div>
       <div class="topo"><div class="cy" id="topo-cy"></div><div class="graph-overlay" id="topo-overlay">${loading('Building topology…')}</div>
 </div>
     </div>
@@ -279,7 +278,51 @@ async function renderTopology(box, rec) {
   const g = collapseExternal({ nodes: graph.nodes.filter((n) => keep.has(n.id)), edges });
   if (!g.nodes.length) { setHTML(overlay, emptyState('Nothing to draw', 'No observed flows map onto the proposed subnets.')); return; }
 
-  const { elements } = buildElements(g, {
+  const draw = (detail) => {
+    const { elements } = detail ? detailElements() : groupedElements();
+    destroyTopo();
+    topoCy = createCy(box.querySelector('#topo-cy'));
+    topoCy.add(elements);
+    runLayout(topoCy);
+  };
+  const groupedElements = () => {
+    // one node per proposed subnet; edges aggregated between subnets (unplaced nodes stay individual)
+    const gid = (n) => { const sn = subnetOf(n); return sn ? `subnet:${sn}` : n.id; };
+    const groups = new Map();
+    const nodes = [];
+    for (const n of g.nodes) {
+      const sn = subnetOf(n);
+      if (!sn) { nodes.push(n); continue; }
+      let grp = groups.get(sn);
+      if (!grp) {
+        const meta = byName.get(sn) || {};
+        grp = { id: `subnet:${sn}`, label: sn, type: 'group', group_by: 'subnet', zone: meta.zone || n.zone, environment: meta.environment || n.environment,
+          subnet: meta.cidr, member_count: 0, endpoint_count: meta.endpoint_count || 0, connections: 0, internal_connections: 0, members: [] };
+        groups.set(sn, grp); nodes.push(grp);
+      }
+      grp.member_count += 1; grp.members.push({ label: n.label, connections: n.connections });
+    }
+    const agg = new Map();
+    for (const e of g.edges) {
+      const a = gid(nodeById.get(e.source) || g.nodes.find((x) => x.id === e.source) || { id: e.source });
+      const b = gid(nodeById.get(e.target) || g.nodes.find((x) => x.id === e.target) || { id: e.target });
+      if (a === b) { const grp = groups.get(a.slice(7)); if (grp) grp.internal_connections += e.connections || 0; continue; }
+      const id = `${a}->${b}`;
+      let m = agg.get(id);
+      if (!m) { m = { id, source: a, target: b, connections: 0, bytes: 0, flow_count: 0, actions: [], services: [] }; agg.set(id, m); }
+      m.connections += e.connections || 0; m.bytes += e.bytes || 0; m.flow_count += e.flow_count || 0;
+      m.actions = Array.from(new Set([...m.actions, ...(e.actions || [])]));
+      for (const sv of e.services || []) {
+        const hit = m.services.find((x) => x.protocol === sv.protocol && x.port === sv.port);
+        if (hit) hit.connections += sv.connections || 0; else m.services.push({ ...sv });
+      }
+    }
+    for (const m of agg.values()) {
+      for (const id of [m.source, m.target]) { const grp = groups.get(id.slice(7)); if (grp && id.startsWith('subnet:')) grp.connections += m.connections; }
+    }
+    return buildElements({ nodes, edges: Array.from(agg.values()) }, { colorBy: 'zone', edgeClass: () => 'inter-subnet' });
+  };
+  const detailElements = () => buildElements(g, {
     colorBy: 'zone', groupBy: subnetOf,
     groupLabel: (name) => { const s = byName.get(name); return s ? `${name}  ${s.cidr}` : name; },
     edgeClass: (e) => {
@@ -288,13 +331,10 @@ async function renderTopology(box, rec) {
     },
   });
   setHTML(overlay, '');
-  destroyTopo();
-  topoCy = createCy(box.querySelector('#topo-cy'));
-  topoCy.add(elements);
-  runLayout(topoCy);
+  draw(false);
   box.querySelector('#topo-fit').onclick = () => topoCy && topoCy.animate({ fit: { padding: 30 }, duration: 250 });
   box.querySelector('#topo-png').onclick = () => topoCy && exportPng(topoCy, `topology-${rec.id}.png`);
-  box.querySelector('#topo-intra').onchange = (e) => topoCy && topoCy.edges('.intra-subnet').style('display', e.target.checked ? 'element' : 'none');
+  box.querySelector('#topo-detail').onchange = (e) => draw(e.target.checked);
 }
 
 /** Fallback when /graph is unavailable: application nodes from subnets, edges from firewall rules ("a->b"). */

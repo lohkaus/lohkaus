@@ -277,6 +277,68 @@ class Store:
                 nodes[nid]["bytes"] += e["bytes"]
         return {"level": level, "nodes": [n for n in nodes.values() if n["id"] in used], "edges": out_edges}
 
+    def graph_v2(self, level="application", action="all", min_connections=0, source="", include_external=True, crossing="",
+                 environment="", zone="", applications="", neighbors=True, group_by=""):
+        g = self.graph(level, action, min_connections, source, include_external, crossing)
+        all_nodes = list(g["nodes"])
+        facets = {}
+        for key in ("environment", "zone"):
+            c = defaultdict(int)
+            for n in all_nodes:
+                if n.get(key):
+                    c[n[key]] += n.get("endpoint_count") or 1
+            facets[key + "s"] = [{"name": k, "endpoints": v} for k, v in sorted(c.items())]
+        facets["applications"] = sorted(({"name": n["application"]} for n in all_nodes if n.get("application")), key=lambda x: x["name"])
+        envs = [x for x in environment.split(",") if x]
+        zones = [x for x in zone.split(",") if x]
+        apps = [x for x in applications.split(",") if x]
+        byid = {n["id"]: n for n in all_nodes}
+        edges = g["edges"]
+        if envs:
+            edges = [e for e in edges if byid[e["source"]].get("environment") in envs or byid[e["target"]].get("environment") in envs]
+        if zones:
+            edges = [e for e in edges if byid[e["source"]].get("zone") in zones or byid[e["target"]].get("zone") in zones]
+        if apps:
+            sel = lambda n: n.get("application") in apps
+            edges = [e for e in edges if (sel(byid[e["source"]]) or sel(byid[e["target"]])) if neighbors or (sel(byid[e["source"]]) and sel(byid[e["target"]]))]
+        used = {e["source"] for e in edges} | {e["target"] for e in edges}
+        nodes = [n for n in all_nodes if n["id"] in used]
+        if group_by in ("zone", "environment", "subnet"):
+            gid = {}
+            groups = {}
+            out_nodes = []
+            for n in nodes:
+                v = n.get(group_by) if n["type"] != "external" else None
+                if not v:
+                    gid[n["id"]] = n["id"]; out_nodes.append(n); continue
+                k = f"grp:{group_by}:{v}"
+                gid[n["id"]] = k
+                if k not in groups:
+                    groups[k] = {"id": k, "label": v, "type": "group", "group_by": group_by, group_by: v, "member_count": 0, "endpoint_count": 0,
+                                 "connections": 0, "bytes": 0, "internal_connections": 0, "members": []}
+                    out_nodes.append(groups[k])
+                gr = groups[k]
+                gr["member_count"] += 1; gr["endpoint_count"] += n.get("endpoint_count") or 1
+                gr["members"].append({"id": n["id"], "label": n["label"], "connections": n.get("connections", 0)})
+            agg = {}
+            for e in edges:
+                a, b = gid[e["source"]], gid[e["target"]]
+                if a == b:
+                    if a in groups:
+                        groups[a]["internal_connections"] += e["connections"]
+                    continue
+                m = agg.setdefault((a, b), {**e, "id": f"{a}->{b}", "source": a, "target": b, "connections": 0, "bytes": 0, "flow_count": 0, "services": []})
+                m["connections"] += e["connections"]; m["bytes"] += e["bytes"]; m["flow_count"] += e["flow_count"]
+                m["crosses_zone"] = m.get("crosses_zone") or e.get("crosses_zone")
+                m["crosses_environment"] = m.get("crosses_environment") or e.get("crosses_environment")
+                m["services"] = (m["services"] + e["services"])[:20]
+            for m in agg.values():
+                for k in (m["source"], m["target"]):
+                    if k in groups:
+                        groups[k]["connections"] += m["connections"]
+            nodes, edges = out_nodes, list(agg.values())
+        return {"level": level, "nodes": nodes, "edges": edges, "group_by": group_by or None, "available": facets}
+
     def crossings(self, type="any", action="allow", source=""):
         kinds = ["zone", "environment"] if type == "any" else [type]
         rows: dict[tuple, dict] = {}
@@ -526,8 +588,8 @@ def create_app() -> FastAPI:
 
     @app.get(V + "/graph")
     def graph(level: str = "application", action: str = "all", min_connections: int = 0, source: str = "", include_external: bool = True,
-              crossing: str = ""):
-        return st.graph(level, action, min_connections, source, include_external, crossing)
+              crossing: str = "", environment: str = "", zone: str = "", applications: str = "", neighbors: bool = True, group_by: str = ""):
+        return st.graph_v2(level, action, min_connections, source, include_external, crossing, environment, zone, applications, neighbors, group_by)
 
     @app.get(V + "/crossings")
     def crossings(type: str = "any", action: str = "allow", source: str = ""):

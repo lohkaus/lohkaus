@@ -317,3 +317,12 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .topo-legend .sw-line ~ .sw-line, .topo-legend .dot { margin-left: 10px; }
 
 .legend .dot { margin-right: 0; flex-shrink: 0; }
+
+/* flow map filters */
+.map-filters { padding-top: 6px; align-items: center; }
+.map-filters .field { font-size: 11px; display: flex; flex-direction: column; gap: 3px; color: var(--text-2); }
+.map-filters .chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-height: 28px; }
+.map-filters .app-picker { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-height: 28px; }
+.chip { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); cursor: pointer; line-height: 18px; }
+.chip:hover { border-color: var(--accent); color: var(--text); }
+.chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }

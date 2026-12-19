@@ -12,6 +12,13 @@ const state = JSON.parse(localStorage.getItem('netflowviz.map') || 'null') || {
 if (!['hide', 'group', 'each'].includes(state.external)) state.external = 'group';
 if (!['none', 'zone', 'environment', 'both'].includes(state.borders)) state.borders = 'none';
 state.onlyCrossing = !!state.onlyCrossing;
+for (const k of ['envs', 'zones', 'apps']) if (!Array.isArray(state[k])) state[k] = [];
+if (state.neighbors === undefined) state.neighbors = true;
+state.showAll = false;
+let drill = null; // state snapshot to return to after "Expand group"
+const SMALL_EDGE_SHARE = 0.012; // on busy maps, edges under 3% of the busiest edge are hidden until "show all"
+const MAX_EDGES_BEFORE_TRIM = 60;
+const MAX_EDGES = 80; // ...and at most this many edges are drawn
 const BORDER_LABEL = { zone: 'zone', environment: 'environment', both: 'zone or environment' };
 /** /graph?crossing= and /crossings?type= value for the current Borders mode. */
 const crossingParam = () => (state.borders === 'zone' ? 'zone' : state.borders === 'environment' ? 'environment' : 'any');
@@ -37,6 +44,16 @@ export async function render(el) {
       <label class="field">Borders ${seg('borders', state.borders, [['none', 'Off'], ['zone', 'Zone'], ['environment', 'Env'], ['both', 'Both']])}</label>
       <label class="check" title="Show only connections that cross a zone / environment border"><input type="checkbox" id="only-crossing" ${state.onlyCrossing ? 'checked' : ''}> Only crossing</label>
       <label class="field">External ${seg('external', state.external, [['hide', 'Hide'], ['group', 'Group'], ['each', 'Each IP']])}</label>
+    </div>
+    <div class="map-toolbar map-filters" id="map-filters">
+      <div class="field">Environment <div class="chips" id="f-envs"></div></div>
+      <div class="field">Zone <div class="chips" id="f-zones"></div></div>
+      <div class="field">Applications
+        <div class="app-picker"><input type="search" id="app-input" list="app-list" placeholder="Add application…" aria-label="Add application filter" style="width:180px;height:28px;padding:0 8px"><datalist id="app-list"></datalist>
+        <span class="chips" id="f-apps"></span>
+        <label class="check small" title="Also show the applications they talk to"><input type="checkbox" id="f-neighbors" ${state.neighbors ? 'checked' : ''}> + neighbours</label>
+        <button class="btn small ghost" id="f-clear" type="button">Clear filters</button></div></div>
+      <span class="spacer"></span><button class="btn small hidden" id="drill-back" type="button">← Back to groups</button>
     </div>
     <div class="map-body">
       <div class="graph-wrap">
@@ -64,7 +81,8 @@ export async function render(el) {
       const key = g.dataset.seg;
       state[key] = b.dataset.v;
       save();
-      if (key === 'level' || key === 'action' || (key === 'external' && (state.external === 'hide' || graph?.externalHidden))) load(el);
+      if (key === 'groupBy') drill = null;
+      if (key === 'level' || key === 'action' || key === 'groupBy' || (key === 'external' && (state.external === 'hide' || graph?.externalHidden))) load(el);
       else if (key === 'borders') {
         if (state.onlyCrossing) load(el); else applyBorders(el);
         if (crossingsOpen(el)) showCrossings(el);
@@ -102,6 +120,26 @@ export async function render(el) {
   el.querySelector('#fit').onclick = () => cy && cy.animate({ fit: { padding: 40 }, duration: 250 });
   el.querySelector('#relayout').onclick = () => cy && runLayout(cy, { randomize: true });
   el.querySelector('#png').onclick = () => cy && exportPng(cy, `flowmap-${state.level}.png`);
+  const appIn = el.querySelector('#app-input');
+  const addApp = () => {
+    const v = appIn.value.trim();
+    if (v && !state.apps.includes(v)) { state.apps.push(v); save(); load(el); }
+    appIn.value = '';
+  };
+  appIn.addEventListener('change', addApp);
+  appIn.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') addApp(); });
+  el.querySelector('#f-neighbors').addEventListener('change', (ev) => { state.neighbors = ev.target.checked; save(); if (state.apps.length) load(el); });
+  el.querySelector('#f-clear').onclick = () => { state.envs = []; state.zones = []; state.apps = []; drill = null; save(); load(el); };
+  el.querySelector('#map-filters').addEventListener('click', (ev) => {
+    const chip = ev.target.closest('[data-filter]');
+    if (!chip) return;
+    const list = state[chip.dataset.filter];
+    const v = chip.dataset.value;
+    const i = list.indexOf(v);
+    if (i >= 0) list.splice(i, 1); else list.push(v);
+    save(); load(el);
+  });
+  el.querySelector('#drill-back').onclick = () => { if (drill) { Object.assign(state, drill); drill = null; save(); syncSegs(el); load(el); } };
   el.querySelector('#crossings-btn').onclick = () => (crossingsOpen(el) ? closePanel(el) : showCrossings(el));
 
   getSources().then((list) => {
@@ -118,7 +156,10 @@ export async function render(el) {
     return () => {};
   }
   cy = createCy(el.querySelector('#cy'));
-  cy.on('tap', 'node', (evt) => { if (!evt.target.data('isGroup')) showNode(el, evt.target); });
+  cy.on('tap', 'node', (evt) => {
+    if (evt.target.data('isGroup')) return;
+    if (evt.target.data('type') === 'group') showGroup(el, evt.target); else showNode(el, evt.target);
+  });
   cy.on('tap', 'edge', (evt) => showEdge(el, evt.target));
   cy.on('tap', (evt) => { if (evt.target === cy) closePanel(el); });
 
@@ -135,10 +176,14 @@ async function load(el) {
       level: state.level, action: state.action, min_connections: MIN_STEPS[state.minIdx],
       source: state.source, include_external: state.external !== 'hide',
       crossing: state.onlyCrossing ? crossingParam() : '',
+      environment: state.envs.join(','), zone: state.zones.join(','),
+      applications: state.apps.join(','), neighbors: state.neighbors,
+      group_by: state.groupBy === 'none' ? '' : state.groupBy,
     });
-    if (seq !== reqSeq || !cy) return;
+    if (seq !== reqSeq || !cy || !el.isConnected) return;
     graph = g || { nodes: [], edges: [] };
     graph.externalHidden = state.external === 'hide';
+    renderFilters(el);
     redraw(el, false);
   } catch (e) {
     if (seq !== reqSeq) return;
@@ -147,13 +192,51 @@ async function load(el) {
   }
 }
 
+/** Hide tiny edges on busy maps (unless "show all"); remembers how many were hidden. */
+function trimSmallEdges(g) {
+  g.hiddenEdges = 0;
+  const edges = (g.edges || []).filter((e) => e.source !== e.target);
+  if (state.showAll || MIN_STEPS[state.minIdx] > 0 || edges.length <= MAX_EDGES_BEFORE_TRIM) return g;
+  const max = Math.max(0, ...edges.map((e) => e.connections || 0));
+  const big = new Set(edges.slice().sort((a, b) => (b.connections || 0) - (a.connections || 0))
+    .filter((e) => (e.connections || 0) >= max * SMALL_EDGE_SHARE).slice(0, MAX_EDGES));
+  const keep = (g.edges || []).filter((e) => e.source === e.target || big.has(e));
+  const out = { ...g, edges: keep };
+  out.hiddenEdges = (g.edges || []).length - keep.length;
+  return out;
+}
+
+function syncSegs(el) {
+  el.querySelectorAll('#map-toolbar [data-seg]').forEach((g) => {
+    g.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.v === state[g.dataset.seg]));
+  });
+}
+
+function chip(filter, value, label, active) {
+  return html`<button type="button" class="chip ${active ? 'active' : ''}" data-filter="${filter}" data-value="${value}">${label}</button>`;
+}
+
+function renderFilters(el) {
+  const av = graph?.available || {};
+  const envs = (av.environments || []).map((x) => x.name);
+  const zones = (av.zones || []).map((x) => x.name);
+  for (const v of state.envs) if (!envs.includes(v)) envs.push(v);
+  for (const v of state.zones) if (!zones.includes(v)) zones.push(v);
+  setHTML(el.querySelector('#f-envs'), envs.length ? html`${envs.map((v) => chip('envs', v, v, state.envs.includes(v)))}` : html`<span class="faint small">none known</span>`);
+  setHTML(el.querySelector('#f-zones'), zones.length ? html`${zones.map((v) => chip('zones', v, v, state.zones.includes(v)))}` : html`<span class="faint small">none known</span>`);
+  setHTML(el.querySelector('#f-apps'), html`${state.apps.map((v) => html`<button type="button" class="chip active" data-filter="apps" data-value="${v}" title="Remove">${v} ✕</button>`)}`);
+  setHTML(el.querySelector('#app-list'), html`${(av.applications || []).map((a) => html`<option value="${a.name}">`)}`);
+  el.querySelector('#drill-back').classList.toggle('hidden', !drill);
+}
+
 function redraw(el, keepPositions) {
   if (!cy || !graph) return;
   const overlay = el.querySelector('#overlay');
   closePanel(el);
-  const shown = state.external === 'group' ? collapseExternal(graph) : graph;
-  const { elements, scale } = buildElements(shown, { colorBy: state.colorBy, groupBy: state.groupBy, edgeClass: (e) => borderClass(e, state.borders) });
-  const oldPos = keepPositions && state.groupBy === 'none' ? new Map(cy.nodes().map((n) => [n.id(), { ...n.position() }])) : null;
+  let shown = state.external === 'group' ? collapseExternal(graph) : graph;
+  shown = trimSmallEdges(shown);
+  const { elements, scale } = buildElements(shown, { colorBy: state.colorBy, groupBy: 'none', colorDomain: ((graph.available || {})[{ zone: 'zones', environment: 'environments' }[state.colorBy]] || []).map((x) => x.name), edgeClass: (e) => borderClass(e, state.borders) });
+  const oldPos = keepPositions ? new Map(cy.nodes().map((n) => [n.id(), { ...n.position() }])) : null;
   cy.elements().remove();
   cy.add(elements);
   if (!graph.nodes || !graph.nodes.length) {
@@ -165,7 +248,7 @@ function redraw(el, keepPositions) {
         html`Lower the minimum-connections filter, or import a file on the <a href="#/import">Import</a> page / run <code>netflowviz sample</code>.`));
     }
   } else setHTML(overlay, '');
-  if (oldPos && cy.nodes().every((n) => n.data('isGroup') || oldPos.has(n.id()))) {
+  if (oldPos && oldPos.size && cy.nodes().every((n) => oldPos.has(n.id()))) {
     cy.nodes().forEach((n) => { const p = oldPos.get(n.id()); if (p) n.position(p); });
   } else {
     runLayout(cy);
@@ -195,7 +278,10 @@ function updateStats(el) {
   // (collapsed external counts as one node)
   s.classList.remove('hidden');
   const crossing = state.borders !== 'none' ? cy.edges('.x-zone, .x-env, .x-both').length : 0;
-  s.textContent = `${fmtNum(n)} nodes · ${fmtNum(cy.edges().length)} edges${state.borders !== 'none' ? ` · ${fmtNum(crossing)} crossing` : ''}`;
+  const hidden = graph.hiddenEdges || 0;
+  setHTML(s, html`${fmtNum(n)} nodes · ${fmtNum(cy.edges().length)} edges${state.borders !== 'none' ? ` · ${fmtNum(crossing)} crossing` : ''}${hidden ? html` · <a href="#" id="show-all" title="Small edges are hidden to keep the map readable">${fmtNum(hidden)} small hidden, show</a>` : ''}`);
+  const sa = s.querySelector('#show-all');
+  if (sa) sa.onclick = (ev) => { ev.preventDefault(); state.showAll = true; redraw(el, false); };
 }
 
 let lastScale = null;
@@ -316,6 +402,35 @@ function peersOf(node) {
     peers.set(k, cur);
   });
   return Array.from(peers.values()).sort((a, b) => b.out + b.in - (a.out + a.in)).slice(0, 10);
+}
+
+function showGroup(el, node) {
+  const r = node.data('raw') || {};
+  const members = (r.members || []).slice().sort((a, b) => (b.connections || 0) - (a.connections || 0));
+  const kind = { zone: 'Zone', environment: 'Environment', subnet: 'Subnet', application: 'Application' }[r.group_by] || 'Group';
+  const p = openPanel(el, html`
+    <h2>${r.label}</h2>
+    <div style="margin:-4px 0 10px"><span class="badge accent">${kind}</span></div>
+    <dl class="kv">
+      <dt>Members</dt><dd>${fmtNum(r.member_count)}</dd>
+      <dt>Endpoints</dt><dd>${fmtNum(r.endpoint_count)}</dd>
+      <dt>To other groups</dt><dd>${fmtNum(r.connections)} connections</dd>
+      <dt>Inside the group</dt><dd>${fmtNum(r.internal_connections || 0)} connections</dd>
+    </dl>
+    ${r.group_by === 'zone' || r.group_by === 'environment' ? html`<button class="btn small primary" id="expand" type="button">Expand: show its ${state.level === 'endpoint' ? 'servers' : 'applications'}</button>` : ''}
+    <section><h3>Members</h3>
+      <table class="tbl"><thead><tr><th>Name</th><th class="num">Conns</th></tr></thead>
+      <tbody>${members.map((m) => html`<tr><td>${m.label}</td><td class="num">${fmtCompact(m.connections)}</td></tr>`)}</tbody></table>
+      ${r.members_truncated ? html`<div class="faint small">List truncated.</div>` : ''}
+    </section>`);
+  node.select();
+  const ex = p.querySelector('#expand');
+  if (ex) ex.onclick = () => {
+    drill = { groupBy: state.groupBy, envs: [...state.envs], zones: [...state.zones] };
+    if (r.group_by === 'zone') state.zones = [r.label]; else state.envs = [r.label];
+    state.groupBy = 'none';
+    save(); syncSegs(el); load(el);
+  };
 }
 
 async function showNode(el, node) {

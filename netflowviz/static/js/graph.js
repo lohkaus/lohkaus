@@ -81,7 +81,10 @@ export function buildElements(graph, opts = {}) {
   const intra = new Map();
   for (const e of edges) if (e.source === e.target) intra.set(e.source, (intra.get(e.source) || 0) + (e.connections || 0));
 
-  const scale = categoricalScale(nodes.filter((n) => n.type !== 'external').map(colorKey));
+  const isGroupNode = (n) => n.type === 'group';
+  const ckOf = (n) => (isGroupNode(n) && n.group_by && n.group_by === (opts.colorBy || 'zone') ? n.label : colorKey(n));
+  // colorDomain (all known values) keeps colours stable when filters hide some of them
+  const scale = categoricalScale([...(opts.colorDomain || []), ...nodes.filter((n) => n.type !== 'external').map(ckOf)]);
   const externalColor = cssVar('--text-3');
   const els = [];
   const groups = new Map();
@@ -93,32 +96,60 @@ export function buildElements(graph, opts = {}) {
     els.push({ group: 'nodes', data: { id: `grp:${g}`, label: opts.groupLabel ? opts.groupLabel(g) : g, isGroup: true }, classes: 'group' });
   }
   for (const n of nodes) {
-    const ic = intra.get(n.id) || 0;
+    const ic = intra.get(n.id) || n.internal_connections || 0;
     const label = n.label || n.id;
-    const display = ic ? `${label}\n⟲ ${fmtCompact(ic)}` : label;
+    const grp = isGroupNode(n);
+    const display = grp ? `${label} (${fmtNum(n.member_count || 0)})` : ic ? `${label}\n⟲ ${fmtCompact(ic)}` : label;
     const g = opts.groupBy && opts.groupBy !== 'none' ? groupKey(n) : null;
-    const ck = colorKey(n);
+    const ck = ckOf(n);
     const classes = [n.type || 'application'];
-    if (ic) classes.push('has-intra');
+    if (ic && !grp) classes.push('has-intra');
     els.push({
       group: 'nodes',
       data: {
         id: n.id, label, display, raw: n, intra: ic, type: n.type,
         color: n.type === 'external' ? externalColor : scale.colorOf(ck),
-        size: nodeSize(n.connections), parent: g ? `grp:${g}` : undefined,
+        size: grp ? Math.min(120, 40 + 22 * Math.log10(1 + (n.member_count || 1))) : nodeSize(n.connections),
+        parent: g ? `grp:${g}` : undefined,
       },
       classes: classes.join(' '),
     });
   }
   const ids = new Set(nodes.map((n) => n.id));
+  const pairs = new Map();
   for (const e of edges) {
     if (e.source === e.target) continue;
     if (!ids.has(e.source) || !ids.has(e.target)) continue;
+    const k = e.source < e.target ? `${e.source}\u0000${e.target}` : `${e.target}\u0000${e.source}`;
+    if (!pairs.has(k)) pairs.set(k, []);
+    pairs.get(k).push(e);
+  }
+  for (const list of pairs.values()) {
+    // one visual edge per node pair; direction kept in raw.parts for the side panel
+    const e = list.length === 1 ? list[0] : mergeEdges(list);
     const cls = [edgeKind(e.actions)];
+    if (list.length > 1) cls.push('bidir');
     if (opts.edgeClass) cls.push(opts.edgeClass(e));
-    els.push({ group: 'edges', data: { id: e.id || `${e.source}->${e.target}`, source: e.source, target: e.target, width: edgeWidth(e.connections), raw: e }, classes: cls.join(' ') });
+    els.push({ group: 'edges', data: { id: e.id || `${e.source}->${e.target}`, source: e.source, target: e.target, width: edgeWidth(e.connections), raw: e }, classes: cls.filter(Boolean).join(' ') });
   }
   return { elements: els, scale, groups };
+}
+
+/** Merge A->B and B->A into one edge (sums, union of actions/services, crossing flags OR-ed). */
+function mergeEdges(list) {
+  const [a] = list.slice().sort((x, y) => (y.connections || 0) - (x.connections || 0));
+  const m = { ...a, id: `${a.source}<->${a.target}`, connections: 0, bytes: 0, flow_count: 0, actions: [], services: [], parts: list, bidirectional: true };
+  for (const e of list) {
+    m.connections += e.connections || 0; m.bytes += e.bytes || 0; m.flow_count += e.flow_count || 0;
+    m.actions = Array.from(new Set([...m.actions, ...(e.actions || [])]));
+    for (const k of ['crosses_zone', 'crosses_environment', 'border_unknown']) m[k] = !!(m[k] || e[k]);
+    for (const sv of e.services || []) {
+      const hit = m.services.find((x) => x.protocol === sv.protocol && x.port === sv.port);
+      if (hit) hit.connections += sv.connections || 0; else m.services.push({ ...sv });
+    }
+  }
+  m.services.sort((x, y) => (y.connections || 0) - (x.connections || 0));
+  return m;
 }
 
 export function stylesheet() {
@@ -127,8 +158,9 @@ export function stylesheet() {
   return [
     { selector: 'node[size]', style: { 'background-color': 'data(color)', width: 'data(size)', height: 'data(size)', label: 'data(display)' } },
     { selector: 'node', style: {
-      'font-size': 12, color: text, 'text-valign': 'bottom', 'text-halign': 'center', 'text-margin-y': 4,
-      'text-wrap': 'wrap', 'text-max-width': 140, 'text-outline-color': surface, 'text-outline-width': 2,
+      'font-size': 12, color: text, 'text-valign': 'bottom', 'text-halign': 'center', 'text-margin-y': 5,
+      'text-wrap': 'wrap', 'text-max-width': 140, 'min-zoomed-font-size': 5,
+      'text-background-color': surface, 'text-background-opacity': 0.85, 'text-background-padding': 2, 'text-background-shape': 'roundrectangle',
       'border-width': 2, 'border-color': surface,
       'transition-property': 'opacity', 'transition-duration': '120ms',
     } },
@@ -136,6 +168,13 @@ export function stylesheet() {
     { selector: 'node.unmapped', style: { 'border-style': 'dashed', 'border-color': v('--text-3'), 'border-width': 2, shape: 'round-rectangle' } },
     { selector: 'node.external', style: { shape: 'diamond', 'border-style': 'dashed', 'border-color': v('--text-3'), 'background-opacity': 0.55 } },
     { selector: 'node.endpoint', style: { 'font-size': 10 } },
+    { selector: 'node.group', style: {
+      shape: 'round-rectangle', 'background-opacity': 0.9, 'font-size': 14, 'font-weight': 600,
+      'text-valign': 'center', 'text-halign': 'center', 'text-margin-y': 0, color: '#fff', 'text-background-opacity': 0,
+      'text-outline-width': 2, 'text-outline-color': 'data(color)', 'text-wrap': 'none',
+      width: (n) => Math.max(n.data('size') * 1.6, 20 + 8.8 * String(n.data('display') || '').length), height: (n) => Math.max(36, n.data('size') * 0.7),
+      'border-width': 2, 'border-color': surface,
+    } },
     { selector: ':parent', style: {
       'background-color': v('--group-bg'), 'background-opacity': 0.85, 'border-color': v('--group-border'), 'border-width': 1.5,
       shape: 'round-rectangle', label: 'data(label)', 'text-valign': 'top', 'text-halign': 'center', 'text-margin-y': -4,
@@ -144,9 +183,12 @@ export function stylesheet() {
     } },
     { selector: 'edge', style: {
       width: 'data(width)', 'line-color': v('--edge'), 'target-arrow-color': v('--edge'), 'target-arrow-shape': 'triangle',
-      'arrow-scale': 0.8, 'curve-style': 'bezier', opacity: 0.8,
+      'arrow-scale': 0.7, 'curve-style': 'bezier', 'control-point-step-size': 30, opacity: 0.5,
       'transition-property': 'opacity', 'transition-duration': '120ms',
     } },
+    { selector: 'edge.bidir', style: { 'source-arrow-shape': 'triangle', 'source-arrow-color': v('--edge') } },
+    { selector: '.hfade', style: { opacity: 0.08 } },
+    { selector: 'edge.hfocus', style: { opacity: 0.95, 'z-index': 15 } },
     { selector: 'edge.deny', style: { 'line-color': v('--edge-deny'), 'target-arrow-color': v('--edge-deny'), 'line-style': 'dashed' } },
     { selector: 'edge.mixed', style: { 'line-color': v('--edge-mixed'), 'target-arrow-color': v('--edge-mixed') } },
     { selector: 'edge.intra-subnet', style: { opacity: 0.28, 'line-style': 'dotted' } },
@@ -173,9 +215,10 @@ export function layoutOptions(cy, { randomize = true } = {}) {
   if (hasFcose()) {
     return {
       name: 'fcose', quality: n > 600 ? 'draft' : 'default', randomize, animate: n < 200, animationDuration: 450,
-      fit: true, padding: 50, nodeDimensionsIncludeLabels: true, packComponents: true,
-      nodeRepulsion: () => 7000, idealEdgeLength: () => 110, edgeElasticity: () => 0.3,
-      nestingFactor: 0.12, gravity: 0.3, gravityCompound: 1.2, gravityRangeCompound: 1.5, numIter: 2500,
+      fit: true, padding: 70, nodeDimensionsIncludeLabels: true, packComponents: true,
+      nodeRepulsion: () => 9000 + 40 * Math.min(n, 300), idealEdgeLength: () => 110 + Math.min(60, n), edgeElasticity: () => 0.2,
+      nodeSeparation: 90, uniformNodeDimensions: false,
+      nestingFactor: 0.12, gravity: 0.25, gravityCompound: 1.2, gravityRangeCompound: 1.5, numIter: 2500,
       tile: true, tilingPaddingVertical: 24, tilingPaddingHorizontal: 24,
     };
   }
@@ -308,7 +351,8 @@ function attachTooltip(cy, container) {
     }
     const r = d.raw || {};
     const lines = [`<b>${esc(d.label)}</b>`];
-    if (r.zone) lines.push(`zone: ${esc(r.zone)}`);
+    if (r.type === 'group') lines.push(`${esc(fmtNum(r.member_count))} members · ${esc(fmtNum(r.endpoint_count))} endpoints`, `internal: ${esc(fmtNum(r.internal_connections || 0))} conns`);
+    else if (r.zone) lines.push(`zone: ${esc(r.zone)}`);
     if (r.environment) lines.push(`environment: ${esc(r.environment)}`);
     if (r.server_type) lines.push(`type: ${esc(r.server_type)}`);
     if (r.subnet) lines.push(`subnet: ${esc(r.subnet)}`);
@@ -326,6 +370,13 @@ function attachTooltip(cy, container) {
     if (r.crosses_environment) borders.push(`<span style="color:var(--edge-env)">env ${esc(r.src_environment)} → ${esc(r.dst_environment)}</span>`);
     show(evt, `<b>${esc(src)} → ${esc(dst)}</b><br>${esc(fmtNum(r.connections))} conns · ${esc(fmtBytes(r.bytes))}${borders.length ? '<br>' + borders.join('<br>') : ''}${svc ? '<br><span style="color:var(--text-2)">' + svc + '</span>' : ''}`);
   });
+  cy.on('mouseover', 'node', (evt) => {
+    if (evt.target.data('isGroup') || cy.$('.faded').length) return; // search / selection highlight wins
+    const hood = evt.target.closedNeighborhood();
+    cy.elements().not(hood).addClass('hfade');
+    hood.edges().addClass('hfocus');
+  });
+  cy.on('mouseout', 'node', () => cy.elements().removeClass('hfade hfocus'));
   cy.on('mouseout', 'node, edge', () => (tip.style.display = 'none'));
   cy.on('pan zoom drag', () => (tip.style.display = 'none'));
 }
