@@ -324,12 +324,90 @@ def generate_records(
     return out
 
 
+# Internet egress seen by the web proxy (FQDN evidence, see analysis/egress.py):
+# source group, FQDN, port, weight, action, recent_only (first seen in the last day = "new").
+EGRESS: list[tuple[str, str, int, float, str, bool]] = [
+    ("office", "login.microsoftonline.com", 443, 30, "allow", False),
+    ("office", "outlook.office365.com", 443, 40, "allow", False),
+    ("office", "teams.microsoft.com", 443, 25, "allow", False),
+    ("office", "www.google.com", 443, 15, "allow", False),
+    ("office", "download.windowsupdate.com", 80, 8, "allow", False),
+    ("office", "fileshare-free.example.net", 443, 2, "allow", True),
+    ("office", "torrent-tracker.example.org", 6969, 1, "deny", True),
+    ("payment-service", "api.payment-processor.example", 443, 10, "allow", False),
+    ("payment-service", "ocsp.digicert.com", 80, 3, "allow", False),
+    ("payment-service", "pastebin.com", 443, 1, "allow", True),
+    ("order-service", "api.shipping-partner.example", 443, 8, "allow", False),
+    ("order-service", "hooks.slack.com", 443, 2, "allow", False),
+    ("web-shop", "api.stripe.com", 443, 6, "allow", False),
+    ("web-shop", "www.google-analytics.com", 443, 3, "allow", False),
+    ("web-shop", "cdn.jsdelivr.net", 443, 2, "allow", False),
+    ("monitoring", "api.pagerduty.com", 443, 3, "allow", False),
+    ("monitoring", "updates.grafana.com", 443, 1, "allow", True),
+    ("infra-dns-ntp", "time.cloudflare.com", 123, 2, "allow", False),
+    ("jumphost", "github.com", 443, 2, "allow", False),
+    ("jumphost", "objects.githubusercontent.com", 443, 1, "allow", False),
+    ("legacy", "update.oldvendor.example", 8443, 1, "allow", False),
+    ("data-warehouse", "s3.eu-west-1.amazonaws.com", 443, 4, "allow", False),
+    ("payment-service", "sftp.partner-pay.example", 22, 2, "allow", False),
+]
+EGRESS_PROXY_IP = "10.30.0.40"
+SAMPLE_RANGES = [
+    {"name": "payment-partner", "cidr": PARTNER_CIDR, "kind": "managed",
+     "description": "payment processor network: FQDN allowlist applies"},
+    {"name": "corporate", "cidr": "10.0.0.0/8", "kind": "internal", "description": "data centre and office"},
+    {"name": "dmz", "cidr": "172.16.0.0/12", "kind": "internal", "description": "DMZ"},
+]
+
+
+def generate_egress_records(count: int = 1500, seed: int = 42, days: int = 7,
+                            end: datetime | None = None) -> list[dict[str, Any]]:
+    """Proxy-style FQDN records (``fqdn_only``: the firewall flows already count the traffic).
+
+    Each FQDN gets one or two addresses of its own (the partner SFTP host sits in the partner range).
+    """
+    env = build_environment(seed)
+    rng = random.Random(seed + 7)
+    end = end or datetime(2026, 12, 1, tzinfo=timezone.utc)
+    start = end - timedelta(days=days)
+    partner = env.by_group["partner"]
+    taken = {h.ip for h in env.hosts}
+    ips: dict[str, list[str]] = {}
+    for _g, fqdn, *_rest in EGRESS:
+        if fqdn in ips:
+            continue
+        if fqdn.startswith("sftp.partner"):
+            ips[fqdn] = [partner[0].ip]
+            continue
+        ips[fqdn] = []
+        while len(ips[fqdn]) < rng.choice((1, 2)):
+            ip = str(ipaddress.IPv4Address(rng.randint(0x14000000, 0x68000000)))
+            if ip not in taken and ipaddress.ip_address(ip).is_global:
+                taken.add(ip)
+                ips[fqdn].append(ip)
+    weights = [e[3] for e in EGRESS]
+    out = []
+    for _ in range(count):
+        group, fqdn, port, _w, action, recent = rng.choices(EGRESS, weights)[0]
+        src = rng.choice(env.by_group[group])
+        window = timedelta(days=1) if recent else end - start
+        ts = end - timedelta(seconds=rng.randrange(int(window.total_seconds())))
+        out.append({
+            "src_ip": src.ip, "dst_ip": rng.choice(ips[fqdn]), "dst_fqdn": fqdn, "dst_port": port,
+            "protocol": "udp" if port == 123 else "tcp", "action": action, "connections": 1,
+            "bytes": 0 if action == "deny" else int(rng.lognormvariate(0, 0.8) * AVG_BYTES.get(port, 20_000)),
+            "timestamp": ts.isoformat(), "device": "proxy-01", "fqdn_only": True,
+        })
+    return out
+
+
 def load_sample(
     db: Session,
     count: int = 5000,
     seed: int = 42,
     source: str = "sample-fw",
     with_policies: bool = True,
+    with_egress: bool = True,
 ) -> dict[str, Any]:
     """Create applications (with zones), CIDR mappings and policies, then import generated flows."""
     from .models import Application, CidrMapping, SegmentationPolicy
@@ -380,10 +458,22 @@ def load_sample(
     result = ingest_records(db, generate_records(count=count, seed=seed), source=source,
                             source_kind="sample", fmt="sample")
     servers = import_servers(db, generate_server_list(seed=seed))
+    egress = None
+    if with_egress:
+        from .models import NetworkRange
+
+        known = {(r.cidr, r.kind) for r in db.scalars(select(NetworkRange))}
+        for r in SAMPLE_RANGES:
+            if (r["cidr"], r["kind"]) not in known:
+                db.add(NetworkRange(**r, created_by="sample"))
+        db.commit()
+        egress = ingest_records(db, generate_egress_records(seed=seed), source="sample-proxy",
+                                source_kind="sample", fmt="sample").model_dump()
     return {
         "applications": len(apps),
         "mappings_added": added_mappings,
         "policies_added": added_policies,
         "import": result.model_dump(),
         "servers": servers,
+        "egress": egress,
     }

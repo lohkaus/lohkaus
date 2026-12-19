@@ -1,0 +1,4 @@
+Dec 19 10:00:00 proxy-01 squid[2201]: 1797674400.123    150 10.200.0.15 TCP_TUNNEL/200 5120 CONNECT login.microsoftonline.com:443 - HIER_DIRECT/20.190.151.7 -
+Dec 19 10:00:01 proxy-01 squid[2201]: 1797674401.456     20 10.200.0.15 TCP_MISS/200 900 GET http://download.windowsupdate.com/c/msdownload/x.cab - HIER_DIRECT/93.184.221.240 application/octet-stream
+Dec 19 10:00:02 proxy-01 squid[2201]: 1797674402.000      0 10.200.0.16 TCP_DENIED/403 3900 GET http://torrent-tracker.example.org:6969/announce - HIER_NONE/- text/html
+Dec 19 10:00:03 proxy-01 squid[2201]: 1797674403.000     90 10.200.0.15 TCP_TUNNEL/200 2048 CONNECT login.microsoftonline.com:443 - FIRSTUP_PARENT/10.30.0.50 -

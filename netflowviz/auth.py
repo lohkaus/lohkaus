@@ -90,6 +90,8 @@ def required_role(method: str, path: str) -> str:
         return "admin"
     if method in SAFE_METHODS:
         return "viewer"
+    if path.startswith("/api/v1/egress/ranges"):
+        return "admin"  # the organisation's own address space decides what counts as egress
     if method == "DELETE":
         return "admin"
     if method == "POST" and path == "/api/v1/plans/compare":

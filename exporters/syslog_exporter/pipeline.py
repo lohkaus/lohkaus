@@ -38,7 +38,9 @@ class Filters:
         self.until = until
 
     @staticmethod
-    def _in(ip: str, nets) -> bool:
+    def _in(ip: Optional[str], nets) -> bool:
+        if not ip:  # FQDN-only record (proxy / application rule log without the server IP)
+            return False
         addr = ipaddress.ip_address(ip)
         return any(addr.version == n.version and addr in n for n in nets)
 
@@ -57,14 +59,15 @@ class Filters:
 
 
 class Aggregator:
-    """Group records by (src_ip, dst_ip, protocol, dst_port, action[, src_port])."""
+    """Group records by (src_ip, dst_ip, protocol, dst_port, action, dst_fqdn, fqdn_only[, src_port])."""
 
     def __init__(self, ignore_src_port: bool = True):
         self.ignore_src_port = ignore_src_port
         self.flows: "OrderedDict[tuple, dict]" = OrderedDict()
 
     def add(self, rec: dict) -> None:
-        key = (rec["src_ip"], rec["dst_ip"], rec["protocol"], rec.get("dst_port"), rec["action"])
+        key = (rec["src_ip"], rec.get("dst_ip"), rec["protocol"], rec.get("dst_port"), rec["action"],
+               rec.get("dst_fqdn"), rec.get("fqdn_only"))
         if not self.ignore_src_port:
             key += (rec.get("src_port"),)
         ts = rec.get("timestamp")
@@ -189,8 +192,8 @@ class Pipeline:
         else:
             out = dict(rec)
             out["first_seen"] = out["last_seen"] = out.get("timestamp")
-            self.unique_keys.add((rec["src_ip"], rec["dst_ip"], rec["protocol"], rec.get("dst_port"),
-                                  rec["action"]))
+            self.unique_keys.add((rec["src_ip"], rec.get("dst_ip"), rec["protocol"], rec.get("dst_port"),
+                                  rec["action"], rec.get("dst_fqdn")))
             self.pending.append(out)
 
     def pending_count(self) -> int:

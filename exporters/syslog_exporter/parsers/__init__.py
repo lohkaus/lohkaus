@@ -8,7 +8,7 @@ import os
 
 from .base import REGISTRY, Context, Parser, build_parsers, make_record, register  # noqa: F401
 
-BUILTIN = ("paloalto", "fortinet", "cisco", "checkpoint", "juniper", "nsx", "pfsense", "iptables", "azure", "cef",
+BUILTIN = ("paloalto", "fortinet", "cisco", "checkpoint", "juniper", "nsx", "pfsense", "iptables", "azure", "squid", "cef",
            "generic")
 
 

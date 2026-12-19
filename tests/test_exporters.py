@@ -129,7 +129,7 @@ def test_paloalto_csv():
     assert find(recs, src_ip="198.51.100.23")["action"] == "deny"
     assert find(recs, src_ip="10.10.1.20")["action"] == "deny"  # reset-both
     assert find(recs, dst_ip="8.8.8.8")["connections"] == 3  # repeat count
-    assert p.stats["paloalto"].skipped == 1
+    assert p.stats["paloalto"].skipped == 2  # session start + a truncated THREAT url line
     recs, _ = run_fixture("paloalto.log", count_session_start=True)
     assert len(recs) == 6
 
@@ -297,7 +297,10 @@ def test_nsx_dfw_packet_logs():
 
 def test_azure_firewall_logs():
     recs, p = run_fixture("azure_firewall.log")
-    assert len(recs) == 7  # application rule to an FQDN skipped
+    assert len(recs) == 8
+    app = find(recs, src_ip="10.10.0.12", dst_fqdn="security.ubuntu.com")  # application rule: FQDN-only
+    assert app.get("dst_ip") is None and app["dst_port"] == 443 and app["protocol"] == "tcp"
+    recs = [r for r in recs if r.get("dst_ip")]
     assert {r["device"] for r in recs} == {"azfw-hub"}
     legacy = find(recs, src_ip="10.10.0.12")
     assert (legacy["action"], legacy["rule"], legacy["dst_port"]) == ("allow", "allow-app-to-db", 5432)
@@ -311,6 +314,49 @@ def test_azure_firewall_logs():
     assert find(recs, src_ip="203.0.113.10")["dst_ip"] == "172.16.10.10"
     la = find(recs, src_ip="172.16.10.11")  # flat Log Analytics row
     assert la["action"] == "deny" and la["rule"] == "deny-dmz-to-db"
+
+
+def test_squid_access_log_gives_fqdn_only_records():
+    recs, p = run_fixture("squid.log", aggregate=True)
+    login = [r for r in recs if r.get("dst_fqdn") == "login.microsoftonline.com"]
+    assert {r.get("dst_ip") for r in login} == {"20.190.151.7", "10.30.0.50"}  # direct, and via a parent proxy
+    assert all(r["fqdn_only"] and r["dst_port"] == 443 for r in login)
+    wu = find(recs, dst_fqdn="download.windowsupdate.com")
+    assert (wu["dst_port"], wu["action"], wu["src_ip"]) == (80, "allow", "10.200.0.15")
+    denied = find(recs, dst_fqdn="torrent-tracker.example.org")
+    assert denied.get("dst_ip") is None and denied["action"] == "deny" and denied["dst_port"] == 6969
+
+
+def test_fqdn_fields_from_vendor_logs():
+    lines = [
+        # FortiGate traffic log with the TLS SNI / HTTP host in "hostname"
+        'date=2026-12-19 time=10:09:00 devname="fgt-edge" eventtime=1797674940 type="traffic" subtype="forward" '
+        'srcip=10.200.0.21 srcport=50123 srcintf="lan" dstip=140.82.112.6 dstport=443 dstintf="wan1" policyid=7 '
+        'proto=6 action="close" service="HTTPS" hostname="api.github.com" sentbyte=1200 rcvdbyte=34000',
+        # PAN-OS URL filtering log (THREAT, subtype url): FQDN evidence only
+        '<14>Dec 19 10:00:05 PA-3220-DC1 1,2026/12/19 10:00:05,013201001234,THREAT,url,2561,2026/12/19 10:00:05,'
+        '10.10.1.15,151.101.1.69,0.0.0.0,0.0.0.0,internet-out,,,ssl,vsys1,trust,untrust,ethernet1/1,ethernet1/3,'
+        'default,,34567,1,51234,443,0,0,0x400000,tcp,alert,"pypi.org/simple/requests/",(9999),computer-and-internet-info,'
+        'informational,client-to-server',
+        # Azure Firewall resource-specific application rule log
+        '{"category": "AZFWApplicationRule", "time": "2026-12-19T10:08:08Z", "properties": {"Protocol": "HTTPS", '
+        '"SourceIp": "10.10.0.13", "SourcePort": 51000, "DestinationPort": 443, "Fqdn": "api.github.com", '
+        '"Action": "Deny", "Rule": "default-deny"}}',
+        # generic key=value with an SNI field
+        'proxy: src=10.1.1.1 dst=93.184.216.34 dport=443 proto=tcp action=allow sni=www.example.com',
+        # CEF from a web gateway: dhost + request URL, no destination IP
+        'CEF:0|Vendor|SWG|1.0|100|web|3|src=10.1.1.2 dhost=files.example.net request=https://files.example.net/a act=blocked',
+    ]
+    recs, _ = run_lines(lines)
+    forti = find(recs, src_ip="10.200.0.21")
+    assert forti["dst_fqdn"] == "api.github.com" and forti["dst_ip"] == "140.82.112.6" and "fqdn_only" not in forti
+    pan = find(recs, src_ip="10.10.1.15")
+    assert (pan["dst_fqdn"], pan["fqdn_only"], pan["action"], pan["dst_port"]) == ("pypi.org", True, "allow", 443)
+    az = find(recs, src_ip="10.10.0.13")
+    assert az.get("dst_ip") is None and az["dst_fqdn"] == "api.github.com" and az["action"] == "deny"
+    assert find(recs, src_ip="10.1.1.1")["dst_fqdn"] == "www.example.com"
+    cef = find(recs, src_ip="10.1.1.2")
+    assert cef.get("dst_ip") is None and cef["dst_fqdn"] == "files.example.net" and cef["action"] == "deny"
 
 
 def test_cef_and_leef():
@@ -503,7 +549,7 @@ def test_dry_run_and_exit_codes(tmp_path, capsys):
     stats = json.loads(capsys.readouterr().out)
     assert stats["records"] > 40
     for name in ("paloalto", "fortinet", "cisco", "checkpoint", "juniper", "nsx", "pfsense", "iptables", "azure",
-                 "cef", "leef", "kv"):
+                 "squid", "cef", "leef", "kv"):
         assert stats["parsers"][name]["matched"] > 0, name
     assert cli_main([str(tmp_path / "missing*.log"), "-q"]) == 4
     assert cli_main([str(FIX / "paloalto.log"), "--format", "nope", "-q"]) == 2

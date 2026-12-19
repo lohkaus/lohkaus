@@ -11,7 +11,9 @@ PROTOCOL_NUMBERS = {
     0: "hopopt", 1: "icmp", 2: "igmp", 4: "ipip", 6: "tcp", 17: "udp", 41: "ipv6", 47: "gre",
     50: "esp", 51: "ah", 58: "ipv6-icmp", 88: "eigrp", 89: "ospf", 103: "pim", 112: "vrrp", 132: "sctp",
 }
-PROTOCOL_ALIASES = {"icmp6": "ipv6-icmp", "icmpv6": "ipv6-icmp", "ipv6icmp": "ipv6-icmp", "tcp6": "tcp", "udp6": "udp"}
+PROTOCOL_ALIASES = {"icmp6": "ipv6-icmp", "icmpv6": "ipv6-icmp", "ipv6icmp": "ipv6-icmp", "tcp6": "tcp", "udp6": "udp",
+                    # application-layer names some logs put in the protocol field (Azure application rules)
+                    "http": "tcp", "https": "tcp", "mssql": "tcp"}
 
 # Small well-known service table, used when a log only carries a service name.
 SERVICE_PORTS = {
@@ -110,6 +112,56 @@ def clean_ip(value) -> Optional[str]:
         return str(ipaddress.ip_address(text))
     except ValueError:
         return None
+
+
+_LABEL_RE = re.compile(r"^(?!-)[a-z0-9_-]{1,63}(?<!-)$")
+
+
+def clean_fqdn(value) -> Optional[str]:
+    """Lowercase host name (no scheme, port, path, trailing dot); None for IPs and non-names.
+
+    Accepts URLs too (``https://a.example.com/x`` -> ``a.example.com``). Same rules as the
+    server's ``netflowviz.services.fqdn.clean_fqdn``.
+    """
+    if value is None:
+        return None
+    text = str(value).strip().strip('"').lower()
+    if not text or text in ("-", "n/a", "none", "unknown"):
+        return None
+    if "://" in text:
+        text = text.split("://", 1)[1]
+    text = text.split("/", 1)[0].split("?", 1)[0]
+    if "@" in text:
+        text = text.rsplit("@", 1)[1]
+    if text.startswith("["):
+        return None
+    if text.count(":") == 1:
+        text = text.split(":", 1)[0]
+    text = text.rstrip(".")
+    if not text or len(text) > 253 or "." not in text or clean_ip(text):
+        return None
+    if not text.isascii():
+        try:
+            text = text.encode("idna").decode("ascii")
+        except UnicodeError:
+            return None
+    if not all(_LABEL_RE.match(label) for label in text.split(".")):
+        return None
+    return text
+
+
+def url_port(value) -> Optional[int]:
+    """Explicit port of a URL / ``host:port``, else 443 for https:// and 80 for http://."""
+    if not value:
+        return None
+    text = str(value).strip()
+    scheme = text.split("://", 1)[0].lower() if "://" in text else ""
+    hostport = (text.split("://", 1)[1] if scheme else text).split("/", 1)[0].rsplit("@", 1)[-1]
+    if not hostport.startswith("[") and hostport.count(":") == 1:
+        port = to_int(hostport.split(":", 1)[1])
+        if port and 0 < port <= 65535:
+            return port
+    return {"https": 443, "http": 80}.get(scheme)
 
 
 def empty_to_none(value) -> Optional[str]:

@@ -10,7 +10,8 @@ Defined in `netflowviz/schemas.py` (`FlowRecord`). Field list (`CANONICAL_FIELDS
 
 | field | type | notes |
 |---|---|---|
-| src_ip, dst_ip | string | **required**, IPv4 or IPv6 |
+| src_ip | string | **required**, IPv4 or IPv6 |
+| dst_ip | string | **required** unless `dst_fqdn` or `url` is given (FQDN-only record) |
 | src_port | int | informational |
 | dst_port | int | null / -1 if not applicable |
 | protocol | string or int | `tcp`, `udp`, `icmp` ... or IANA number; normalised to lowercase name |
@@ -23,6 +24,9 @@ Defined in `netflowviz/schemas.py` (`FlowRecord`). Field list (`CANONICAL_FIELDS
 | src_zone, dst_zone | string | source firewall's zone names (informational) |
 | device, rule, application_hint | string | informational |
 | source | string | per-record source override |
+| dst_fqdn | string | destination host name as requested (TLS SNI, HTTP Host, proxy CONNECT host, application rule FQDN); feeds the [internet egress view](#internet-egress-fqdn) |
+| url | string | requested URL; its host is used when `dst_fqdn` is empty, its scheme gives the port (443 / 80) when `dst_port` is empty |
+| fqdn_only | bool | `true` = the record only names traffic another source already counts (proxy / URL logs next to firewall logs): stored for the egress view, **not** added to flows. Records without `dst_ip` are always FQDN-only |
 
 Formats accepted for import and produced by export: `json` (array of records or `{"flows": [...]}`), `ndjson`, `csv` (header row = field names; unknown columns ignored).
 
@@ -288,6 +292,20 @@ Import the firewall policy that runs today and compare it with the observed flow
     * `mismatches[]` (`logged_rule`, `evaluated_rule`, counts, examples), `unknown_logged_rules[]` (rule names in flows that are not in the ruleset), `zones_ignored[]`, `group_policies` (iptables / nftables chain policies).
 - `GET /api/v1/rulesets/{id}/analysis` -> latest stored result (404 before the first run). `GET /api/v1/rulesets/{id}/analysis.csv` -> findings, columns `type,severity,rule_position,rule,detail,connections,suggestion` (types `unused`, `broad`, `shadowed-redundant|conflicting`, `overlap`, `deny-<category>`, `allowed-<category>`, `logged-rule-mismatch`).
 
+### Internet egress (FQDN)
+Mounted only when `NETFLOWVIZ_EGRESS_ENABLED` is not `0` (default on; `GET /api/v1/auth/me` reports `"features": {"egress": true|false}` and the UI hides the view when it is off). Logic: `netflowviz/analysis/egress.py`.
+
+**What counts as egress.** Each destination is classified with the admin-defined network ranges: inside a `managed` range -> egress with scope = the range name (most specific range wins); a non-global address (RFC 1918, CGNAT, link-local, ULA, multicast) or inside an `internal` range -> not egress; anything else -> scope `internet`. FQDN-only records count as `internet`.
+
+**Names.** Traffic imported with `dst_fqdn` / `url` is named directly (`resolved_by: "observed"`). Flows with only an IP are named from DNS evidence (`/egress/dns/import`, plus every observed name / IP pair) when the IP maps to exactly one name (`"dns"`); an IP behind several names keeps the IP as destination and lists them in `dns_names`. Parts of a flow already counted by named records are not counted twice.
+
+- `GET /api/v1/egress/ranges` -> `[{"id", "name", "cidr", "kind", "description", "created_by", "created_at"}]`
+- `POST /api/v1/egress/ranges` `{"name": "partner-x", "cidr": "145.40.12.0/24", "kind": "internal|managed", "description"}` -> 201 (**admin**). `PATCH` / `DELETE /api/v1/egress/ranges/{id}` (admin). The name `internet` is reserved.
+- `GET /api/v1/egress/destinations?source=&application=&scope=&status=allowed|denied|unapproved&flag=new|ip_only|nonstandard_port|blocked&q=&days_new=1&limit=2000` -> `{"summary", "total", "items"}`. One item per (source application, scope, destination, protocol, port): `application` (null = no application), `scope`, `destination` (FQDN or IP), `fqdn`, `domain`, `protocol`, `port`, `connections`, `bytes`, `allowed_connections`, `denied_connections`, `first_seen`, `last_seen`, `source_ips` / `source_ip_count`, `dst_ips` / `dst_ip_count`, `dns_names`, `resolved_by`, `sources`, `status`, `rule_id`, `flags`, `suggested_pattern`. `application=-` selects sources without an application. `new` = first seen within `days_new` days of the newest egress traffic (only when the data goes back further). `summary`: `destinations`, `connections`, `bytes`, `by_status`, `by_scope`, `new`, `ip_only`, `named`, `applications[]`, `domains[]` (top 50), `scopes`, `reference_time`.
+- Allowlist: `GET /api/v1/egress/rules`; `POST /api/v1/egress/rules` `{"application": "web-shop" | null, "pattern": "api.stripe.com" | "*.stripe.com" | "*" | "203.0.113.0/24", "ports": "443,8443" | [443] | "", "action": "allow|deny", "scope": "" | "internet" | "<managed range>", "description"}` -> 201; `POST /api/v1/egress/rules/bulk` `{"rules": [...]}` -> `{"created", "skipped", "rules"}` (exact duplicates skipped); `PATCH` / `DELETE /api/v1/egress/rules/{id}`. `*.domain` matches subdomains, not the domain itself. A rule for the source application beats a rule for every source; among equally specific rules a deny beats an allow.
+- `GET /api/v1/egress/export?format=json|csv|azure|paloalto|fortigate|squid&include_deny=true` -> the allowlist as config (attachment). Rules are grouped per (action, application, scope, ports); deny first. Sources = the application's CIDR mappings plus endpoint IPs outside them. `azure`: a Firewall Policy rule collection group (`properties.ruleCollections`); names on 80/443 (or no ports) -> application rules (`targetFqdns`), other ports -> network rules with `destinationFqdns` (needs DNS proxy; wildcards skipped with a note in `_notes`), IP patterns -> network rules. `paloalto`: custom URL categories for web ports, FQDN address objects otherwise. `fortigate`: FQDN / wildcard FQDN addresses (FortiOS 6.4+). `squid`: `dstdomain` ACLs + `http_access` lines ending in `http_access deny all`.
+- `POST /api/v1/egress/dns/import` (multipart `file` or raw body) -> `{"records", "pairs", "errors"}`. CSV / JSON / NDJSON with a name column (`fqdn`, `name`, `query`, `qname`, `domain`) and an IP column (`ip`, `answer`, `address`, `rdata`; several IPs comma / space separated or a JSON list), optional `timestamp`; or text lines `name ip` and dnsmasq `reply name is ip`. Non-IP answers (CNAME) are ignored. `GET /api/v1/egress/dns?fqdn=&ip=&limit=200`, `DELETE /api/v1/egress/dns` (admin) clears it.
+
 ### AI backend status
 - `GET /api/v1/ai/status` -> which AI backend recommendations use. Never returns secrets; `base_url` is reduced to `scheme://host[:port]`.
   ```json
@@ -337,6 +355,7 @@ Roles come from the claim `NETFLOWVIZ_OIDC_ROLES_CLAIM` (default `roles`; dotted
 | `DELETE` anything | - | - | yes |
 | `POST /api/v1/recommendations/{id}/approve` | - | - | yes |
 | `/api/v1/tokens`, `/api/v1/audit`, `/api/v1/settings*` (any method) | - | - | yes |
+| `POST/PATCH/DELETE /api/v1/egress/ranges*` (what counts as egress) | - | - | yes |
 
 Implemented in `netflowviz/auth.py` (`required_role`) as one global FastAPI dependency, so new routers follow the same rules.
 

@@ -1,6 +1,6 @@
 // Entry point: hash router, theme + API key handling.
 import { $, $$, html, setHTML, toast, toastError, openModal } from './util.js';
-import { getApiKey, setApiKey } from './api.js';
+import { getApiKey, setApiKey, featureOn } from './api.js';
 import * as overview from './views/overview.js';
 import * as flowmap from './views/flowmap.js';
 import * as flows from './views/flows.js';
@@ -11,12 +11,14 @@ import * as recommendations from './views/recommendations.js';
 import * as admin from './views/admin.js';
 import * as rulesView from './views/rules.js';
 import * as plansView from './views/plans.js';
+import * as egressView from './views/egress.js';
 import { initAuth } from './auth.js';
 
 const VIEWS = { overview, map: flowmap, flows, import: importer, inventory, policies, recommendations };
 VIEWS.admin = admin;  // API tokens + audit log (admins; see auth.js)
 VIEWS.rules = rulesView;  // existing firewall ruleset analysis (views/rules.js)
 VIEWS.plans = plansView;  // user-driven re-subnetting (views/plans.js)
+VIEWS.egress = egressView;  // internet egress by FQDN (views/egress.js); hidden when the server turns it off
 let cleanup = null;
 let current = null;
 
@@ -30,8 +32,9 @@ function parseHash() {
 
 async function route() {
   const { name, args, query } = parseHash();
-  const view = VIEWS[name] || overview;
-  const key = name in VIEWS ? name : 'overview';
+  const enabled = name in VIEWS && !(name === 'egress' && !featureOn('egress'));
+  const view = enabled ? VIEWS[name] : overview;
+  const key = enabled ? name : 'overview';
   $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === key));
   // views may handle sub-route changes in place (e.g. recommendation id)
   if (current === view && view.update && view.update(args, query) !== false) return;

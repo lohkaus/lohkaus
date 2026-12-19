@@ -473,3 +473,7 @@ body.role-viewer #nav a[data-view="import"] { display: none; }
 #ed-table tr.server-row .server-name { padding-left: 34px; white-space: nowrap; }
 #ed-table tr.server-row .tree { color: var(--text-3); margin-right: 6px; }
 #ed-table tr.server-row.moved td:first-child + td { box-shadow: inset 3px 0 0 var(--accent); }
+
+/* Internet egress view */
+.eg-code { margin: 0; max-height: 60vh; overflow: auto; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; font-family: var(--mono); font-size: 12px; white-space: pre; }
+#eg-dest-table td { vertical-align: top; }

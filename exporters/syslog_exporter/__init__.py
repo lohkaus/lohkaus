@@ -37,4 +37,7 @@ CANONICAL_FIELDS = [
     "rule",
     "application_hint",
     "source",
+    "dst_fqdn",
+    "url",
+    "fqdn_only",
 ]

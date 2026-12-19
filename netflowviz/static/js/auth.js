@@ -1,6 +1,6 @@
 // Sign-in state: GET /api/v1/auth/me on start, sign-in screen (oidc mode), user box in the sidebar.
 import { $, html, setHTML } from './util.js';
-import { api, session, setSession, hasRole } from './api.js';
+import { api, session, setSession, hasRole, featureOn } from './api.js';
 
 function showSignIn(reason) {
   document.body.classList.add('signed-out');
@@ -42,6 +42,8 @@ function applyRoleClasses() {
   // Admin view: admins only; in "none" mode always visible (it explains that auth is off).
   const adminLink = document.querySelector('#nav a[data-view="admin"]');
   if (adminLink) adminLink.hidden = !(session.mode === 'none' || hasRole('admin'));
+  const egressLink = document.querySelector('#nav a[data-view="egress"]');
+  if (egressLink) egressLink.hidden = !featureOn('egress');
 }
 
 /** Resolves true when the app may render views, false when the sign-in screen is shown. */

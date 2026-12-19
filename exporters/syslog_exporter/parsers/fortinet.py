@@ -3,7 +3,7 @@
 Used keys: date, time, tz, eventtime, devname, type, subtype, srcip, dstip,
 srcport, dstport, proto, action, sentbyte, rcvdbyte, sentpkt, rcvdpkt,
 policyid, policyname, srcintf, dstintf, app / service, srcname, dstname,
-hostname.
+hostname (HTTP Host / TLS SNI, also the record's ``dst_fqdn``), url.
 
 Actions: accept, close, timeout, server-rst, client-rst -> allow;
 deny, blocked, ip-conn, dropped -> deny. ``action=start`` (log at session start)
@@ -65,5 +65,6 @@ class FortinetParser(Parser):
             application_hint=kv.get("app") or kv.get("service"),
             src_hostname=kv.get("srcname"), dst_hostname=kv.get("dstname") or kv.get("hostname"),
             device=kv.get("devname") or env.host,
+            dst_fqdn=kv.get("hostname"), url=kv.get("url"),
         )
         return [rec] if rec else []
