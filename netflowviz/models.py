@@ -82,11 +82,24 @@ class Endpoint(Base):
     current_subnet: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # True when the endpoint is outside the environment being designed (internet, partner, ...).
     external: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Server inventory attributes (from a server list import or manual edit). ``environment`` and
+    # ``zone`` override the application's values when set (see ``effective_zone`` / ``effective_environment``).
+    server_type: Mapped[str | None] = mapped_column(String(64), nullable=True)  # web, db, app, lb, vm, k8s-node...
+    environment: Mapped[str | None] = mapped_column(String(64), nullable=True)  # prod, test, dev...
+    zone: Mapped[str | None] = mapped_column(String(64), nullable=True)  # security zone
     tags: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     application: Mapped[Application | None] = relationship(back_populates="endpoints")
+
+    @property
+    def effective_zone(self) -> str | None:
+        return self.zone or (self.application.zone if self.application is not None else None)
+
+    @property
+    def effective_environment(self) -> str | None:
+        return self.environment or (self.application.environment if self.application is not None else None)
 
 
 class CidrMapping(Base):
@@ -172,6 +185,9 @@ class SegmentationPolicy(Base):
     * ``deny_flow``       {"src_zone": "dmz", "dst_zone": "pci"} - traffic that must never be
       allowed between zones; matching observed flows are reported as violations and get no allow rule.
     * ``isolate_application`` {"application": "x"} - app gets a subnet of its own.
+    * ``environment_isolation`` {"environments": ["prod", "test"]} - subnets never mix environments:
+      nodes of each listed environment (empty list = all environments) only share a subnet with
+      nodes of the same environment. Subnet names get the environment as prefix (``prod-dmz-web``).
     """
 
     __tablename__ = "segmentation_policies"

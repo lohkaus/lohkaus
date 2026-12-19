@@ -23,6 +23,8 @@ export async function render(el) {
       ${t('Traffic', fmtBytes(s.total_bytes))}
       ${t('Endpoints', fmtNum(s.endpoints))}
       ${t('Unmapped endpoints', fmtNum(s.unmapped_endpoints), 'Endpoints not assigned to an application', s.unmapped_endpoints ? 'warn' : '')}
+      ${t('Zone crossings', fmtCompact(s.zone_crossing_connections || 0), `${fmtNum(s.zone_crossing_connections || 0)} connections in ${fmtNum(s.zone_crossing_pairs || 0)} zone pairs cross a security zone border`)}
+      ${t('Environment crossings', fmtCompact(s.environment_crossing_connections || 0), `${fmtNum(s.environment_crossing_connections || 0)} connections in ${fmtNum(s.environment_crossing_pairs || 0)} environment pairs (e.g. test → prod)`, s.environment_crossing_connections ? 'warn' : '')}
       ${t('Applications', fmtNum(s.applications))}
       ${t('Sources', fmtNum(s.sources))}
       ${t('Policies', fmtNum(s.policies))}

@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, db
-from .api import applications, endpoints, flows, graph, mappings, policies, sources, stats
+from .api import applications, endpoints, flows, graph, mappings, policies, servers, sources, stats
 from .api.common import require_api_key
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -50,6 +50,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
         flows.router,
         applications.router,
         endpoints.router,
+        servers.router,
         mappings.router,
         graph.router,
         policies.router,

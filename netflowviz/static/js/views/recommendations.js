@@ -149,11 +149,12 @@ function renderDetail(box, rec) {
       ${tile('Inter-subnet connections', fmtCompact(m.inter_subnet_connections), `${fmtCompact(m.intra_subnet_connections)} stay inside a subnet`, '', `${fmtNum(m.inter_subnet_connections)} of ${fmtNum(m.total_connections)}`)}
       ${tile('Subnets', fmtNum(m.subnet_count ?? subnets.length), base.subnet_count !== undefined ? `${fmtNum(base.subnet_count)} today` : '')}
       ${tile('Firewall rules', fmtNum(m.firewall_rule_count ?? rules.length), 'allow rules needed')}
-      ${tile('Violations', fmtNum(violations.length), violations.length ? 'see below' : 'all requirements met', violations.length ? 'bad' : 'good')}
+      ${tile('Violations', fmtNum(violations.length), (violations.length ? 'see below' : 'all requirements met') + (base.violation_count !== undefined ? ` · ${fmtNum(base.violation_count)} in current layout` : ''), violations.length ? 'bad' : 'good', 'Segmentation requirements broken by the proposed layout, compared with the current subnets')}
     </div>
     <div class="grid cols-2">
       <div class="card"><h2>Before vs after</h2><div class="compare">
         ${barGroup('Connections crossing subnets (lower is better)', [{ label: 'Current', value: base.crossing_ratio || 0, cls: 'base' }, { label: 'Proposed', value: m.crossing_ratio || 0, cls: 'prop' }], (v) => fmtPct(v))}
+        ${base.violation_count !== undefined ? barGroup('Segmentation violations (lower is better)', [{ label: 'Current', value: base.violation_count || 0, cls: 'base' }, { label: 'Proposed', value: violations.length, cls: 'prop' }], (v) => fmtNum(v)) : ''}
         ${base.subnet_count !== undefined ? barGroup('Subnet count', [{ label: 'Current', value: base.subnet_count || 0, cls: 'base' }, { label: 'Proposed', value: m.subnet_count ?? subnets.length, cls: 'prop' }], (v) => fmtNum(v)) : ''}
         ${barGroup('Proposed: connections by locality', [{ label: 'Intra', value: m.intra_subnet_connections || 0, cls: 'prop' }, { label: 'Inter', value: m.inter_subnet_connections || 0, cls: 'base' }], (v) => fmtCompact(v))}
       </div></div>
@@ -180,8 +181,9 @@ function renderDetail(box, rec) {
 </div>
     </div>
     <div class="card flush"><div class="card-head" style="padding:14px 16px 6px"><h2>Proposed subnets</h2><span class="spacer"></span><button class="btn small" id="subnets-csv">⇩ CSV</button></div>
-      ${subnets.length ? html`<div class="table-wrap" style="max-height:440px"><table class="tbl" id="subnets-table"><thead><tr><th>Name</th><th>CIDR</th><th>Zone</th><th>Applications</th><th class="num">Endpoints</th><th>Rationale</th></tr></thead>
+      ${subnets.length ? html`<div class="table-wrap" style="max-height:440px"><table class="tbl" id="subnets-table"><thead><tr><th>Name</th><th>CIDR</th><th>Zone</th><th>Environment</th><th>Applications</th><th class="num">Endpoints</th><th>Rationale</th></tr></thead>
         <tbody>${subnets.map((s) => html`<tr><td class="nowrap"><b>${s.name}</b></td><td class="mono nowrap">${s.cidr}</td><td>${s.zone ? html`<span class="badge accent">${s.zone}</span>` : ''}</td>
+          <td>${s.environment ? html`<span class="badge ${s.environments && s.environments.length > 1 ? 'warn' : ''}" title="${(s.environments || []).join(', ')}">${s.environment}${s.environments && s.environments.length > 1 ? ' +' + (s.environments.length - 1) : ''}</span>` : html`<span class="faint">–</span>`}</td>
           <td><div class="chips">${(s.applications || []).map((a) => html`<span class="badge">${a}</span>`)}</div></td><td class="num">${fmtNum(s.endpoint_count ?? (s.endpoints || []).length)}</td>
           <td class="rationale">${s.rationale || ''}</td></tr>`)}</tbody></table></div>` : emptyState('No subnets proposed', 'There may be no flows matching the run parameters.')}
     </div>
@@ -219,7 +221,7 @@ function renderDetail(box, rec) {
   if (vm) vm.onclick = () => { box.querySelectorAll('.more-viol').forEach((x) => x.classList.remove('hidden')); vm.remove(); };
 
   box.querySelector('#subnets-csv').onclick = () => {
-    const rows = [['name', 'cidr', 'zone', 'applications', 'endpoint_count', 'rationale'], ...subnets.map((s) => [s.name, s.cidr, s.zone || '', (s.applications || []).join(' '), s.endpoint_count ?? '', s.rationale || ''])];
+    const rows = [['name', 'cidr', 'zone', 'environment', 'applications', 'endpoint_count', 'rationale'], ...subnets.map((s) => [s.name, s.cidr, s.zone || '', s.environment || '', (s.applications || []).join(' '), s.endpoint_count ?? '', s.rationale || ''])];
     download(`subnets-${rec.id}.csv`, rows.map((r) => r.map((v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v)).join(',')).join('\n') + '\n', 'text/csv');
   };
 

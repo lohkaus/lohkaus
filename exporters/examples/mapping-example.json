@@ -1,0 +1,13 @@
+{
+  "fields": {
+    "src_ip": ["source", "client"],
+    "dst_ip": ["target", "server"],
+    "dst_port": ["target_port"],
+    "rule": ["acl_name"],
+    "device": ["appliance"]
+  },
+  "actions": {"ok": "allow", "nok": "deny", "pass-through": "allow"},
+  "match": "fwlog",
+  "replace": false,
+  "iptables_actions": {"FW-CUSTOM-REJECT": "deny", "LOG-ONLY": "unknown"}
+}

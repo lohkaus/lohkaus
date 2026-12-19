@@ -28,10 +28,29 @@ const TEMPLATE_ROWS = [
 const csvCell = (v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 export const templateCsv = () => [TEMPLATE_HEADER, ...TEMPLATE_ROWS].map((r) => r.map(csvCell).join(',')).join('\n') + '\n';
 
+export const SERVER_HEADER = ['name', 'ip', 'server_type', 'environment', 'zone', 'application', 'owner', 'description'];
+const SERVER_ROWS = [
+  ['web-01', '10.10.1.15', 'web', 'prod', 'dmz', 'webshop', 'ecommerce', 'Shop frontend'],
+  ['db-01', '10.20.3.40;10.20.3.41', 'db', 'prod', 'data', 'orders-db', 'dba-team', 'Primary + VIP'],
+  ['web-t01', '10.50.1.15', 'web', 'test', 'dmz', 'webshop-test', 'ecommerce', 'Test frontend'],
+];
+export const serverTemplateCsv = () => [SERVER_HEADER, ...SERVER_ROWS].map((r) => r.map(csvCell).join(',')).join('\n') + '\n';
+const SERVER_COLUMNS = [
+  ['name', 'hostname, server, server_name', 'Server name'],
+  ['ip', 'ip_address, address, ips', 'Required. Several IPs separated by ; or |, or repeat the row'],
+  ['server_type', 'type, role', 'web, db, app, lb, vm, k8s-node…'],
+  ['environment', 'env', 'prod, test, dev…'],
+  ['zone', 'security_zone, segment', 'Security zone'],
+  ['application', 'app', 'Created if missing; endpoint is assigned to it'],
+  ['owner, description, tags', '', 'Optional; tags as "pci;team=x"'],
+];
+
 let file = null;
+let serverFile = null;
 
 export async function render(el) {
   file = null;
+  serverFile = null;
   setHTML(el, html`
     <div class="page-head"><h1>Import flows</h1><span class="sub">CSV, JSON or NDJSON in the canonical format — from any firewall, NetFlow collector or SIEM export</span></div>
     <div class="grid cols-2">
@@ -56,6 +75,26 @@ export async function render(el) {
             <div class="form-actions"><button class="btn primary" type="submit" id="imp-btn">⇧ Import</button></div>
           </form>
           <div id="imp-result" class="result"></div>
+        </div>
+        <div class="card" id="srv-card">
+          <div class="card-head"><h2>Import server list</h2><span class="spacer"></span><button class="btn small" id="srv-tpl" type="button">⇩ Server list template</button></div>
+          <p class="muted small">CMDB / VM inventory export with server name, IP address, server type, environment and security zone.
+            Endpoints are matched by IP (created if new); environment and zone on a server override its application's values and drive the
+            <a href="#/map">flow map</a> border highlighting.</p>
+          <form id="srv-form">
+            <div class="dropzone" id="srv-drop" tabindex="0" role="button" aria-label="Choose or drop a server list">
+              <div class="big">⇪</div>
+              <div><b>Drop a server list here</b> or click to choose</div>
+              <div class="hint">.csv · .json · .ndjson — headers are matched case-insensitively (hostname, ip_address, role, env, security_zone…)</div>
+              <div class="file" id="srv-fname"></div>
+              <input type="file" id="srv-file" accept=".csv,.json,.ndjson,.jsonl,.txt,text/csv,application/json" hidden>
+            </div>
+            <details class="small" style="margin-top:10px"><summary>Columns &amp; accepted aliases</summary>
+              <table class="tbl" style="margin-top:6px"><thead><tr><th>Column</th><th>Aliases</th><th>Meaning</th></tr></thead>
+              <tbody>${SERVER_COLUMNS.map(([c, a, m]) => html`<tr><td class="mono">${c}</td><td class="small faint">${a}</td><td class="small">${m}</td></tr>`)}</tbody></table></details>
+            <div class="form-actions"><a class="btn small ghost" href="/api/v1/servers/export?format=csv" download>⇩ Export current servers</a><span class="spacer"></span><button class="btn primary" type="submit" id="srv-btn">⇧ Import servers</button></div>
+          </form>
+          <div id="srv-result" class="result"></div>
         </div>
         <div class="card flush"><div class="card-head" style="padding:14px 16px 0"><h2>Recent imports</h2></div><div id="imp-list">${loading()}</div></div>
       </div>
@@ -108,6 +147,40 @@ export async function render(el) {
       btn.disabled = false;
     }
   };
+  // ---- server list
+  const sdrop = el.querySelector('#srv-drop');
+  const sinput = el.querySelector('#srv-file');
+  const setServerFile = (f) => {
+    serverFile = f || null;
+    setHTML(el.querySelector('#srv-fname'), serverFile ? html`${serverFile.name} <span class="faint">(${fmtNum(serverFile.size)} bytes)</span>` : '');
+  };
+  sdrop.onclick = () => sinput.click();
+  sdrop.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sinput.click(); } };
+  sinput.onchange = () => setServerFile(sinput.files[0]);
+  sdrop.addEventListener('dragover', (e) => { e.preventDefault(); sdrop.classList.add('over'); });
+  sdrop.addEventListener('dragleave', () => sdrop.classList.remove('over'));
+  sdrop.addEventListener('drop', (e) => { e.preventDefault(); sdrop.classList.remove('over'); if (e.dataTransfer.files.length) setServerFile(e.dataTransfer.files[0]); });
+  el.querySelector('#srv-tpl').onclick = () => download('netflowviz-servers-template.csv', serverTemplateCsv(), 'text/csv');
+  el.querySelector('#srv-form').onsubmit = async (e) => {
+    e.preventDefault();
+    if (!serverFile) { toast('Choose a server list first', 'error'); return; }
+    const btn = el.querySelector('#srv-btn');
+    btn.disabled = true;
+    const res = el.querySelector('#srv-result');
+    setHTML(res, loading('Importing servers…'));
+    try {
+      const r = await api.upload('/servers/import', serverFile);
+      showServerResult(res, r);
+      invalidate('apps');
+      toast(`Servers: ${fmtNum(r.created)} created, ${fmtNum(r.updated)} updated`, r.failed ? 'info' : 'success');
+    } catch (err) {
+      setHTML(res, '');
+      toastError(err);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
   getSources().then((list) => {
     const dl = el.querySelector('#imp-sources');
     for (const s of list || []) { const o = document.createElement('option'); o.value = s.name; dl.appendChild(o); }
@@ -122,6 +195,17 @@ function showResult(box, r) {
       <div class="tile"><div class="label">Imported</div><div class="value" style="color:var(--good)">${fmtNum(r.imported)}</div></div>
       <div class="tile ${r.failed ? 'warn' : ''}"><div class="label">Failed</div><div class="value">${fmtNum(r.failed)}</div></div></div>
     <div class="small muted">Batch #${r.batch_id ?? '–'} · source <b>${r.source}</b> — <a href="#/map">view on flow map →</a></div>
+    ${errs.length ? html`<h3 style="margin-top:12px">Errors</h3><div class="errors">${errs.slice(0, 200).map((x) => (typeof x === 'string' ? x : JSON.stringify(x)) + '\n')}</div>` : ''}`);
+}
+
+function showServerResult(box, r) {
+  const errs = r.errors || [];
+  setHTML(box, html`<div class="tiles" style="margin:0 0 10px">
+      <div class="tile"><div class="label">Received</div><div class="value">${fmtNum(r.received)}</div></div>
+      <div class="tile"><div class="label">Created</div><div class="value" style="color:var(--good)">${fmtNum(r.created)}</div></div>
+      <div class="tile"><div class="label">Updated</div><div class="value">${fmtNum(r.updated)}</div></div>
+      <div class="tile ${r.failed ? 'warn' : ''}"><div class="label">Failed</div><div class="value">${fmtNum(r.failed)}</div></div></div>
+    <div class="small muted"><a href="#/inventory/endpoints">view endpoints →</a> · <a href="#/map">highlight border crossings on the flow map →</a></div>
     ${errs.length ? html`<h3 style="margin-top:12px">Errors</h3><div class="errors">${errs.slice(0, 200).map((x) => (typeof x === 'string' ? x : JSON.stringify(x)) + '\n')}</div>` : ''}`);
 }
 

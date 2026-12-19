@@ -1,0 +1,5 @@
+# SYNTHETIC sample generic key=value / JSON firewall lines (custom appliance) - not real traffic.
+Dec 19 10:08:01 edge-fw01 fwlog: source=10.10.1.15 target=10.20.5.40 sport=52000 dport=443 transport=tcp verdict=ok acl_name=web-api bytes_sent=100 bytes_received=900
+Dec 19 10:08:02 edge-fw01 fwlog: source=10.10.1.16 target=10.20.5.40 sport=52001 dport=443 transport=tcp verdict=nok acl_name=web-api
+Dec 19 10:08:03 edge-fw01 fwlog: {"src_ip": "10.10.1.17", "dst_ip": "10.20.5.41", "dst_port": 8080, "protocol": "tcp", "action": "allow", "bytes": 512, "rule": "json-rule"}
+Dec 19 10:08:04 edge-fw01 fwlog: user=alice status=login-ok

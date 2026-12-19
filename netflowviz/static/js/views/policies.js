@@ -9,6 +9,7 @@ export const KINDS = {
   max_hosts: { label: 'Max hosts per subnet', help: 'Upper bound of endpoints per subnet.' },
   deny_flow: { label: 'Deny flow between zones', help: 'Traffic that must never be allowed from one zone to another. Matching observed flows are reported as violations and get no allow rule.' },
   isolate_application: { label: 'Isolate application', help: 'The application gets a subnet of its own.' },
+  environment_isolation: { label: 'Environment isolation', help: 'Subnets never mix environments: systems of each selected environment (e.g. prod vs test) only share subnets with the same environment. Select none = all environments.' },
 };
 
 export function describeParams(kind, p = {}) {
@@ -18,6 +19,7 @@ export function describeParams(kind, p = {}) {
     case 'max_hosts': return `≤ ${p.max_hosts} hosts`;
     case 'deny_flow': return `${p.src_zone || '*'} ✕→ ${p.dst_zone || '*'}`;
     case 'isolate_application': return p.application || '';
+    case 'environment_isolation': return p.environments && p.environments.length ? `environments: ${p.environments.join(', ')}` : 'all environments';
     default: return JSON.stringify(p);
   }
 }
@@ -66,7 +68,7 @@ async function load() {
   });
 }
 
-function paramsFields(kind, p, apps, zones) {
+function paramsFields(kind, p, apps, zones, envs = []) {
   const appChecks = (sel) => html`<input type="search" class="chk-filter" placeholder="Filter applications…" style="margin-bottom:6px;width:100%">
     <div class="checklist">${apps.length ? apps.map((a) => html`<label title="${a.name}"><input type="checkbox" name="applications" data-multi value="${a.name}" ${sel.includes(a.name) ? 'checked' : ''}>${a.name}${a.zone ? html` <span class="faint small">· ${a.zone}</span>` : ''}</label>`) : html`<span class="faint small">No applications known yet.</span>`}</div>`;
   const zoneInput = (name, val) => html`<input type="text" name="${name}" list="pol-zones" value="${val || ''}" placeholder="zone name">`;
@@ -76,6 +78,12 @@ function paramsFields(kind, p, apps, zones) {
       const all = Array.from(new Set([...zones, ...sel])).sort();
       return html`<label class="field">Zones</label><div class="checklist">${all.length ? all.map((z) => html`<label><input type="checkbox" name="zones" data-multi value="${z}" ${sel.includes(z) ? 'checked' : ''}>${z}</label>`) : html`<span class="faint small">No zones known — set zones on applications in Inventory.</span>`}</div>
         <label class="field" style="margin-top:8px">Additional zones (comma separated)<input type="text" name="zones_extra" placeholder="pci, dmz"></label>`;
+    }
+    case 'environment_isolation': {
+      const sel = p.environments || [];
+      const all = Array.from(new Set([...envs, ...sel])).sort();
+      return html`<label class="field">Environments</label><div class="checklist" id="env-checks">${all.length ? all.map((z) => html`<label><input type="checkbox" name="environments" data-multi value="${z}" ${sel.includes(z) ? 'checked' : ''}>${z}</label>`) : html`<span class="faint small">No environments known — import a server list or set environments on applications.</span>`}</div>
+        <label class="field" style="margin-top:8px">Additional environments (comma separated)<input type="text" name="environments_extra" placeholder="prod, test"></label>`;
     }
     case 'separate':
     case 'together':
@@ -97,6 +105,10 @@ function collectParams(kind, form) {
     case 'zone_isolation': {
       const extra = (form.elements.zones_extra?.value || '').split(',').map((s) => s.trim()).filter(Boolean);
       return { zones: Array.from(new Set([...checked('zones'), ...extra])) };
+    }
+    case 'environment_isolation': {
+      const extra = (form.elements.environments_extra?.value || '').split(',').map((s) => s.trim()).filter(Boolean);
+      return { environments: Array.from(new Set([...checked('environments'), ...extra])) };
     }
     case 'separate':
     case 'together': {
@@ -124,6 +136,12 @@ async function policyForm(policy) {
   try { invalidate('apps'); apps = await getApplications(); } catch (e) { toastError(e); }
   apps = apps.slice().sort((a, b) => a.name.localeCompare(b.name));
   const zones = Array.from(new Set(apps.map((a) => a.zone).filter(Boolean))).sort();
+  const envs = new Set(apps.map((a) => a.environment).filter(Boolean));
+  try {
+    const eps = await api.get('/endpoints', { limit: 2000 });
+    for (const e of eps.items || []) { if (e.effective_environment) envs.add(e.effective_environment); if (e.effective_zone && !zones.includes(e.effective_zone)) zones.push(e.effective_zone); }
+  } catch { /* app values only */ }
+  zones.sort();
   const p = policy || { kind: 'zone_isolation', params: {}, enabled: true };
   const { form } = openModal(policy ? `Edit requirement` : 'New segmentation requirement', html`
     <div class="form-grid">
@@ -153,7 +171,7 @@ async function policyForm(policy) {
   const drawParams = () => {
     const k = kindSel.value;
     form.querySelector('#kind-help').textContent = KINDS[k]?.help || '';
-    setHTML(form.querySelector('#params'), paramsFields(k, k === p.kind ? p.params || {} : {}, apps, zones));
+    setHTML(form.querySelector('#params'), paramsFields(k, k === p.kind ? p.params || {} : {}, apps, zones, Array.from(envs)));
     const flt = form.querySelector('.chk-filter');
     if (flt) flt.oninput = () => form.querySelectorAll('.checklist label').forEach((l) => l.classList.toggle('hidden', !l.textContent.toLowerCase().includes(flt.value.toLowerCase())));
   };

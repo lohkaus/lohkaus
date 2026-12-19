@@ -38,7 +38,25 @@ APPS = [
     ("payments", "pci", "10.3.0.0/24", 3), ("card-vault", "pci", "10.3.0.0/24", 2),
     ("monitoring", "mgmt", "10.9.0.0/24", 2), ("backup", "mgmt", "10.9.0.0/24", 2), ("jumphost", "mgmt", "10.9.0.0/24", 1),
     ("ldap", "mgmt", "10.9.0.0/24", 2),
+    ("orders-test", "app", "10.2.0.0/24", 2), ("orders-db-test", "data", "10.2.1.0/24", 1),
 ]
+APP_ENV = {"orders-test": "test", "orders-db-test": "test"}  # everything else: prod
+
+
+def server_type_of(name: str) -> str:
+    if name.endswith("-db") or "-db-" in name:
+        return "db"
+    if name in ("reverse-proxy",):
+        return "lb"
+    if name in ("web-portal",):
+        return "web"
+    if name in ("redis-cache", "kafka", "elastic"):
+        return "middleware"
+    if name in ("jumphost",):
+        return "bastion"
+    if name in ("monitoring", "backup", "ldap"):
+        return "infra"
+    return "app"
 REL = [  # src, dst, proto, port, connections, action
     ("reverse-proxy", "web-portal", "tcp", 443, 52000, "allow"), ("reverse-proxy", "api-gateway", "tcp", 443, 31000, "allow"),
     ("web-portal", "api-gateway", "tcp", 8443, 41000, "allow"), ("api-gateway", "orders", "tcp", 8080, 18000, "allow"),
@@ -62,6 +80,10 @@ REL = [  # src, dst, proto, port, connections, action
     ("external:192.0.2.77", "jumphost", "tcp", 22, 85, "deny"), ("payments", "external:203.0.113.200", "tcp", 443, 2600, "allow"),
     # intra-app
     ("kafka", "kafka", "tcp", 9093, 9000, "allow"), ("elastic", "elastic", "tcp", 9300, 6000, "allow"), ("redis-cache", "redis-cache", "tcp", 6379, 3000, "allow"),
+    # test environment (and a few test <-> prod leaks)
+    ("orders-test", "orders-db-test", "tcp", 5432, 2400, "allow"), ("orders-test", "orders-db", "tcp", 5432, 350, "allow"),
+    ("orders-test", "kafka", "tcp", 9092, 180, "allow"), ("orders-test", "catalog", "tcp", 8080, 420, "allow"), ("jumphost", "orders-test", "tcp", 22, 60, "allow"),
+    ("monitoring", "orders-test", "tcp", 9100, 300, "allow"),
 ]
 
 APP_ZONE = {a[0]: a[1] for a in APPS}
@@ -75,6 +97,7 @@ DESIGN = [
     ("data-streaming", "data", ["kafka", "elastic"], "Cluster traffic (kafka 9093, elastic 9300) stays intra-subnet."),
     ("pci-cde", "pci", ["payments", "card-vault"], "PCI zone isolation: cardholder-data environment on its own subnet."),
     ("mgmt", "mgmt", ["monitoring", "backup", "jumphost", "ldap"], "Management tooling."),
+    ("test-app-orders", "app", ["orders-test", "orders-db-test"], "Environment isolation: test systems never share a subnet with prod."),
 ]
 
 
@@ -90,12 +113,15 @@ class Store:
         counters: dict[str, int] = defaultdict(lambda: 10)
         for i, (name, zone, subnet, n) in enumerate(APPS, start=1):
             self.apps.append({"id": i, "name": name, "description": None, "owner": rnd.choice(["team-shop", "team-platform", "team-sec"]),
-                              "environment": "production", "criticality": "critical" if zone == "pci" else rnd.choice(["low", "medium", "high"]),
+                              "environment": APP_ENV.get(name, "prod"), "criticality": "critical" if zone == "pci" else rnd.choice(["low", "medium", "high"]),
                               "zone": zone, "tags": {"tier": zone} if zone != "pci" else {"pci": True}})
             for _ in range(n):
                 counters[zone] += 1
                 ip = APP_PREFIX[zone] + str(counters[zone])
-                self._add_ep(ip, f"{name}-{len([e for e in self.endpoints if e['application_id'] == i]) + 1:02d}", i, subnet)
+                self._add_ep(ip, f"{name}-{len([e for e in self.endpoints if e['application_id'] == i]) + 1:02d}", i, subnet,
+                             server_type=server_type_of(name))
+        # endpoint-level override from the server list: one monitoring collector sits in the app zone
+        next(e for e in self.endpoints if e["hostname"] == "monitoring-02")["zone"] = "app"
         for ip in ["10.2.3.50", "10.2.3.61"]:
             self._add_ep(ip, None, None, "10.2.0.0/22")
         for ip in ["203.0.113.10", "198.51.100.23", "192.0.2.77", "203.0.113.200"]:
@@ -119,6 +145,7 @@ class Store:
             {"id": 2, "name": "DMZ must not reach PCI", "kind": "deny_flow", "params": {"src_zone": "dmz", "dst_zone": "pci"}, "enabled": True, "description": None},
             {"id": 3, "name": "Max 200 hosts", "kind": "max_hosts", "params": {"max_hosts": 200}, "enabled": True, "description": None},
             {"id": 4, "name": "DBs apart from apps", "kind": "separate", "params": {"applications": ["orders", "orders-db"]}, "enabled": False, "description": "<b>not</b> html"},
+            {"id": 5, "name": "Prod / test isolation", "kind": "environment_isolation", "params": {"environments": ["prod", "test"]}, "enabled": True, "description": None},
         ]
         self.imports = [
             {"id": 1, "source": "fw-dc1-paloalto", "format": "csv", "received": 412, "imported": 410, "failed": 2, "errors": ["row 17: invalid src_ip 'n/a'", "row 230: missing dst_ip"], "created_at": (NOW - timedelta(days=6)).isoformat()},
@@ -131,9 +158,16 @@ class Store:
                                    created=NOW - timedelta(hours=3))
 
     # -- data helpers --
-    def _add_ep(self, ip, hostname, app_id, subnet, external=False):
+    def _add_ep(self, ip, hostname, app_id, subnet, external=False, server_type=None, environment=None, zone=None):
         self.endpoints.append({"id": len(self.endpoints) + 1, "ip": ip, "hostname": hostname, "application_id": app_id, "current_subnet": subnet,
-                               "external": external, "tags": {}, "first_seen": (NOW - timedelta(days=6)).isoformat(), "last_seen": NOW.isoformat()})
+                               "external": external, "server_type": server_type, "environment": environment, "zone": zone,
+                               "tags": {}, "first_seen": (NOW - timedelta(days=6)).isoformat(), "last_seen": NOW.isoformat()})
+
+    def effective(self, e, attr):
+        if e is None:
+            return None
+        a = self.app_by_id(e["application_id"]) if e.get("application_id") else None
+        return e.get(attr) or (a.get(attr) if a else None)
 
     def _eps_for(self, ref: str):
         if ":" in ref:
@@ -170,7 +204,8 @@ class Store:
 
     def ep_out(self, e):
         a = self.app_by_id(e["application_id"]) if e["application_id"] else None
-        return {**e, "application": a["name"] if a else None}
+        return {**e, "application": a["name"] if a else None, "effective_zone": self.effective(e, "zone"),
+                "effective_environment": self.effective(e, "environment")}
 
     def next_id(self, kind, items):
         return max([x["id"] for x in items] + [0]) + 1
@@ -182,14 +217,21 @@ class Store:
         if level == "endpoint" or not a:
             t = "endpoint" if a else ("external" if e and e["external"] else "unmapped")
             return {"id": f"ip:{ip}", "label": (e and e["hostname"]) or ip, "type": t if level == "endpoint" or not a else "endpoint",
-                    "application": a["name"] if a else None, "zone": a["zone"] if a else None, "subnet": e["current_subnet"] if e else None,
+                    "application": a["name"] if a else None, "zone": self.effective(e, "zone"), "environment": self.effective(e, "environment"),
+                    "server_type": e.get("server_type") if e else None, "subnet": e["current_subnet"] if e else None,
                     "endpoint_count": 1, "ip": ip, "connections": 0, "bytes": 0}
-        subnets = {x["current_subnet"] for x in self.endpoints if x["application_id"] == a["id"]}
-        return {"id": f"app:{a['name']}", "label": a["name"], "type": "application", "application": a["name"], "zone": a["zone"],
-                "subnet": next(iter(subnets)) if len(subnets) == 1 else None, "endpoint_count": self.app_out(a)["endpoint_count"],
+        members = [x for x in self.endpoints if x["application_id"] == a["id"]]
+        subnets = {x["current_subnet"] for x in members}
+        node = {"id": f"app:{a['name']}", "label": a["name"], "type": "application", "application": a["name"], "zone": a["zone"],
+                "environment": a.get("environment"), "server_type": next((x["server_type"] for x in members if x.get("server_type")), None),
+                "subnet": next(iter(subnets)) if len(subnets) == 1 else None, "endpoint_count": len(members),
                 "ip": None, "connections": 0, "bytes": 0}
+        zones = sorted({self.effective(x, "zone") for x in members} - {None})
+        if len(zones) > 1:
+            node["zones"] = zones
+        return node
 
-    def graph(self, level="application", action="all", min_connections=0, source="", include_external=True):
+    def graph(self, level="application", action="all", min_connections=0, source="", include_external=True, crossing=""):
         nodes: dict[str, dict] = {}
         edges: dict[tuple, dict] = {}
         for f in self.flows:
@@ -216,6 +258,17 @@ class Store:
                 continue
             e["actions"] = sorted(e["actions"])
             e["services"] = [{"protocol": p, "port": port, "connections": c} for (p, port), c in sorted(e["services"].items(), key=lambda x: -x[1])]
+            sn, tn = nodes[e["source"]], nodes[e["target"]]
+            sz, tz, se, te = sn.get("zone"), tn.get("zone"), sn.get("environment"), tn.get("environment")
+            e.update(src_zone=sz, dst_zone=tz, src_environment=se, dst_environment=te,
+                     crosses_zone=bool(sz and tz and sz != tz), crosses_environment=bool(se and te and se != te),
+                     border_unknown=not (sz and tz and se and te) and e["source"] != e["target"])
+            if crossing == "zone" and not e["crosses_zone"]:
+                continue
+            if crossing == "environment" and not e["crosses_environment"]:
+                continue
+            if crossing == "any" and not (e["crosses_zone"] or e["crosses_environment"]):
+                continue
             out_edges.append(e)
         used = {e["source"] for e in out_edges} | {e["target"] for e in out_edges}
         for e in out_edges:
@@ -223,6 +276,43 @@ class Store:
                 nodes[nid]["connections"] += e["connections"]
                 nodes[nid]["bytes"] += e["bytes"]
         return {"level": level, "nodes": [n for n in nodes.values() if n["id"] in used], "edges": out_edges}
+
+    def crossings(self, type="any", action="allow", source=""):
+        kinds = ["zone", "environment"] if type == "any" else [type]
+        rows: dict[tuple, dict] = {}
+        total = 0
+        cc = {k: 0 for k in kinds}
+        unk = {k: 0 for k in kinds}
+        for f in self.flows:
+            if action != "all" and f["action"] != action:
+                continue
+            if source and f["source"] != source:
+                continue
+            total += f["connections"]
+            se, de = self.ep_by_ip(f["src_ip"]), self.ep_by_ip(f["dst_ip"])
+            for k in kinds:
+                a, b = self.effective(se, k), self.effective(de, k)
+                if not a or not b:
+                    unk[k] += f["connections"]
+                    continue
+                if a == b:
+                    continue
+                cc[k] += f["connections"]
+                r = rows.setdefault((k, a, b), {"kind": k, "src": a, "dst": b, "connections": 0, "bytes": 0, "flow_count": 0,
+                                                "services": defaultdict(int), "applications": defaultdict(int)})
+                r["connections"] += f["connections"]
+                r["bytes"] += f["bytes"]
+                r["flow_count"] += 1
+                r["services"][(f["protocol"], f["dst_port"])] += f["connections"]
+                sa, da = self.app_of_ip(f["src_ip"]), self.app_of_ip(f["dst_ip"])
+                r["applications"][f"{sa['name'] if sa else f['src_ip']}->{da['name'] if da else f['dst_ip']}"] += f["connections"]
+        out = []
+        for r in sorted(rows.values(), key=lambda r: -r["connections"]):
+            svc = sorted(r["services"].items(), key=lambda kv: -kv[1])[:5]
+            apps = sorted(r["applications"].items(), key=lambda kv: -kv[1])
+            out.append({**r, "services": [{"protocol": p, "port": port, "connections": c} for (p, port), c in svc],
+                        "applications": [a for a, _ in apps[:5]], "application_pairs": len(apps)})
+        return {"type": type, "action": action, "total_connections": total, "crossing_connections": cc, "unknown_connections": unk, "rows": out}
 
     # -- recommendation --
     def create_recommendation(self, params: dict, created: datetime | None = None) -> dict:
@@ -237,7 +327,8 @@ class Store:
             cursor = (cursor + size - 1) // size * size
             cidr = f"{ipaddress.ip_address(cursor)}/{prefix}"
             cursor += size
-            subnets.append({"name": name, "cidr": cidr, "zone": zone, "applications": apps, "endpoints": eps, "endpoint_count": len(eps), "rationale": why})
+            envs = sorted({APP_ENV.get(a, "prod") for a in apps})
+            subnets.append({"name": name, "cidr": cidr, "zone": zone, "environment": envs[0], "applications": apps, "endpoints": eps, "endpoint_count": len(eps), "rationale": why})
             for a in apps:
                 assignments[a] = name
         by_name = {s["name"]: s for s in subnets}
@@ -354,7 +445,11 @@ def create_app() -> FastAPI:
         return {"flows": len(st.flows), "endpoints": len(st.endpoints), "applications": len(st.apps), "sources": len(st.sources),
                 "policies": len(st.policies), "recommendations": len(st.recs), "total_connections": sum(f["connections"] for f in st.flows),
                 "total_bytes": sum(f["bytes"] for f in st.flows),
-                "unmapped_endpoints": sum(1 for e in st.endpoints if not e["application_id"] and not e["external"])}
+                "unmapped_endpoints": sum(1 for e in st.endpoints if not e["application_id"] and not e["external"]),
+                **(lambda c: {"zone_crossing_connections": c["crossing_connections"]["zone"],
+                              "environment_crossing_connections": c["crossing_connections"]["environment"],
+                              "zone_crossing_pairs": sum(1 for r in c["rows"] if r["kind"] == "zone"),
+                              "environment_crossing_pairs": sum(1 for r in c["rows"] if r["kind"] == "environment")})(st.crossings("any", "all"))}
 
     @app.get(V + "/sources")
     def sources():
@@ -430,8 +525,84 @@ def create_app() -> FastAPI:
         return {"total": len(rows), "items": rows[offset: offset + limit]}
 
     @app.get(V + "/graph")
-    def graph(level: str = "application", action: str = "all", min_connections: int = 0, source: str = "", include_external: bool = True):
-        return st.graph(level, action, min_connections, source, include_external)
+    def graph(level: str = "application", action: str = "all", min_connections: int = 0, source: str = "", include_external: bool = True,
+              crossing: str = ""):
+        return st.graph(level, action, min_connections, source, include_external, crossing)
+
+    @app.get(V + "/crossings")
+    def crossings(type: str = "any", action: str = "allow", source: str = ""):
+        return st.crossings(type, action, source)
+
+    SERVER_ALIASES = {"hostname": "name", "server": "name", "server_name": "name", "ip_address": "ip", "address": "ip", "type": "server_type",
+                      "role": "server_type", "env": "environment", "security_zone": "zone", "segment": "zone", "app": "application"}
+
+    @app.post(V + "/servers/import")
+    async def servers_import(request: Request, format: str = ""):
+        ctype = request.headers.get("content-type", "")
+        if "multipart" in ctype:
+            up = (await request.form()).get("file")
+            if up is None:
+                raise HTTPException(422, "multipart field 'file' is required")
+            raw, fname = await up.read(), up.filename or ""
+        else:
+            raw, fname = await request.body(), ""
+        text = raw.decode("utf-8-sig", "replace")
+        fmt = format or ("json" if fname.endswith(".json") else "ndjson" if fname.endswith((".ndjson", ".jsonl")) else "csv")
+        if fmt == "csv":
+            records = list(csv.DictReader(io.StringIO(text)))
+        elif fmt == "json":
+            data = json.loads(text)
+            records = data.get("servers", []) if isinstance(data, dict) else data
+        else:
+            records = [json.loads(line) for line in text.splitlines() if line.strip()]
+        created = updated = 0
+        errors = []
+        for i, r in enumerate(records, start=1):
+            r = {SERVER_ALIASES.get(k.strip().lower().replace(" ", "_"), k.strip().lower().replace(" ", "_")): (v.strip() if isinstance(v, str) else v) for k, v in r.items() if k}
+            ips = [x for x in str(r.get("ip") or "").replace("|", ";").split(";") if x.strip()]
+            try:
+                ips = [str(ipaddress.ip_address(x.strip())) for x in ips]
+                if not ips:
+                    raise ValueError
+            except ValueError:
+                errors.append(f"record {i}: invalid or missing ip")
+                continue
+            app_id = None
+            if r.get("application"):
+                a = next((x for x in st.apps if x["name"] == r["application"]), None)
+                if a is None:
+                    a = {"id": st.next_id("a", st.apps), "name": r["application"], "description": None, "owner": r.get("owner") or None,
+                         "environment": None, "criticality": None, "zone": None, "tags": {}}
+                    st.apps.append(a)
+                app_id = a["id"]
+            for ip in ips:
+                e = st.ep_by_ip(ip)
+                if e is None:
+                    st._add_ep(ip, None, None, None)
+                    e = st.endpoints[-1]
+                    created += 1
+                else:
+                    updated += 1
+                if r.get("name"):
+                    e["hostname"] = r["name"]
+                for k in ("server_type", "environment", "zone"):
+                    if r.get(k):
+                        e[k] = r[k]
+                if app_id:
+                    e["application_id"] = app_id
+        return {"received": len(records), "created": created, "updated": updated, "failed": len(errors), "errors": errors}
+
+    @app.get(V + "/servers/export")
+    def servers_export(format: str = "csv"):
+        rows = [{"name": e["hostname"], "ip": e["ip"], "server_type": e.get("server_type"), "environment": e.get("environment"), "zone": e.get("zone"),
+                 "application": st.ep_out(e)["application"]} for e in st.endpoints]
+        if format == "json":
+            return rows
+        buf = io.StringIO()
+        w = csv.DictWriter(buf, fieldnames=["name", "ip", "server_type", "environment", "zone", "application"])
+        w.writeheader()
+        w.writerows(rows)
+        return PlainTextResponse(buf.getvalue(), media_type="text/csv")
 
     # applications
     @app.get(V + "/applications")
@@ -465,10 +636,11 @@ def create_app() -> FastAPI:
 
     # endpoints
     @app.get(V + "/endpoints")
-    def endpoints(application: str = "", unmapped: bool = False, q: str = "", limit: int = 100, offset: int = 0):
+    def endpoints(application: str = "", unmapped: bool = False, q: str = "", environment: str = "", zone: str = "", limit: int = 100, offset: int = 0):
         rows = [st.ep_out(e) for e in st.endpoints]
         rows = [r for r in rows if (not application or r["application"] == application) and (not unmapped or not r["application_id"])
-                and (not q or q in r["ip"] or q in (r["hostname"] or ""))]
+                and (not q or q in r["ip"] or q in (r["hostname"] or "")) and (not environment or r["effective_environment"] == environment)
+                and (not zone or r["effective_zone"] == zone)]
         return {"total": len(rows), "items": rows[offset: offset + limit]}
 
     @app.patch(V + "/endpoints/{eid}")
@@ -525,7 +697,8 @@ def create_app() -> FastAPI:
     @app.post(V + "/policies", status_code=201)
     async def policy_create(request: Request):
         b = await request.json()
-        if b.get("kind") not in ("zone_isolation", "separate", "together", "max_hosts", "deny_flow", "isolate_application"):
+        if b.get("kind") not in ("zone_isolation", "separate", "together", "max_hosts", "deny_flow", "isolate_application",
+                                 "environment_isolation"):
             raise HTTPException(422, f"unknown policy kind {b.get('kind')!r}")
         p = {"id": st.next_id("p", st.policies), "enabled": True, "description": None, "params": {}, **b}
         st.policies.append(p)

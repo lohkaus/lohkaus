@@ -100,12 +100,23 @@ function appForm(app, zones) {
 }
 
 /* ---------------- Endpoints ---------------- */
-const epFilter = { q: '', unmapped: false, application: '', offset: 0 };
+const epFilter = { q: '', unmapped: false, application: '', environment: '', zone: '', offset: 0 };
 const EP_PAGE = 50;
+
+const SERVER_TYPES = ['web', 'app', 'db', 'lb', 'cache', 'middleware', 'vm', 'k8s-node', 'bastion', 'infra', 'workstation'];
 
 async function renderEndpoints(body) {
   let apps = [];
   try { apps = await getApplications(); } catch (e) { toastError(e); }
+  // filter choices: app-level values + values seen on endpoints (loaded lazily from the server export would be heavy; use a sample page)
+  let envs = new Set(apps.map((a) => a.environment).filter(Boolean));
+  let zones = new Set(apps.map((a) => a.zone).filter(Boolean));
+  try {
+    const sample = await api.get('/endpoints', { limit: 2000 });
+    for (const e of sample.items || []) { if (e.effective_environment) envs.add(e.effective_environment); if (e.effective_zone) zones.add(e.effective_zone); }
+  } catch { /* filters fall back to app values */ }
+  envs = Array.from(envs).sort(); zones = Array.from(zones).sort();
+  const opt = (list, sel) => list.map((v) => html`<option ${v === sel ? 'selected' : ''}>${v}</option>`);
   setHTML(body, html`<div class="grid side">
     <div class="card">
       <h2>Bulk assign</h2>
@@ -120,11 +131,18 @@ async function renderEndpoints(body) {
       <div class="toolbar" style="padding:12px 16px;border-bottom:1px solid var(--border)">
         <label class="field">Search<input type="search" id="ep-q" placeholder="IP or hostname" value="${epFilter.q}"></label>
         <label class="field">Application<select id="ep-app"><option value="">all</option>${apps.map((a) => html`<option ${a.name === epFilter.application ? 'selected' : ''}>${a.name}</option>`)}</select></label>
+        <label class="field">Environment<select id="ep-env"><option value="">all</option>${opt(envs, epFilter.environment)}</select></label>
+        <label class="field">Zone<select id="ep-zone"><option value="">all</option>${opt(zones, epFilter.zone)}</select></label>
         <label class="check" style="padding-bottom:6px"><input type="checkbox" id="ep-unmapped" ${epFilter.unmapped ? 'checked' : ''}> Unmapped only</label>
       </div>
       <div id="ep-table">${loading()}</div>
-    </div></div>`);
+    </div></div>
+    <datalist id="ep-env-list">${envs.map((v) => html`<option value="${v}">`)}</datalist>
+    <datalist id="ep-zone-list">${zones.map((v) => html`<option value="${v}">`)}</datalist>
+    <datalist id="ep-type-list">${SERVER_TYPES.map((v) => html`<option value="${v}">`)}</datalist>`);
   const reload = () => loadEndpoints(body, apps);
+  body.querySelector('#ep-env').onchange = (e) => { epFilter.environment = e.target.value; epFilter.offset = 0; reload(); };
+  body.querySelector('#ep-zone').onchange = (e) => { epFilter.zone = e.target.value; epFilter.offset = 0; reload(); };
   body.querySelector('#ep-q').oninput = debounce((e) => { epFilter.q = e.target.value.trim(); epFilter.offset = 0; reload(); }, 300);
   body.querySelector('#ep-app').onchange = (e) => { epFilter.application = e.target.value; epFilter.offset = 0; reload(); };
   body.querySelector('#ep-unmapped').onchange = (e) => { epFilter.unmapped = e.target.checked; epFilter.offset = 0; reload(); };
@@ -151,22 +169,31 @@ async function loadEndpoints(body, apps) {
   if (!box) return;
   setHTML(box, loading());
   try {
-    const res = await api.get('/endpoints', { q: epFilter.q, application: epFilter.application, unmapped: epFilter.unmapped ? 'true' : '', limit: EP_PAGE, offset: epFilter.offset });
+    const res = await api.get('/endpoints', { q: epFilter.q, application: epFilter.application, unmapped: epFilter.unmapped ? 'true' : '',
+      environment: epFilter.environment, zone: epFilter.zone, limit: EP_PAGE, offset: epFilter.offset });
     const items = res.items || [];
     const total = res.total || 0;
-    if (!items.length) { setHTML(box, emptyState('No endpoints', epFilter.q || epFilter.unmapped || epFilter.application ? 'Nothing matches the filters.' : 'Endpoints appear when flows are imported.')); return; }
-    setHTML(box, html`<div class="table-wrap"><table class="tbl" id="ep-tbl"><thead><tr><th>IP</th><th>Hostname</th><th>Application</th><th>Current subnet</th><th>Last seen</th></tr></thead>
+    if (!items.length) { setHTML(box, emptyState('No endpoints', epFilter.q || epFilter.unmapped || epFilter.application || epFilter.environment || epFilter.zone ? 'Nothing matches the filters.' : 'Endpoints appear when flows or a server list are imported.')); return; }
+    // value set on the endpoint itself vs inherited from its application
+    const eff = (own, effective) => (own ? html`${own}` : effective ? html`<span class="faint" title="inherited from the application">${effective}</span>` : html`<span class="faint">–</span>`);
+    setHTML(box, html`<div class="table-wrap"><table class="tbl" id="ep-tbl"><thead><tr><th>IP</th><th>Hostname</th><th>Type</th><th>Environment</th><th>Zone</th><th>Application</th><th>Current subnet</th><th></th></tr></thead>
       <tbody>${items.map((ep) => html`<tr>
-        <td class="mono">${ep.ip}${ep.external ? html` <span class="badge">external</span>` : ''}</td>
-        <td>${ep.hostname || ''}</td>
+        <td class="mono nowrap" title="last seen ${fmtDate(ep.last_seen)}">${ep.ip}${ep.external ? html` <span class="badge">external</span>` : ''}</td>
+        <td class="nowrap">${ep.hostname || ''}</td>
+        <td>${ep.server_type ? html`<span class="badge">${ep.server_type}</span>` : ''}</td>
+        <td class="ep-env">${eff(ep.environment, ep.effective_environment)}</td>
+        <td class="ep-zone">${ep.zone || ep.effective_zone ? html`<span class="badge accent">${eff(ep.zone, ep.effective_zone)}</span>` : html`<span class="faint">–</span>`}</td>
         <td><select data-ep="${ep.id}" style="max-width:200px">${appOptions(apps, ep.application_id, '— unmapped —')}</select></td>
         <td class="mono small">${ep.current_subnet || ''}</td>
-        <td class="small muted nowrap">${fmtDate(ep.last_seen)}</td></tr>`)}</tbody></table></div>
+        <td class="right"><button class="btn small" data-ep-edit="${ep.id}">Edit</button></td></tr>`)}</tbody></table></div>
       <div class="pager"><span>${fmtNum(epFilter.offset + 1)}–${fmtNum(epFilter.offset + items.length)} of ${fmtNum(total)}</span><span class="spacer"></span>
         <button class="btn small" id="ep-prev" ${epFilter.offset === 0 ? 'disabled' : ''}>← Prev</button>
         <button class="btn small" id="ep-next" ${epFilter.offset + items.length >= total ? 'disabled' : ''}>Next →</button></div>`);
     box.querySelector('#ep-prev').onclick = () => { epFilter.offset = Math.max(0, epFilter.offset - EP_PAGE); loadEndpoints(body, apps); };
     box.querySelector('#ep-next').onclick = () => { epFilter.offset += EP_PAGE; loadEndpoints(body, apps); };
+    box.querySelectorAll('[data-ep-edit]').forEach((b) => {
+      b.onclick = () => endpointForm(items.find((x) => String(x.id) === b.dataset.epEdit), apps, () => loadEndpoints(body, apps));
+    });
     box.querySelectorAll('select[data-ep]').forEach((sel) => {
       sel.onchange = async () => {
         try {
@@ -177,6 +204,30 @@ async function loadEndpoints(body, apps) {
       };
     });
   } catch (e) { setHTML(box, emptyState('Could not load endpoints', e.message)); toastError(e); }
+}
+
+function endpointForm(ep, apps, done) {
+  if (!ep) return;
+  openModal(`Edit ${ep.hostname || ep.ip}`, html`<div class="form-grid">
+    <label class="field">Hostname<input type="text" name="hostname" value="${ep.hostname || ''}"></label>
+    <label class="field">Server type<input type="text" name="server_type" list="ep-type-list" value="${ep.server_type || ''}" placeholder="web, db, app, lb…"></label>
+    <label class="field">Environment<input type="text" name="environment" list="ep-env-list" value="${ep.environment || ''}" placeholder="${ep.effective_environment ? `inherited: ${ep.effective_environment}` : 'prod, test, dev…'}"></label>
+    <label class="field">Zone<input type="text" name="zone" list="ep-zone-list" value="${ep.zone || ''}" placeholder="${ep.effective_zone ? `inherited: ${ep.effective_zone}` : 'dmz, app, data…'}"></label>
+    <label class="field">Application<select name="application_id">${appOptions(apps, ep.application_id, '— unmapped —')}</select></label>
+    <label class="field">Current subnet<input type="text" name="current_subnet" value="${ep.current_subnet || ''}" placeholder="10.0.0.0/24"></label>
+    <p class="span-2 hint">Leave environment / zone empty to inherit them from the application.</p></div>`, {
+    onSubmit: async (form) => {
+      const d = formData(form);
+      const payload = {
+        hostname: d.hostname || null, server_type: d.server_type || null, environment: d.environment || null, zone: d.zone || null,
+        application_id: d.application_id ? Number(d.application_id) : null, current_subnet: d.current_subnet || null,
+      };
+      await api.patch(`/endpoints/${ep.id}`, payload);
+      toast('Endpoint updated', 'success');
+      invalidate('apps');
+      done();
+    },
+  });
 }
 
 /* ---------------- Mappings ---------------- */

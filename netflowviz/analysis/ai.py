@@ -146,6 +146,7 @@ def build_summary(problem: Problem, layout: Layout, names: dict[int, str]) -> di
             {
                 "unit": uid,
                 "zone": u.zone,
+                **({"environment": sorted(u.envs, key=lambda e: -u.envs[e])[0]} if u.envs else {}),
                 "partition": u.partition,
                 "endpoints": u.size,
                 "subnet": names[layout.unit_group[uid]],
@@ -184,6 +185,7 @@ def build_summary(problem: Problem, layout: Layout, names: dict[int, str]) -> di
     constraints = {
         "max_hosts_per_subnet": problem.capacity,
         "isolated_zone_partitions": sorted(problem.isolated_zones) or ("all zones" if problem.isolate_all_zones else []),
+        "isolated_environments": sorted(problem.isolated_envs) or ("all environments" if problem.isolate_all_envs else []),
         "separate": [apps for _, apps in problem.separate],
         "together": [apps for _, apps in problem.together],
         "isolate_application": sorted(problem.isolate),
@@ -418,6 +420,9 @@ def refine(
         return AIOutcome(layout, block=_block(False, model, error=str(exc)))
     except Exception as exc:  # noqa: BLE001 - AI must never fail the recommendation
         msg = _api_error_message(exc)
+        if msg is None and "authentication method" in str(exc):
+            msg = ("AI not used: no Claude credentials configured. Set ANTHROPIC_API_KEY "
+                   "(or run `ant auth login`) on the server to enable AI review.")
         if msg is None:
             log.exception("AI refinement failed")
             msg = f"AI refinement failed: {type(exc).__name__}: {exc}"

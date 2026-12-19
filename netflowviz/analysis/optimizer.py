@@ -14,7 +14,12 @@ Pipeline
      zones) and zones named by a ``deny_flow`` policy (a deny can only be
      enforced at a subnet boundary) are exclusive partitions. All other zones
      share one partition, i.e. they may be mixed. Nodes without a zone belong to
-     the zone ``"general"``.
+     the zone ``"general"``. ``environment_isolation`` (listed environments, empty
+     list = all) additionally splits partitions per environment: the partition key
+     becomes (environment-if-isolated, zone-if-isolated), so prod and test never
+     share a subnet. Nodes without an environment are never merged with an
+     isolated environment. Subnet names of isolated environments get the
+     environment as prefix (``prod-dmz-web``).
    * ``together`` -> must-link: the units are merged into one unit up front
      (dropped with a violation if that would break another hard constraint).
    * ``separate`` -> cannot-link; ``isolate_application`` -> the app's units may
@@ -65,7 +70,9 @@ DEFAULT_ZONE = "general"
 EXTERNAL_ZONE = "external"
 SHARED_PARTITION = "*shared*"
 RESERVED_ADDRESSES = 5
-POLICY_KINDS = {"zone_isolation", "separate", "together", "max_hosts", "deny_flow", "isolate_application"}
+POLICY_KINDS = {
+    "zone_isolation", "separate", "together", "max_hosts", "deny_flow", "isolate_application", "environment_isolation",
+}
 
 
 class OptimizerError(ValueError):
@@ -117,6 +124,7 @@ class Unit:
     sep: dict[int, str] = field(default_factory=dict)
     piece: int | None = None  # 1-based index when the unit is a piece of a split unit
     label: str = ""
+    envs: Counter = field(default_factory=Counter)  # environment -> endpoint weight (unknown not counted)
 
     @property
     def zone(self) -> str:
@@ -319,6 +327,8 @@ class Problem:
         self.policy_names: list[str] = []
         self.isolated_zones: set[str] = set()
         self.isolate_all_zones = False
+        self.isolated_envs: set[str] = set()
+        self.isolate_all_envs = False
         self.separate: list[tuple[int, list[str]]] = []
         self.together: list[tuple[int, list[str]]] = []
         self.isolate: dict[str, str] = {}  # app -> policy name
@@ -362,16 +372,33 @@ class Problem:
                 app = params.get("application")
                 if app:
                     self.isolate[str(app)] = name
+            elif kind == "environment_isolation":
+                envs = params.get("environments") or []
+                if not envs:
+                    self.isolate_all_envs = True
+                self.isolated_envs.update(str(e) for e in envs)
             else:
                 self.notes.append(f"policy {name!r}: unknown kind {kind!r}, ignored")
         if cap < 1:
             raise OptimizerError("max_hosts_per_subnet must be >= 1")
         self.capacity = cap
 
-    def partition_of(self, zone: str) -> str:
-        if self.isolate_all_zones or zone in self.isolated_zones:
-            return zone
-        return SHARED_PARTITION
+    @property
+    def env_isolation(self) -> bool:
+        return self.isolate_all_envs or bool(self.isolated_envs)
+
+    def env_isolated(self, env: str | None) -> bool:
+        return bool(env) and (self.isolate_all_envs or env in self.isolated_envs)
+
+    def partition_of(self, zone: str, environment: str | None = None) -> str:
+        """Partition key: (environment-if-isolated, zone-if-isolated) encoded as one string."""
+        part = zone if (self.isolate_all_zones or zone in self.isolated_zones) else SHARED_PARTITION
+        if self.env_isolation:
+            # isolated environments get their own partition; everything else (other envs and
+            # unknown) stays together but apart from every isolated environment
+            env_key = environment if self.env_isolated(environment) else "*other*"
+            return f"{env_key}|{part}"
+        return part
 
     # -- units
     def _build_units(self) -> None:
@@ -385,6 +412,7 @@ class Problem:
                 self.external[nid] = n
                 continue
             zone = str(n.get("zone") or DEFAULT_ZONE)
+            env = str(n["environment"]) if n.get("environment") else None
             key = _node_key(n)
             app = n.get("application")
             identity = str(app) if app else key
@@ -397,14 +425,21 @@ class Problem:
                 identities=frozenset([identity]),
                 applications=[str(app)] if app else [],
                 size=size,
-                partition=self.partition_of(zone),
+                partition=self.partition_of(zone, env),
                 zones=Counter({zone: size}),
                 ips=ips,
                 nodes={nid: 1.0},
                 label=key,
+                envs=Counter({env: size}) if env else Counter(),
             )
             if identity in self.isolate:
                 u.iso = frozenset([identity])
+            mixed_envs = [str(e) for e in n.get("environments") or []]
+            if len(mixed_envs) > 1 and any(self.env_isolated(e) for e in mixed_envs):
+                self.notes.append(
+                    f"{key}: endpoints span environments {mixed_envs}; placed as {env or 'unknown'} "
+                    "(run at endpoint level to separate them)"
+                )
             for pidx, apps in self.separate:
                 if identity in apps:
                     u.sep[pidx] = identity
@@ -454,7 +489,7 @@ class Problem:
             reason = None
             parts = {u.partition for u in units}
             if len(parts) > 1:
-                reason = f"applications span isolated zones {sorted(parts)}"
+                reason = f"applications span isolated zones/environments {sorted(parts)}"
             elif sum(u.size for u in units) > self.capacity:
                 reason = f"combined size {sum(u.size for u in units)} exceeds max {self.capacity} hosts per subnet"
             elif any(u.iso for u in units):
@@ -475,10 +510,12 @@ class Problem:
                 continue
             sep: dict[int, str] = {}
             zones: Counter = Counter()
+            envs: Counter = Counter()
             nodes: dict[str, float] = {}
             for u in units:
                 sep.update(u.sep)
                 zones.update(u.zones)
+                envs.update(u.envs)
                 nodes.update(u.nodes)
             uid = "together:" + "+".join(idents)
             base[uid] = Unit(
@@ -493,6 +530,7 @@ class Problem:
                 nodes=nodes,
                 sep=sep,
                 label="+".join(idents),
+                envs=envs,
             )
             merged_away.update(uids)
 
@@ -526,6 +564,7 @@ class Problem:
                     sep=dict(u.sep),
                     piece=i,
                     label=f"{u.label}#{i}",
+                    envs=Counter({e: c * frac for e, c in u.envs.items()}),
                 )
                 ip_pos += n_ips
                 self.units[piece.uid] = piece
@@ -759,10 +798,16 @@ class Problem:
 
     def _pack_isolated(self, lay: Layout) -> None:
         """Units with no internal traffic are packed into shared subnets per partition."""
+        def no_partner(g: int) -> bool:
+            # no traffic at all, or traffic only to units in other partitions (they can never be merged)
+            (uid,) = lay.members[g]
+            part = self.units[uid].partition
+            return all(self.units[v].partition != part for v in self.adj.get(uid, {}))
+
         loners = [
             g
             for g in lay.groups()
-            if lay.degree[g] <= 0 and len(lay.members[g]) == 1
+            if len(lay.members[g]) == 1 and (lay.degree[g] <= 0 or no_partner(g))
         ]
         by_part: dict[str, list[int]] = defaultdict(list)
         for g in loners:
@@ -819,14 +864,51 @@ class Problem:
             else:
                 inter += c
         total = intra + inter
+        violations = self.baseline_violations(subnet_of)
         return {
             "crossing_ratio": round(inter / total, 4) if total else 0.0,
+            "violation_count": len(violations),
+            "violations": violations[:50],
             "subnet_count": len(set(subnet_of.values())),
             "intra_subnet_connections": int(round(intra)),
             "inter_subnet_connections": int(round(inter)),
             "nodes_without_subnet": missing,
             "note": "nodes without a current subnet are counted as their own subnet",
         }
+
+    def baseline_violations(self, subnet_of: dict[str, str]) -> list[dict[str, Any]]:
+        """Segmentation requirements the *current* subnets break (mixed isolated partitions,
+        separated apps sharing a subnet, isolated apps sharing a subnet)."""
+        members: dict[str, list[str]] = defaultdict(list)
+        for nid, sn in subnet_of.items():
+            if not sn.startswith("node:"):
+                members[sn].append(nid)
+        out: list[dict[str, Any]] = []
+        for sn in sorted(members):
+            nids = members[sn]
+            parts: dict[str, list[str]] = defaultdict(list)
+            apps: set[str] = set()
+            for nid in nids:
+                n = self.nodes[nid]
+                zone = str(n.get("zone") or DEFAULT_ZONE)
+                env = str(n["environment"]) if n.get("environment") else None
+                parts[self.partition_of(zone, env)].append(str(n.get("label") or nid))
+                if n.get("application"):
+                    apps.add(str(n["application"]))
+            if len(parts) > 1:
+                desc = "; ".join(f"{k.replace('*other*', 'other env').replace(SHARED_PARTITION, 'non-isolated zones').replace('|', ' / ')}: {', '.join(sorted(v)[:5])}" for k, v in sorted(parts.items()))
+                out.append({"policy": "segmentation", "kind": "mixed_partition", "subnet": sn,
+                            "detail": f"current subnet {sn} mixes segments that must be isolated ({desc})"})
+            for idx, group in self.separate:
+                shared = sorted(apps & set(group))
+                if len(shared) >= 2:
+                    out.append({"policy": self.policy_names[idx], "kind": "separate", "subnet": sn,
+                                "detail": f"{', '.join(shared)} share current subnet {sn}"})
+            for app, pname in sorted(self.isolate.items()):
+                if app in apps and len(apps) > 1:
+                    out.append({"policy": pname, "kind": "isolate_application", "subnet": sn,
+                                "detail": f"{app} shares current subnet {sn} with other applications"})
+        return out
 
     # ----------------------------------------------------------------------- naming
 
@@ -835,6 +917,14 @@ class Problem:
         for uid in lay.members[g]:
             zones.update(self.units[uid].zones)
         return sorted(zones.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+
+    def group_env(self, lay: Layout, g: int) -> str | None:
+        envs: Counter = Counter()
+        for uid in lay.members[g]:
+            envs.update(self.units[uid].envs)
+        if not envs:
+            return None
+        return sorted(envs.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
 
     def name_groups(self, lay: Layout, overrides: dict[int, str] | None = None) -> dict[int, str]:
         overrides = overrides or {}
@@ -866,7 +956,9 @@ class Problem:
                 dom = "shared"
             else:
                 dom = sorted(idents.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
-            names[g] = unique(f"{_slug(zone, 20)}-{_slug(dom, 36)}")
+            env = self.group_env(lay, g)
+            prefix = f"{_slug(env, 12)}-" if self.env_isolated(env) else ""
+            names[g] = unique(f"{prefix}{_slug(zone, 20)}-{_slug(dom, 36)}")
         return names
 
     def ordered_groups(self, lay: Layout) -> list[int]:
@@ -913,6 +1005,7 @@ class Problem:
             units = [self.units[u] for u in members]
             apps = sorted({a for u in units for a in u.applications})
             zones = sorted({z for u in units for z in u.zones})
+            envs = sorted({e for u in units for e in u.envs})
             ips = [ip for u in units for ip in u.ips]
             default_rat = (
                 f"{len(units)} unit(s) ({', '.join(u.label for u in units[:8])}"
@@ -923,6 +1016,7 @@ class Problem:
                 "name": gname[g],
                 "cidr": alloc["subnets"][gname[g]],
                 "zone": zone_of[g],
+                "environment": self.group_env(lay, g),
                 "applications": apps,
                 "endpoints": ips,
                 "endpoint_count": lay.size[g],
@@ -931,6 +1025,8 @@ class Problem:
             }
             if len(zones) > 1:
                 sn["zones"] = zones
+            if len(envs) > 1:
+                sn["environments"] = envs
             subnets.append(sn)
 
         assignments: dict[str, str] = {}

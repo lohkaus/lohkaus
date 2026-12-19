@@ -151,14 +151,14 @@ def test_policies(page):
 def test_recommendations(page):
     goto(page, "recommendations")
     page.wait_for_selector("#subnets-table tbody tr")
-    assert page.locator("#subnets-table tbody tr").count() == 7
+    assert page.locator("#subnets-table tbody tr").count() == 8
     assert page.locator("#rules-table tbody tr").count() > 5
     page.wait_for_function("() => document.querySelector('#fw-text').value.includes('iptables') || document.querySelector('#fw-text').value.length > 20")
     page.select_option("#fw-format", "cisco-asa")
     page.wait_for_function("() => document.querySelector('#fw-text').value.startsWith('access-list')")
     page.wait_for_function("() => { const c = document.querySelector('#topo-cy')._cy; return c && c.nodes().length > 5; }")
     counts = cy_counts(page, "#topo-cy")
-    assert counts["parents"] == 7, counts
+    assert counts["parents"] == 8, counts
     assert page.locator(".ai-card >> text=Changes applied").count() == 1
     # run a new recommendation from the form
     page.fill("#rec-form input[name=name]", "e2e run")
@@ -166,4 +166,126 @@ def test_recommendations(page):
     page.click("#rec-run")
     page.wait_for_selector("#rec-detail >> text=e2e run")
     page.wait_for_selector("#rec-detail >> .ai-card.off")
+    no_errors(page)
+
+
+def test_server_import(page, tmp_path):
+    goto(page, "import")
+    page.wait_for_selector("#srv-card #srv-drop")
+    with page.expect_download() as dl:
+        page.click("#srv-tpl")
+    tpl = tmp_path / "servers.csv"
+    dl.value.save_as(tpl)
+    assert tpl.read_text().splitlines()[0] == "name,ip,server_type,environment,zone,application,owner,description"
+    # alias headers + a bad row
+    f = tmp_path / "cmdb.csv"
+    f.write_text("Hostname,IP Address,Role,Env,Security_Zone\nnew-srv,10.77.0.1;10.77.0.2,vm,dev,lab\nbroken,not-an-ip,vm,dev,lab\n")
+    page.set_input_files("#srv-file", str(f))
+    assert "cmdb.csv" in page.inner_text("#srv-fname")
+    page.click("#srv-btn")
+    page.wait_for_selector("#srv-result .tile")
+    txt = page.inner_text("#srv-result")
+    assert "Created" in txt and "Failed" in txt and "record 2" in txt
+    page.set_input_files("#srv-file", str(tpl))
+    page.click("#srv-btn")
+    page.wait_for_function("() => document.querySelector('#srv-result').innerText.includes('Updated')")
+    goto(page, "inventory/endpoints")
+    page.wait_for_selector("#ep-tbl tbody tr")
+    page.select_option("#ep-env", "dev")
+    page.wait_for_function("() => document.querySelectorAll('#ep-tbl tbody tr').length === 2")
+    assert "new-srv" in page.inner_text("#ep-tbl") and "lab" in page.inner_text("#ep-tbl")
+    page.errors[:] = [e for e in page.errors if "status of 422" not in e]
+    no_errors(page)
+
+
+def test_inventory_endpoint_attributes(page):
+    goto(page, "inventory/endpoints")
+    page.wait_for_selector("#ep-tbl tbody tr")
+    head = page.inner_text("#ep-tbl thead")
+    assert "Type" in head and "Environment" in head and "Zone" in head
+    page.select_option("#ep-env", "test")
+    page.wait_for_function("() => (document.querySelector('#ep-tbl')?.innerText || '').includes('orders-test')")
+    assert all("test" in t for t in page.locator("#ep-tbl tbody td.ep-env").all_inner_texts())
+    page.select_option("#ep-env", "")
+    page.select_option("#ep-zone", "pci")
+    page.wait_for_function("() => document.querySelectorAll('#ep-tbl tbody tr').length === 5")
+    page.click("#ep-tbl [data-ep-edit]")
+    page.fill("dialog input[name=environment]", "staging")
+    page.fill("dialog input[name=server_type]", "hsm")
+    page.click("dialog button[type=submit]")
+    page.wait_for_function("() => (document.querySelector('#ep-tbl')?.innerText || '').includes('staging')")
+    assert "hsm" in page.inner_text("#ep-tbl")
+    page.select_option("#ep-zone", "")
+    no_errors(page)
+
+
+def test_flow_map_borders(page):
+    goto(page, "map")
+    ready = "() => { const c = document.querySelector('#cy')._cy; return c && c.nodes().length > 5; }"
+    page.wait_for_function(ready)
+    cls = """(c) => document.querySelector('#cy')._cy.edges('.' + c).length"""
+    assert page.evaluate(cls, "x-zone") == 0
+    page.click("[data-seg=borders] button[data-v=zone]")
+    page.wait_for_timeout(200)
+    assert page.evaluate(cls, "x-zone") > 5 and page.evaluate(cls, "x-dim") > 0 and page.evaluate(cls, "x-env") == 0
+    assert page.is_visible("#legend-borders") and "crosses zone" in page.inner_text("#legend-borders")
+    page.click("[data-seg=borders] button[data-v=environment]")
+    page.wait_for_timeout(200)
+    assert page.evaluate(cls, "x-env") >= 3 and page.evaluate(cls, "x-zone") == 0
+    page.click("[data-seg=borders] button[data-v=both]")
+    page.wait_for_timeout(200)
+    assert page.evaluate(cls, "x-both") >= 1  # orders-test (app/test) -> orders-db (data/prod)
+    assert "crosses both" in page.inner_text("#legend")
+    total = cy_counts(page)["edges"]
+    # edge panel shows border info
+    page.evaluate("() => document.querySelector('#cy')._cy.getElementById('app:orders-test->app:orders-db').emit('tap')")
+    page.wait_for_selector("#panel #badge-x-env")
+    assert page.is_visible("#panel #badge-x-zone")
+    panel = page.inner_text("#panel")
+    assert "Source env." in panel and "test" in panel and "prod" in panel
+    # only crossing connections
+    page.check("#only-crossing")
+    page.wait_for_function(f"() => document.querySelector('#cy')._cy.edges().length < {total}")
+    assert page.evaluate("() => document.querySelector('#cy')._cy.edges().every(e => e.hasClass('x-zone') || e.hasClass('x-env') || e.hasClass('x-both'))")
+    page.uncheck("#only-crossing")
+    page.wait_for_function(f"() => document.querySelector('#cy')._cy.edges().length === {total}")
+    # colour / group by environment
+    page.click("[data-seg=colorBy] button[data-v=environment]")
+    page.wait_for_timeout(300)
+    assert "environment" in page.inner_text("#legend").lower()
+    page.click("[data-seg=groupBy] button[data-v=environment]")
+    page.wait_for_timeout(600)
+    assert cy_counts(page)["parents"] == 2
+    page.click("[data-seg=groupBy] button[data-v=none]")
+    page.click("[data-seg=colorBy] button[data-v=zone]")
+    # border crossings table
+    page.click("#crossings-btn")
+    page.wait_for_selector("#panel table.crossings[data-kind=zone] tbody tr")
+    assert page.locator("#panel table.crossings[data-kind=environment] tbody tr").count() >= 2
+    page.click("#panel table.crossings[data-kind=environment] tbody tr[data-src=test][data-dst=prod]")
+    page.wait_for_timeout(200)
+    n = page.evaluate("() => document.querySelector('#cy')._cy.edges('.xsel').length")
+    assert n >= 2, n
+    page.click("#crossings-btn")  # toggles closed and clears highlight
+    page.wait_for_timeout(200)
+    assert page.evaluate("() => document.querySelector('#cy')._cy.edges('.xsel').length") == 0
+    page.click("[data-seg=borders] button[data-v=none]")  # restore persisted state
+    no_errors(page)
+
+
+def test_environment_isolation_policy(page):
+    goto(page, "policies")
+    page.wait_for_selector("#pol-table tbody tr")
+    assert "environments: prod, test" in page.inner_text("#pol-table")
+    page.click("#pol-new")
+    page.fill("dialog input[name=name]", "isolate all envs")
+    page.select_option("dialog select[name=kind]", "environment_isolation")
+    page.wait_for_selector("dialog #env-checks input[value=test]")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#pol-table >> text=isolate all envs")
+    assert "all environments" in page.inner_text("#pol-table")
+    goto(page, "recommendations")
+    page.wait_for_selector("#subnets-table tbody tr")
+    assert "Environment" in page.inner_text("#subnets-table thead")
+    assert "test" in page.inner_text("#subnets-table")
     no_errors(page)

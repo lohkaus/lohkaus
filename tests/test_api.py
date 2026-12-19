@@ -211,6 +211,7 @@ def test_endpoints_list_patch_bulk(client):
     assert body["total"] == 6
     ep = body["items"][0]
     assert set(ep) == {"id", "ip", "hostname", "application_id", "application", "current_subnet", "external",
+                       "server_type", "environment", "zone", "effective_environment", "effective_zone",
                        "tags", "first_seen", "last_seen"}
     unmapped = client.get(f"{API}/endpoints", params={"unmapped": "true"}).json()
     assert {e["ip"] for e in unmapped["items"]} == {"8.8.4.4", "10.0.9.9"}
@@ -358,7 +359,9 @@ def test_policy_crud(client):
 def test_stats(client):
     s = client.get(f"{API}/stats").json()
     assert s == {"flows": 0, "endpoints": 0, "applications": 0, "sources": 0, "policies": 0, "recommendations": 0,
-                 "total_connections": 0, "total_bytes": 0, "unmapped_endpoints": 0}
+                 "total_connections": 0, "total_bytes": 0, "unmapped_endpoints": 0,
+                 "zone_crossing_connections": 0, "environment_crossing_connections": 0,
+                 "zone_crossing_pairs": 0, "environment_crossing_pairs": 0}
     do_import(client)
     s = client.get(f"{API}/stats").json()
     assert s["flows"] == 5 and s["endpoints"] == 6 and s["applications"] == 3 and s["sources"] == 1
@@ -384,11 +387,11 @@ def test_api_key_enforced(client, monkeypatch):
 def test_sample_loaded_through_api(client, session):
     load_sample(session, count=1500, seed=5)
     s = client.get(f"{API}/stats").json()
-    assert s["applications"] >= 20 and s["policies"] == 5 and s["total_connections"] == 1500
+    assert s["applications"] >= 20 and s["policies"] == 6 and s["total_connections"] == 1500
     apps = {a["name"]: a for a in client.get(f"{API}/applications").json()}
     assert apps["card-vault"]["zone"] == "pci" and apps["monitoring"]["endpoint_count"] == 2
     kinds = {p["kind"] for p in client.get(f"{API}/policies").json()}
-    assert {"zone_isolation", "deny_flow", "max_hosts", "separate"} <= kinds
+    assert {"zone_isolation", "deny_flow", "max_hosts", "separate", "environment_isolation"} <= kinds
     g = client.get(f"{API}/graph").json()
     assert len(g["nodes"]) > 20 and len(g["edges"]) > 40
 

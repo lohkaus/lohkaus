@@ -1,0 +1,23 @@
+# SYNTHETIC sample Cisco ASA 9.x / FTD syslog - modelled on the ASA syslog message guide, not real traffic.
+<166>Dec 19 2026 10:02:01 ASA-DC1 : %ASA-6-302013: Built inbound TCP connection 1001 for outside:198.51.100.10/52000 (203.0.113.10/52000) to dmz:10.20.5.40/443 (203.0.113.40/443)
+<166>Dec 19 2026 10:02:06 ASA-DC1 : %ASA-6-302014: Teardown TCP connection 1001 for outside:198.51.100.10/52000 to dmz:10.20.5.40/443 duration 0:00:05 bytes 12345 TCP FINs
+<166>Dec 19 2026 10:02:02 ASA-DC1 : %ASA-6-302013: Built outbound TCP connection 1002 for outside:93.184.216.34/443 (93.184.216.34/443) to inside:10.10.1.15/61000 (203.0.113.1/61000)
+<166>Dec 19 2026 10:02:09 ASA-DC1 : %ASA-6-302014: Teardown TCP connection 1002 for outside:93.184.216.34/443 to inside:10.10.1.15/61000 duration 0:00:07 bytes 54321 TCP Reset-I from inside
+<166>Dec 19 2026 10:02:10 ASA-DC1 : %ASA-6-302014: Teardown TCP connection 999 for inside:10.10.1.20/50123 to dmz:10.20.5.41/8443 duration 0:10:00 bytes 777 TCP FINs
+<166>Dec 19 2026 10:02:03 ASA-DC1 : %ASA-6-302015: Built outbound UDP connection 1003 for outside:8.8.8.8/53 (8.8.8.8/53) to inside:10.10.1.15/53530 (203.0.113.1/53530)
+<166>Dec 19 2026 10:02:04 ASA-DC1 : %ASA-6-302016: Teardown UDP connection 1003 for outside:8.8.8.8/53 to inside:10.10.1.15/53530 duration 0:02:01 bytes 220
+<166>Dec 19 2026 10:02:05 ASA-DC1 : %ASA-6-302020: Built outbound ICMP connection for faddr 8.8.4.4/0 gaddr 203.0.113.1/1 laddr 10.10.1.15/1 type 8 code 0
+<166>Dec 19 2026 10:02:05 ASA-DC1 : %ASA-6-302021: Teardown ICMP connection for faddr 8.8.4.4/0 gaddr 203.0.113.1/1 laddr 10.10.1.15/1 type 8 code 0
+<164>Dec 19 2026 10:02:11 ASA-DC1 : %ASA-4-106023: Deny tcp src outside:198.51.100.66/44321 dst dmz:10.20.5.40/22 by access-group "outside_access_in" [0x0, 0x0]
+<164>Dec 19 2026 10:02:12 ASA-DC1 : %ASA-4-106023: Deny icmp src outside:198.51.100.66 dst dmz:10.20.5.40 (type 8, code 0) by access-group "outside_access_in" [0x0, 0x0]
+<166>Dec 19 2026 10:02:13 ASA-DC1 : %ASA-6-106100: access-list inside_access_in denied tcp inside/10.10.1.30(50000) -> dmz/10.20.5.40(3306) hit-cnt 4 300-second interval [0x5a1b2c3d, 0x0]
+<166>Dec 19 2026 10:02:14 ASA-DC1 : %ASA-6-106100: access-list inside_access_in permitted tcp inside/10.10.1.15(50001) -> dmz/10.20.5.40(443) hit-cnt 1 first hit [0x5a1b2c3e, 0x0]
+<162>Dec 19 2026 10:02:15 ASA-DC1 : %ASA-2-106001: Inbound TCP connection denied from 198.51.100.70/4444 to 203.0.113.40/23 flags SYN  on interface outside
+<166>Dec 19 2026 10:02:16 ASA-DC1 : %ASA-6-106015: Deny TCP (no connection) from 10.10.1.15/61000 to 93.184.216.34/443 flags RST  on interface inside
+<162>Dec 19 2026 10:02:17 ASA-DC1 : %ASA-2-106006: Deny inbound UDP from 198.51.100.71/5060 to 203.0.113.40/5060 on interface outside
+<163>Dec 19 2026 10:02:18 ASA-DC1 : %ASA-3-710003: TCP access denied by ACL from 198.51.100.72/50505 to outside:203.0.113.1/22
+<167>Dec 19 2026 10:02:19 ASA-DC1 : %ASA-7-710002: TCP access permitted from 10.10.9.5/50506 to mgmt:10.10.9.1/ssh
+<166>Dec 19 2026 10:02:20 ASA-DC1 : %ASA-6-605005: Login permitted from 10.10.9.5/50506 to mgmt:10.10.9.1/ssh for user "admin"
+<190>Dec 19 10:02:21 FTD-DC1 %FTD-1-430003: DeviceUUID: 0f1e2d3c-0000-1111-2222-333344445555, InstanceID: 1, FirstPacketSecond: 2026-12-19T10:02:15Z, ConnectionID: 4242, AccessControlRuleAction: Allow, SrcIP: 10.10.1.40, DstIP: 10.20.5.60, SrcPort: 49800, DstPort: 5432, Protocol: tcp, IngressInterface: inside, EgressInterface: dmz, IngressZone: INSIDE_ZONE, EgressZone: DMZ_ZONE, ACPolicy: DC-Policy, AccessControlRuleName: app-to-pg, Prefilter Policy: Default Prefilter Policy, User: No Authentication Required, ConnectionDuration: 6, InitiatorPackets: 10, ResponderPackets: 9, InitiatorBytes: 1500, ResponderBytes: 4500, NAPPolicy: Balanced Security and Connectivity, ApplicationProtocol: PostgreSQL
+<190>Dec 19 10:02:15 FTD-DC1 %FTD-1-430002: DeviceUUID: 0f1e2d3c-0000-1111-2222-333344445555, InstanceID: 1, FirstPacketSecond: 2026-12-19T10:02:15Z, ConnectionID: 4242, AccessControlRuleAction: Allow, SrcIP: 10.10.1.40, DstIP: 10.20.5.60, SrcPort: 49800, DstPort: 5432, Protocol: tcp, IngressZone: INSIDE_ZONE, EgressZone: DMZ_ZONE, AccessControlRuleName: app-to-pg
+<190>Dec 19 10:02:22 FTD-DC1 %FTD-1-430003: DeviceUUID: 0f1e2d3c-0000-1111-2222-333344445555, InstanceID: 1, FirstPacketSecond: 2026-12-19T10:02:22Z, ConnectionID: 4243, AccessControlRuleAction: Block, SrcIP: 10.10.1.41, DstIP: 10.20.5.60, SrcPort: 49801, DstPort: 5432, Protocol: tcp, IngressZone: INSIDE_ZONE, EgressZone: DMZ_ZONE, AccessControlRuleName: default-block, InitiatorPackets: 1, ResponderPackets: 0, InitiatorBytes: 60, ResponderBytes: 0

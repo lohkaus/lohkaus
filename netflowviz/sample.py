@@ -9,7 +9,8 @@ room for improvement.
 
     from netflowviz.sample import generate_records, load_sample
     records = generate_records(count=5000, seed=42)          # canonical dicts
-    load_sample(session, count=5000, seed=42)               # apps, mappings, policies + flows
+    servers = generate_server_list(seed=42)                 # CMDB-like server list (name, ip, type, env, zone...)
+    load_sample(session, count=5000, seed=42)               # apps, mappings, policies, flows + server list
 """
 
 from __future__ import annotations
@@ -83,6 +84,9 @@ POLICIES: list[dict[str, Any]] = [
      "description": "Keep broadcast domains small."},
     {"name": "Separate prod and test shop", "kind": "separate", "params": {"applications": ["web-shop", "web-shop-test"]},
      "description": "Production and test must not share a subnet."},
+    {"name": "Prod / test environment isolation", "kind": "environment_isolation",
+     "params": {"environments": ["prod", "test"]},
+     "description": "Production and test systems never share a subnet."},
     {"name": "Separate prod and test orders DB", "kind": "separate",
      "params": {"applications": ["orders-db", "orders-db-test"]},
      "description": "Production and test must not share a subnet."},
@@ -149,6 +153,23 @@ DEPENDENCIES: list[tuple[str, str, str, int, float, str]] = [
     ("order-service", "internet", "tcp", 443, 1, "allow"),
     ("web-shop", "internet", "tcp", 443, 1, "allow"),
 ]
+
+# Server role per application (server list column ``server_type``).
+SERVER_TYPES: dict[str, str] = {
+    "edge-lb": "lb", "web-portal": "web", "web-shop": "web", "api-gateway": "app", "order-service": "k8s-node",
+    "customer-service": "k8s-node", "inventory-service": "k8s-node", "kafka": "middleware", "redis-cache": "cache",
+    "reporting": "app", "orders-db": "db", "customer-db": "db", "inventory-db": "db", "data-warehouse": "db",
+    "payment-service": "app", "card-vault": "hsm", "payment-db": "db", "ad-ldap": "directory",
+    "infra-dns-ntp": "infra", "monitoring": "monitoring", "syslog": "logging", "jumphost": "bastion",
+    "web-shop-test": "web", "orders-db-test": "db",
+}
+# Endpoint-level overrides from the CMDB that differ from the application default:
+# (application, host index) -> {"environment"/"zone": value}
+SERVER_OVERRIDES: dict[tuple[str, int], dict[str, str]] = {
+    ("reporting", 2): {"environment": "test"},  # a reporting node that is really a test box
+    ("monitoring", 2): {"zone": "app"},  # monitoring collector placed in the app zone
+}
+SERVER_FIELDS = ["name", "ip", "server_type", "environment", "zone", "application", "owner", "description"]
 
 AVG_BYTES = {443: 60_000, 80: 20_000, 8080: 40_000, 5432: 25_000, 1433: 30_000, 3306: 20_000, 6379: 2_000,
              9092: 80_000, 389: 3_000, 636: 4_000, 53: 200, 123: 90, 22: 50_000, 3389: 400_000, 161: 600,
@@ -219,6 +240,34 @@ def build_environment(seed: int = 42) -> Environment:
     return env
 
 
+def generate_server_list(seed: int = 42) -> list[dict[str, Any]]:
+    """A CMDB-style server list for the sample environment (one row per server).
+
+    Columns: ``SERVER_FIELDS``. Apps unknown to the CMDB (``CIDR_APPS``) are listed without an
+    application name; undocumented legacy servers are listed with a type only (no environment /
+    zone), office clients and internet hosts are not listed.
+    """
+    env = build_environment(seed)
+    meta = {name: (zone, environment) for name, zone, environment, *_ in APPS}
+    owners = {"dmz": "network-team", "web": "ecommerce", "app": "platform", "data": "dba-team",
+              "pci": "payments", "mgmt": "infra-ops"}
+    rows: list[dict[str, Any]] = []
+    for h in env.hosts:
+        if h.app:
+            zone, environment = meta[h.app]
+            idx = int(str(h.hostname).rsplit("-", 1)[1])
+            row = {"name": h.hostname, "ip": h.ip, "server_type": SERVER_TYPES.get(h.app, "vm"),
+                   "environment": environment, "zone": zone,
+                   "application": h.app if h.app not in CIDR_APPS else "",
+                   "owner": owners.get(zone, ""), "description": f"{h.app} node {idx} ({h.os})"}
+            row.update(SERVER_OVERRIDES.get((h.app, idx), {}))
+            rows.append(row)
+        elif h.group == "legacy":
+            rows.append({"name": h.hostname, "ip": h.ip, "server_type": "vm", "environment": "", "zone": "",
+                         "application": "", "owner": "", "description": "undocumented legacy server"})
+    return rows
+
+
 def _rule_name(src: Host, dst: Host, action: str) -> str:
     if action == "deny":
         return "deny-all-cleanup"
@@ -285,6 +334,7 @@ def load_sample(
     """Create applications (with zones), CIDR mappings and policies, then import generated flows."""
     from .models import Application, CidrMapping, SegmentationPolicy
     from .services.ingest import ingest_records
+    from .services.servers import import_servers
 
     apps: dict[str, Application] = {a.name: a for a in db.scalars(select(Application))}
     owners = {"dmz": "network-team", "web": "ecommerce", "app": "platform", "data": "dba-team",
@@ -329,9 +379,11 @@ def load_sample(
 
     result = ingest_records(db, generate_records(count=count, seed=seed), source=source,
                             source_kind="sample", fmt="sample")
+    servers = import_servers(db, generate_server_list(seed=seed))
     return {
         "applications": len(apps),
         "mappings_added": added_mappings,
         "policies_added": added_policies,
         "import": result.model_dump(),
+        "servers": servers,
     }

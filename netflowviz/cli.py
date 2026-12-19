@@ -2,6 +2,7 @@
 
     netflowviz serve [--host 127.0.0.1] [--port 8000] [--db URL] [--reload]
     netflowviz import FILE [--source NAME] [--kind KIND] [--format csv|ndjson|json] [--db URL]
+    netflowviz import-servers FILE [--format csv|ndjson|json] [--db URL]
     netflowviz sample [--count 5000] [--seed 42] [--db URL]
 """
 
@@ -47,6 +48,25 @@ def _cmd_import(args: argparse.Namespace) -> int:
     return 0 if result.imported or not result.received else 1
 
 
+def _cmd_import_servers(args: argparse.Namespace) -> int:
+    from . import db
+    from .services.formats import detect_format
+    from .services.servers import import_servers, parse_server_records
+
+    db.init_engine(args.db)
+    if args.file == "-":
+        data, filename = sys.stdin.buffer.read(), None
+    else:
+        with open(args.file, "rb") as fh:
+            data = fh.read()
+        filename = args.file
+    fmt = args.format or detect_format(filename, data)
+    with db.SessionLocal() as session:
+        result = import_servers(session, parse_server_records(data, fmt))
+    print(json.dumps(result, indent=2))
+    return 0 if (result["created"] or result["updated"] or not result["received"]) else 1
+
+
 def _cmd_sample(args: argparse.Namespace) -> int:
     from . import db
     from .sample import load_sample
@@ -76,6 +96,13 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--format", choices=["csv", "ndjson", "json"], help="default: from extension / content")
     i.add_argument("--db", help="SQLAlchemy URL")
     i.set_defaults(func=_cmd_import)
+
+    sv = sub.add_parser("import-servers", aliases=["servers"],
+                        help="import a server list (name, ip, server_type, environment, zone, application...)")
+    sv.add_argument("file", help="CSV / NDJSON / JSON server list, or - for stdin")
+    sv.add_argument("--format", choices=["csv", "ndjson", "json"], help="default: from extension / content")
+    sv.add_argument("--db", help="SQLAlchemy URL")
+    sv.set_defaults(func=_cmd_import_servers)
 
     sm = sub.add_parser("sample", help="load a synthetic sample environment into the database")
     sm.add_argument("--count", type=int, default=5000, help="number of flow records to generate")

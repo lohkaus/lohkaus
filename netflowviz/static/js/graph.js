@@ -36,6 +36,8 @@ export function collapseExternal(graph) {
     if (!m) { m = { id, source, target, connections: 0, bytes: 0, flow_count: 0, actions: [], services: [] }; edges.set(id, m); }
     m.connections += e.connections || 0; m.bytes += e.bytes || 0; m.flow_count += e.flow_count || 0;
     m.actions = Array.from(new Set([...m.actions, ...(e.actions || [])]));
+    for (const k of ['crosses_zone', 'crosses_environment', 'border_unknown']) m[k] = !!(m[k] || e[k]);
+    for (const k of ['src_zone', 'dst_zone', 'src_environment', 'dst_environment']) if (m[k] === undefined) m[k] = e[k];
     for (const sv of e.services || []) {
       const hit = m.services.find((x) => x.protocol === sv.protocol && x.port === sv.port);
       if (hit) hit.connections += sv.connections || 0; else m.services.push({ ...sv });
@@ -44,11 +46,26 @@ export function collapseExternal(graph) {
   return { ...graph, nodes: [...graph.nodes.filter((n) => !ext.has(n.id)), node], edges: Array.from(edges.values()) };
 }
 
-/** Group/colour key of a graph node for 'zone' or 'subnet'. */
+/** Group/colour key of a graph node for 'zone', 'environment' or 'subnet'. */
 export function keyOf(node, by) {
   if (by === 'zone') return node.zone || null;
+  if (by === 'environment') return node.environment || null;
   if (by === 'subnet') return node.subnet || null;
   return null;
+}
+
+/**
+ * Border-crossing class of an edge for highlight mode 'zone' | 'environment' | 'both':
+ * 'x-zone', 'x-env', 'x-both' for crossing edges, 'x-dim' for the rest ('' when mode is 'none').
+ */
+export function borderClass(edge, mode) {
+  if (!mode || mode === 'none') return '';
+  const z = !!edge.crosses_zone && (mode === 'zone' || mode === 'both');
+  const e = !!edge.crosses_environment && (mode === 'environment' || mode === 'both');
+  if (z && e) return 'x-both';
+  if (z) return 'x-zone';
+  if (e) return 'x-env';
+  return 'x-dim';
 }
 
 /**
@@ -135,7 +152,15 @@ export function stylesheet() {
     { selector: 'edge.intra-subnet', style: { opacity: 0.28, 'line-style': 'dotted' } },
     { selector: 'edge.inter-subnet', style: { 'line-color': v('--edge-hi'), 'target-arrow-color': v('--edge-hi'), opacity: 0.95, 'z-index': 5 } },
     { selector: 'edge.inter-subnet.deny', style: { 'line-color': v('--edge-deny'), 'target-arrow-color': v('--edge-deny') } },
+    { selector: 'edge.x-dim', style: { opacity: 0.13 } },
+    { selector: 'edge.x-zone', style: { 'line-color': v('--edge-zone'), 'target-arrow-color': v('--edge-zone'), opacity: 0.95, 'z-index': 6 } },
+    { selector: 'edge.x-env', style: { 'line-color': v('--edge-env'), 'target-arrow-color': v('--edge-env'), opacity: 0.95, 'z-index': 7 } },
+    { selector: 'edge.x-both', style: {
+      'line-color': v('--edge-both'), 'target-arrow-color': v('--edge-both'), opacity: 1, 'z-index': 8,
+      'line-style': 'dashed', 'line-dash-pattern': [9, 4], width: (e) => (e.data('width') || 1) * 1.35 + 2.5,
+    } },
     { selector: '.faded', style: { opacity: 0.1 } },
+    { selector: 'edge.xsel', style: { opacity: 1, 'z-index': 20, 'underlay-color': v('--accent'), 'underlay-opacity': 0.22, 'underlay-padding': 5 } },
     { selector: 'node.hl', style: { 'border-color': v('--accent'), 'border-width': 3, 'border-style': 'solid' } },
     { selector: 'edge.hl', style: { 'line-color': v('--edge-hi'), 'target-arrow-color': v('--edge-hi'), opacity: 1, 'z-index': 10 } },
     { selector: 'node:selected', style: { 'border-color': v('--accent'), 'border-width': 4, 'border-style': 'solid', 'overlay-opacity': 0 } },
@@ -284,6 +309,8 @@ function attachTooltip(cy, container) {
     const r = d.raw || {};
     const lines = [`<b>${esc(d.label)}</b>`];
     if (r.zone) lines.push(`zone: ${esc(r.zone)}`);
+    if (r.environment) lines.push(`environment: ${esc(r.environment)}`);
+    if (r.server_type) lines.push(`type: ${esc(r.server_type)}`);
     if (r.subnet) lines.push(`subnet: ${esc(r.subnet)}`);
     if (r.connections !== undefined) lines.push(`connections: ${esc(fmtNum(r.connections))}`);
     if (d.intra) lines.push(`intra-app: ${esc(fmtNum(d.intra))}`);
@@ -294,7 +321,10 @@ function attachTooltip(cy, container) {
     const r = d.raw || {};
     const svc = (r.services || []).slice(0, 4).map((s) => `${esc(s.protocol)}/${esc(s.port ?? 'any')} · ${esc(fmtCompact(s.connections))}`).join('<br>');
     const src = evt.target.source().data('label'), dst = evt.target.target().data('label');
-    show(evt, `<b>${esc(src)} → ${esc(dst)}</b><br>${esc(fmtNum(r.connections))} conns · ${esc(fmtBytes(r.bytes))}${svc ? '<br><span style="color:var(--text-2)">' + svc + '</span>' : ''}`);
+    const borders = [];
+    if (r.crosses_zone) borders.push(`<span style="color:var(--edge-zone)">zone ${esc(r.src_zone)} → ${esc(r.dst_zone)}</span>`);
+    if (r.crosses_environment) borders.push(`<span style="color:var(--edge-env)">env ${esc(r.src_environment)} → ${esc(r.dst_environment)}</span>`);
+    show(evt, `<b>${esc(src)} → ${esc(dst)}</b><br>${esc(fmtNum(r.connections))} conns · ${esc(fmtBytes(r.bytes))}${borders.length ? '<br>' + borders.join('<br>') : ''}${svc ? '<br><span style="color:var(--text-2)">' + svc + '</span>' : ''}`);
   });
   cy.on('mouseout', 'node, edge', () => (tip.style.display = 'none'));
   cy.on('pan zoom drag', () => (tip.style.display = 'none'));

@@ -271,3 +271,26 @@ def test_problem_constraint_checker_rejects():
     lay = p.solve()
     g1 = lay.unit_group["app:a1"]
     assert lay.check_place("app:a0", g1) is not None
+
+
+def test_baseline_reports_current_segmentation_violations():
+    graph = {
+        "nodes": [
+            {"id": "app:pay", "label": "pay", "type": "application", "application": "pay", "zone": "pci",
+             "subnet": "10.0.0.0/24", "endpoint_count": 2},
+            {"id": "app:web", "label": "web", "type": "application", "application": "web", "zone": "web",
+             "subnet": "10.0.0.0/24", "endpoint_count": 2},
+            {"id": "app:db", "label": "db", "type": "application", "application": "db", "zone": "web",
+             "subnet": "10.0.1.0/24", "endpoint_count": 2},
+        ],
+        "edges": [
+            {"source": "app:web", "target": "app:pay", "connections": 10, "actions": ["allow"], "services": []},
+            {"source": "app:web", "target": "app:db", "connections": 5, "actions": ["allow"], "services": []},
+        ],
+    }
+    policies = [{"name": "pci", "kind": "zone_isolation", "params": {"zones": ["pci"]}, "enabled": True}]
+    base = Problem(graph, policies, {"base_cidr": "10.0.0.0/16"}).baseline()
+    assert base["violation_count"] == 1
+    assert base["violations"][0]["subnet"] == "10.0.0.0/24"
+    clean = Problem(graph, [], {"base_cidr": "10.0.0.0/16"}).baseline()
+    assert clean["violation_count"] == 0

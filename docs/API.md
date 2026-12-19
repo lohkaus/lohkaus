@@ -30,7 +30,8 @@ Formats accepted for import and produced by export: `json` (array of records or 
 
 ### Health / stats
 - `GET /api/v1/health` -> `{"status": "ok", "version": "0.1.0"}`
-- `GET /api/v1/stats` -> `{"flows", "endpoints", "applications", "sources", "policies", "recommendations", "total_connections", "total_bytes", "unmapped_endpoints"}`
+- `GET /api/v1/stats` -> `{"flows", "endpoints", "applications", "sources", "policies", "recommendations", "total_connections", "total_bytes", "unmapped_endpoints", "zone_crossing_connections", "environment_crossing_connections", "zone_crossing_pairs", "environment_crossing_pairs"}`
+  Crossing counts cover all actions and use the endpoints' effective zone / environment (see `/crossings`).
 
 ### Sources
 - `GET /api/v1/sources` -> `[Source]` where Source = `{id, name, kind, description, created_at, flow_count}`
@@ -50,13 +51,37 @@ Formats accepted for import and produced by export: `json` (array of records or 
   -> `{"total": n, "items": [Flow]}`, Flow = `{id, source, src_ip, dst_ip, protocol, dst_port, action, connections, bytes, packets, first_seen, last_seen, device, rule, src_zone, dst_zone, application_hint, src_app, dst_app}`
   `ip` matches either side; `application` matches app name on either side.
 
+### Server inventory
+Import a server list (CMDB / VM inventory export) to give endpoints a name, server type, environment and security zone.
+- `POST /api/v1/servers/import?format=csv|ndjson|json` multipart field `file` **or** raw body. `format` defaults from file extension, then content sniffing. JSON = array of records or `{"servers": [...]}`; NDJSON = one record per line.
+  -> `{"received", "created", "updated", "failed", "errors": ["record N: reason", ...]}` (`created`/`updated` count endpoints, i.e. IPs; first 50 errors).
+
+  | column | aliases (case-insensitive; spaces/dashes = `_`) | notes |
+  |---|---|---|
+  | `name` | hostname, host, server, server_name, fqdn, vm_name | stored as endpoint `hostname` |
+  | `ip` | ip_address, address, ips, ipv4, ipv6, primary_ip | **required**; several IPs per row separated by `;`, `|`, `,` or spaces (JSON: list), or repeat the row |
+  | `server_type` | type, role, server_role, kind | e.g. web, db, app, lb, vm, k8s-node |
+  | `environment` | env, stage | e.g. prod, test, dev |
+  | `zone` | security_zone, segment, sec_zone, network_zone | security zone |
+  | `application` | app, app_name, application_name | created if missing; endpoint assigned to it |
+  | `owner`, `description` | team / desc, comment, notes | stored in endpoint `tags` (`owner`, `description`); `owner` also fills an empty application owner |
+  | `current_subnet` | subnet, network | CIDR, validated |
+  | `tags` | labels | JSON object, or text `"pci;team=shop"` |
+
+  Upsert by IP: only columns present (non-empty) in the row change the endpoint; later rows win for the same IP. New endpoints get CIDR mappings applied. Unknown columns are ignored.
+- `GET /api/v1/servers/export?format=csv|json|ndjson` -> one record per endpoint: the columns above plus `external`, `effective_environment`, `effective_zone` (CSV `tags` as `k=v;flag`). Round-trips through import.
+- CLI: `netflowviz import-servers FILE [--format csv|ndjson|json] [--db URL]` (alias `netflowviz servers`). Sample list: `python scripts/generate_sample_data.py --servers servers.csv`.
+
 ### Applications
 - `GET /api/v1/applications` -> `[Application]` = `{id, name, description, owner, environment, criticality, zone, tags, endpoint_count}`
+  `tags` is a JSON object (dict), e.g. `{"pci": true, "team": "shop"}`.
 - `POST /api/v1/applications`, `GET|PATCH|DELETE /api/v1/applications/{id}`
 
 ### Endpoints
-- `GET /api/v1/endpoints?application=&unmapped=true&q=&limit=&offset=` -> `{"total", "items": [Endpoint]}`, Endpoint = `{id, ip, hostname, application_id, application, current_subnet, external, tags, first_seen, last_seen}`
-- `PATCH /api/v1/endpoints/{id}` `{application_id?, hostname?, current_subnet?, external?, tags?}`
+- `GET /api/v1/endpoints?application=&unmapped=true&q=&environment=&zone=&server_type=&limit=&offset=` -> `{"total", "items": [Endpoint]}`,
+  Endpoint = `{id, ip, hostname, application_id, application, current_subnet, external, server_type, environment, zone, effective_environment, effective_zone, tags, first_seen, last_seen}`
+  `environment`/`zone` are the endpoint's own values (from the server list or PATCH); **effective** values = endpoint value, else its application's value (else null). The `environment`/`zone` filters match effective values. `tags` is a JSON object (dict).
+- `PATCH /api/v1/endpoints/{id}` `{application_id?, hostname?, current_subnet?, external?, server_type?, environment?, zone?, tags?}` (empty string / null clears an override so the app value is inherited again)
 - `POST /api/v1/endpoints/bulk-assign` `{ips: [..] | cidr: "10.0.0.0/24", application_id | application: name}` -> `{"updated": n}`
 
 ### CIDR mappings
@@ -64,22 +89,42 @@ Formats accepted for import and produced by export: `json` (array of records or 
 - `POST /api/v1/mappings/apply?overwrite=false` -> `{"updated": n}`
 
 ### Graph (for visualization)
-- `GET /api/v1/graph?level=application|endpoint&action=allow|deny|all&min_connections=0&source=&include_external=true`
+- `GET /api/v1/graph?level=application|endpoint&action=allow|deny|all&min_connections=0&source=&include_external=true&crossing=`
   ```json
   {
     "level": "application",
     "nodes": [{"id": "app:web", "label": "web", "type": "application|endpoint|unmapped|external",
-               "application": "web", "zone": "dmz", "subnet": "10.0.1.0/24", "endpoint_count": 3,
-               "ip": null, "connections": 1234, "bytes": 5678}],
+               "application": "web", "zone": "dmz", "environment": "prod", "server_type": "web",
+               "subnet": "10.0.1.0/24", "endpoint_count": 3,
+               "ip": null, "ips": ["10.0.1.5"], "connections": 1234, "bytes": 5678}],
     "edges": [{"id": "app:web->app:db", "source": "app:web", "target": "app:db",
                "connections": 100, "bytes": 2000, "flow_count": 2, "actions": ["allow"],
-               "services": [{"protocol": "tcp", "port": 5432, "connections": 100}]}]
+               "services": [{"protocol": "tcp", "port": 5432, "connections": 100}],
+               "src_zone": "dmz", "dst_zone": "data", "src_environment": "prod", "dst_environment": "prod",
+               "crosses_zone": true, "crosses_environment": false, "border_unknown": false}]
   }
   ```
+  Node `zone` / `environment` / `server_type`: endpoint-level nodes carry the endpoint's effective values; application nodes carry the application's zone / environment, or (when the app has none) the most common effective value of its member endpoints, and `server_type` = the most common member type. When members differ, application nodes also carry `zones`, `environments`, `server_types` (sorted distinct values).
+  Edge border flags compare the two nodes' values: `crosses_zone` / `crosses_environment` are true only when both sides are known and differ; `border_unknown` is true when any of the four values is null (self-loops: always false).
+  `crossing=zone|environment|any` (default empty = all edges) returns only edges crossing that border (and the nodes they touch).
   At application level, endpoints without an app become nodes `ip:<addr>` with `type` `unmapped` (or `external`). Self-loops (intra-app traffic) are included as edges with `source == target`.
+
+### Border crossings
+- `GET /api/v1/crossings?type=zone|environment|any&action=allow|deny|unknown|all&source=&limit=200` (defaults `any`, `allow`)
+  Traffic between different zones / environments, aggregated per (src, dst) pair, computed per flow on the endpoints' **effective** values (flows with an unknown side are counted in `unknown_connections`, never as crossings):
+  ```json
+  {"type": "any", "action": "allow", "total_connections": 24,
+   "crossing_connections": {"zone": 10, "environment": 3}, "unknown_connections": {"zone": 2, "environment": 2},
+   "rows": [{"kind": "zone", "src": "dmz", "dst": "app", "connections": 10, "bytes": 0, "flow_count": 1,
+             "services": [{"protocol": "tcp", "port": 8080, "connections": 10}],
+             "applications": ["web->api"], "application_pairs": 1}]}
+  ```
+  `rows` sorted by connections; `services` / `applications` = top 5 (`applications` are `src->dst` app names, hostname or IP for unmapped endpoints).
 
 ### Segmentation policies
 - `GET|POST /api/v1/policies`, `GET|PATCH|DELETE /api/v1/policies/{id}`; Policy = `{id, name, kind, params, enabled, description}`. Kinds and params are documented on `models.SegmentationPolicy`. POST validates `kind` and `params`.
+  Kinds: `zone_isolation {"zones": [...]}` ([] = all), `separate`/`together {"applications": [a, b, ...]}`, `max_hosts {"max_hosts": n}`, `deny_flow {"src_zone", "dst_zone"}`, `isolate_application {"application"}`, `environment_isolation {"environments": [...]}` ([] = all).
+  `environment_isolation`: subnets never mix environments — nodes of each listed environment only share subnets with the same environment (nodes with other/unknown environments stay together, apart from every isolated one). The optimizer partition key becomes (environment-if-isolated, zone-if-isolated) and subnet names get the environment as prefix, e.g. `prod-dmz-web`. Graph nodes provide the (effective) environment.
 
 ### Recommendations (subnet optimizer + AI)
 - `POST /api/v1/recommendations` body:
@@ -91,7 +136,7 @@ Formats accepted for import and produced by export: `json` (array of records or 
   -> Recommendation (201) `{id, name, status, params, result, error, created_at}`. Result:
   ```json
   {
-    "subnets": [{"name": "dmz-web", "cidr": "10.0.0.0/26", "zone": "dmz", "applications": ["web"],
+    "subnets": [{"name": "dmz-web", "cidr": "10.0.0.0/26", "zone": "dmz", "environment": "prod", "applications": ["web"],
                  "endpoints": ["10.1.2.3"], "endpoint_count": 3, "rationale": "..."}],
     "assignments": {"web": "dmz-web"},
     "metrics": {"total_connections": 0, "intra_subnet_connections": 0, "inter_subnet_connections": 0,
@@ -104,8 +149,12 @@ Formats accepted for import and produced by export: `json` (array of records or 
     "ai": {"used": true, "model": "claude-opus-5-5", "summary": "...", "changes": ["..."], "error": null}
   }
   ```
+  Subnet `environment` = dominant environment of its members (null if unknown); `environments` is added when a subnet holds several. `notes` may report applications whose endpoints span isolated environments (use `level=endpoint` to separate them).
 - `GET /api/v1/recommendations` (list, without full result: `{id, name, status, created_at, metrics}`), `GET /api/v1/recommendations/{id}`, `DELETE /api/v1/recommendations/{id}`
 - `GET /api/v1/recommendations/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa` -> rules in that syntax (text/plain except json/csv).
 
 ### UI
 - `GET /` serves the single-page UI from `netflowviz/static/index.html`; static assets under `/static/`.
+
+### Schema upgrades
+Tables are created with `create_all`; on startup `db.migrate()` additionally adds columns introduced later (currently `endpoints.server_type`, `endpoints.environment`, `endpoints.zone`) to existing SQLite / PostgreSQL databases. It is idempotent.

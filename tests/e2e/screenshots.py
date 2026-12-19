@@ -20,6 +20,7 @@ from mock_server import create_app  # noqa: E402
 SHOTS = [
     ("flow-map", "map", "() => { const c = document.querySelector('#cy')._cy; return c && c.nodes().length > 5; }"),
     ("flow-map-grouped", "map", None),
+    ("border-crossings", "map", None),
     ("recommendation", "recommendations", "() => { const c = document.querySelector('#topo-cy') && document.querySelector('#topo-cy')._cy; return c && c.nodes().length > 5; }"),
 ]
 
@@ -51,8 +52,19 @@ def main() -> None:
             if a.only and a.only not in name:
                 continue
             pg.goto(f"{base}/#/{route}")
-            if name == "flow-map-grouped":
+            if name == "flow-map":
+                pg.wait_for_function(ready)
+                pg.click("[data-seg=borders] button[data-v=both]")
+            elif name == "border-crossings":
                 pg.wait_for_function(SHOTS[0][2])
+                pg.click("[data-seg=borders] button[data-v=both]")
+                pg.wait_for_timeout(1200)
+                pg.click("#crossings-btn")
+                pg.wait_for_selector("#panel table.crossings[data-kind=environment] tbody tr")
+                pg.click("#panel table.crossings[data-kind=environment] tbody tr[data-src=test][data-dst=prod]")
+            elif name == "flow-map-grouped":
+                pg.wait_for_function(SHOTS[0][2])
+                pg.click("[data-seg=borders] button[data-v=none]")
                 pg.click("[data-seg=groupBy] button[data-v=zone]")
                 pg.wait_for_timeout(1500)
                 pg.evaluate("() => document.querySelector('#cy')._cy.getElementById('app:orders').emit('tap')")

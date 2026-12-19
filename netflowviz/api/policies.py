@@ -14,7 +14,9 @@ from .common import DB, not_found, policy_out
 
 router = APIRouter(prefix="/api/v1/policies", tags=["policies"])
 
-POLICY_KINDS = ("zone_isolation", "separate", "together", "max_hosts", "deny_flow", "isolate_application")
+POLICY_KINDS = (
+    "zone_isolation", "separate", "together", "max_hosts", "deny_flow", "isolate_application", "environment_isolation",
+)
 
 
 def _str_list(params: dict, key: str, min_len: int = 0) -> list[str]:
@@ -51,6 +53,8 @@ def validate_policy(kind: str, params: dict[str, Any] | None) -> dict[str, Any]:
         params["dst_zone"] = _str(params, "dst_zone")
     elif kind == "isolate_application":
         params["application"] = _str(params, "application")
+    elif kind == "environment_isolation":
+        params["environments"] = _str_list(params, "environments")  # [] = all environments
     return params
 
 

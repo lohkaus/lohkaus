@@ -1,7 +1,7 @@
 // Flow map: interactive graph of observed flows (GET /graph).
 import { api, getSources } from '../api.js';
 import { html, setHTML, fmtNum, fmtBytes, fmtCompact, fmtPort, loading, emptyState, toastError, actionBadge, debounce } from '../util.js';
-import { hasCytoscape, createCy, buildElements, runLayout, highlight, exportPng, edgeKind, collapseExternal } from '../graph.js';
+import { hasCytoscape, createCy, buildElements, runLayout, highlight, exportPng, edgeKind, collapseExternal, borderClass } from '../graph.js';
 
 export const fullBleed = true;
 
@@ -10,6 +10,11 @@ const state = JSON.parse(localStorage.getItem('netflowviz.map') || 'null') || {
   level: 'application', action: 'all', minIdx: 0, source: '', external: 'group', colorBy: 'zone', groupBy: 'none', search: '',
 };
 if (!['hide', 'group', 'each'].includes(state.external)) state.external = 'group';
+if (!['none', 'zone', 'environment', 'both'].includes(state.borders)) state.borders = 'none';
+state.onlyCrossing = !!state.onlyCrossing;
+const BORDER_LABEL = { zone: 'zone', environment: 'environment', both: 'zone or environment' };
+/** /graph?crossing= and /crossings?type= value for the current Borders mode. */
+const crossingParam = () => (state.borders === 'zone' ? 'zone' : state.borders === 'environment' ? 'environment' : 'any');
 const save = () => localStorage.setItem('netflowviz.map', JSON.stringify(state));
 
 let cy = null;
@@ -27,8 +32,10 @@ export async function render(el) {
       <label class="field">Action ${seg('action', state.action, [['all', 'All'], ['allow', 'Allow'], ['deny', 'Deny']])}</label>
       <label class="field">Min connections <span class="range"><input type="range" id="min-conn" min="0" max="${MIN_STEPS.length - 1}" step="1" value="${state.minIdx}"><output id="min-out">${fmtCompact(MIN_STEPS[state.minIdx])}</output></span></label>
       <label class="field">Source <select id="source"><option value="">All sources</option></select></label>
-      <label class="field">Colour by ${seg('colorBy', state.colorBy, [['zone', 'Zone'], ['subnet', 'Subnet']])}</label>
-      <label class="field">Group by ${seg('groupBy', state.groupBy, [['none', 'None'], ['zone', 'Zone'], ['subnet', 'Subnet']])}</label>
+      <label class="field">Colour by ${seg('colorBy', state.colorBy, [['zone', 'Zone'], ['environment', 'Env'], ['subnet', 'Subnet']])}</label>
+      <label class="field">Group by ${seg('groupBy', state.groupBy, [['none', 'None'], ['zone', 'Zone'], ['environment', 'Env'], ['subnet', 'Subnet']])}</label>
+      <label class="field">Borders ${seg('borders', state.borders, [['none', 'Off'], ['zone', 'Zone'], ['environment', 'Env'], ['both', 'Both']])}</label>
+      <label class="check" title="Show only connections that cross a zone / environment border"><input type="checkbox" id="only-crossing" ${state.onlyCrossing ? 'checked' : ''}> Only crossing</label>
       <label class="field">External ${seg('external', state.external, [['hide', 'Hide'], ['group', 'Group'], ['each', 'Each IP']])}</label>
     </div>
     <div class="map-body">
@@ -39,6 +46,7 @@ export async function render(el) {
           <button class="btn small" id="fit" title="Fit graph to view">⤢ Fit</button>
           <button class="btn small" id="relayout" title="Re-run layout">↻ Relayout</button>
           <button class="btn small" id="png" title="Download PNG">⇩ PNG</button>
+          <button class="btn small" id="crossings-btn" title="Traffic crossing zone / environment borders">⇄ Border crossings</button>
         </div>
         <div class="graph-overlay" id="overlay">${loading('Loading graph…')}</div>
         <div class="graph-stats hidden" id="gstats"></div>
@@ -57,7 +65,10 @@ export async function render(el) {
       state[key] = b.dataset.v;
       save();
       if (key === 'level' || key === 'action' || (key === 'external' && (state.external === 'hide' || graph?.externalHidden))) load(el);
-      else redraw(el, true);
+      else if (key === 'borders') {
+        if (state.onlyCrossing) load(el); else applyBorders(el);
+        if (crossingsOpen(el)) showCrossings(el);
+      } else redraw(el, true);
     });
   });
   const minIn = el.querySelector('#min-conn');
@@ -67,6 +78,15 @@ export async function render(el) {
     el.querySelector('#min-out').textContent = fmtCompact(MIN_STEPS[state.minIdx]);
     save();
     reloadDebounced();
+  });
+  el.querySelector('#only-crossing').addEventListener('change', (ev) => {
+    state.onlyCrossing = ev.target.checked;
+    if (state.onlyCrossing && state.borders === 'none') { // highlighting makes the filter readable
+      state.borders = 'both';
+      tb.querySelectorAll('[data-seg=borders] button').forEach((x) => x.classList.toggle('active', x.dataset.v === 'both'));
+    }
+    save();
+    load(el);
   });
   const srcSel = el.querySelector('#source');
   srcSel.addEventListener('change', () => { state.source = srcSel.value; save(); load(el); });
@@ -82,6 +102,7 @@ export async function render(el) {
   el.querySelector('#fit').onclick = () => cy && cy.animate({ fit: { padding: 40 }, duration: 250 });
   el.querySelector('#relayout').onclick = () => cy && runLayout(cy, { randomize: true });
   el.querySelector('#png').onclick = () => cy && exportPng(cy, `flowmap-${state.level}.png`);
+  el.querySelector('#crossings-btn').onclick = () => (crossingsOpen(el) ? closePanel(el) : showCrossings(el));
 
   getSources().then((list) => {
     for (const s of list || []) {
@@ -113,6 +134,7 @@ async function load(el) {
     const g = await api.get('/graph', {
       level: state.level, action: state.action, min_connections: MIN_STEPS[state.minIdx],
       source: state.source, include_external: state.external !== 'hide',
+      crossing: state.onlyCrossing ? crossingParam() : '',
     });
     if (seq !== reqSeq || !cy) return;
     graph = g || { nodes: [], edges: [] };
@@ -130,13 +152,18 @@ function redraw(el, keepPositions) {
   const overlay = el.querySelector('#overlay');
   closePanel(el);
   const shown = state.external === 'group' ? collapseExternal(graph) : graph;
-  const { elements, scale } = buildElements(shown, { colorBy: state.colorBy, groupBy: state.groupBy });
+  const { elements, scale } = buildElements(shown, { colorBy: state.colorBy, groupBy: state.groupBy, edgeClass: (e) => borderClass(e, state.borders) });
   const oldPos = keepPositions && state.groupBy === 'none' ? new Map(cy.nodes().map((n) => [n.id(), { ...n.position() }])) : null;
   cy.elements().remove();
   cy.add(elements);
   if (!graph.nodes || !graph.nodes.length) {
-    setHTML(overlay, emptyState(MIN_STEPS[state.minIdx] || state.source || state.action !== 'all' ? 'No flows match these filters' : 'No flows yet',
-      html`Lower the minimum-connections filter, or import a file on the <a href="#/import">Import</a> page / run <code>netflowviz sample</code>.`));
+    if (state.onlyCrossing) {
+      setHTML(overlay, emptyState(`No connections cross a ${BORDER_LABEL[state.borders] || 'zone or environment'} border`,
+        html`Zones and environments come from applications and the server list (<a href="#/import">Import → server list</a>). Untick “Only crossing” to see all flows.`));
+    } else {
+      setHTML(overlay, emptyState(MIN_STEPS[state.minIdx] || state.source || state.action !== 'all' ? 'No flows match these filters' : 'No flows yet',
+        html`Lower the minimum-connections filter, or import a file on the <a href="#/import">Import</a> page / run <code>netflowviz sample</code>.`));
+    }
   } else setHTML(overlay, '');
   if (oldPos && cy.nodes().every((n) => n.data('isGroup') || oldPos.has(n.id()))) {
     cy.nodes().forEach((n) => { const p = oldPos.get(n.id()); if (p) n.position(p); });
@@ -148,25 +175,47 @@ function redraw(el, keepPositions) {
   if (state.search) highlight(cy, state.search);
 }
 
+/** Re-apply border highlight classes without rebuilding the graph. */
+function applyBorders(el) {
+  if (!cy) return;
+  cy.edges().forEach((e) => {
+    e.removeClass('x-zone x-env x-both x-dim');
+    const c = borderClass(e.data('raw') || {}, state.borders);
+    if (c) e.addClass(c);
+  });
+  cy.elements().removeClass('xsel');
+  renderLegend(el, lastScale);
+  updateStats(el);
+}
+
 function updateStats(el) {
   const s = el.querySelector('#gstats');
   if (!graph || !graph.nodes?.length) { s.classList.add('hidden'); return; }
   const n = cy.nodes().filter((x) => !x.data('isGroup')).length;
   // (collapsed external counts as one node)
   s.classList.remove('hidden');
-  s.textContent = `${fmtNum(n)} nodes · ${fmtNum(cy.edges().length)} edges`;
+  const crossing = state.borders !== 'none' ? cy.edges('.x-zone, .x-env, .x-both').length : 0;
+  s.textContent = `${fmtNum(n)} nodes · ${fmtNum(cy.edges().length)} edges${state.borders !== 'none' ? ` · ${fmtNum(crossing)} crossing` : ''}`;
 }
 
+let lastScale = null;
 function renderLegend(el, scale) {
+  lastScale = scale;
   const lg = el.querySelector('#legend');
-  if (!graph || !graph.nodes?.length) { lg.classList.add('hidden'); return; }
+  if (!graph || !graph.nodes?.length || !scale) { lg.classList.add('hidden'); return; }
   const types = new Set(cy.nodes().map((n) => n.data('type')));
-  const label = state.colorBy === 'zone' ? 'Zone' : 'Current subnet';
-  const hasUnassigned = graph.nodes.some((n) => n.type !== 'external' && !(state.colorBy === 'zone' ? n.zone : n.subnet));
+  const label = { zone: 'Zone', environment: 'Environment', subnet: 'Current subnet' }[state.colorBy] || 'Zone';
+  const hasUnassigned = graph.nodes.some((n) => n.type !== 'external' && !n[state.colorBy === 'subnet' ? 'subnet' : state.colorBy]);
+  const b = state.borders;
   setHTML(lg, html`
     <div class="lg-sec"><h4>${label}</h4>
     ${scale.entries.length ? scale.entries.map(([k, c]) => html`<div class="row"><span class="dot" style="background:${c}"></span>${k}</div>`) : html`<div class="row faint">none known</div>`}
     ${scale.folded || hasUnassigned ? html`<div class="row"><span class="dot" style="background:${scale.other}"></span>${scale.folded ? `other (${scale.folded} more)` : ''}${scale.folded && hasUnassigned ? ' / ' : ''}${hasUnassigned ? 'not set' : ''}</div>` : ''}</div>
+    ${b !== 'none' ? html`<div class="lg-sec" id="legend-borders"><h4>Borders</h4>
+      ${b === 'zone' || b === 'both' ? html`<div class="row"><span class="sw-line" style="border-color:var(--edge-zone)"></span>crosses zone</div>` : ''}
+      ${b === 'environment' || b === 'both' ? html`<div class="row"><span class="sw-line" style="border-color:var(--edge-env)"></span>crosses environment</div>` : ''}
+      ${b === 'both' ? html`<div class="row"><span class="sw-line" style="border-top:4px dashed var(--edge-both)"></span>crosses both</div>` : ''}
+      <div class="row"><span class="sw-line" style="opacity:.3"></span>same / unknown</div></div>` : ''}
     <div class="lg-sec"><h4>Edges</h4>
     <div class="row"><span class="sw-line"></span>allow</div>
     <div class="row"><span class="sw-line" style="border-top:3px dashed var(--edge-deny)"></span>deny</div>
@@ -181,12 +230,75 @@ function renderLegend(el, scale) {
 
 function closePanel(el) {
   const p = el.querySelector('#panel');
-  if (p && !p.classList.contains('hidden')) { p.classList.add('hidden'); setHTML(p, ''); if (cy) cy.resize(); }
-  if (cy) cy.elements().unselect();
+  const wasCrossings = crossingsOpen(el);
+  if (p && !p.classList.contains('hidden')) { p.classList.add('hidden'); setHTML(p, ''); delete p.dataset.kind; if (cy) cy.resize(); }
+  if (cy) {
+    cy.elements().unselect();
+    if (wasCrossings) { cy.elements().removeClass('faded hl xsel'); if (state.search) highlight(cy, state.search); }
+  }
+}
+
+const crossingsOpen = (el) => el.querySelector('#panel')?.dataset.kind === 'crossings';
+
+/** Side panel listing zone→zone and environment→environment pairs (GET /crossings). Click a row to highlight its edges. */
+async function showCrossings(el) {
+  const type = crossingParam();
+  const p = openPanel(el, html`<h2>Border crossings</h2>
+    <p class="small muted" style="margin-top:-4px">Traffic between different ${({ zone: 'zones', environment: 'environments' })[state.borders] || 'zones or environments'}, per flow on the endpoints' effective zone / environment. Click a row to highlight it on the map.</p>
+    <div id="crossings-body">${loading()}</div>`);
+  p.dataset.kind = 'crossings';
+  try {
+    const res = await api.get('/crossings', { type, action: state.action, source: state.source });
+    const box = p.querySelector('#crossings-body');
+    if (!box || !crossingsOpen(el)) return;
+    const rows = res.rows || [];
+    const cc = res.crossing_connections || {};
+    const unk = res.unknown_connections || {};
+    const pct = (x) => (res.total_connections ? `${((100 * (x || 0)) / res.total_connections).toFixed(1)}%` : '–');
+    const section = (kind, title) => {
+      const list = rows.filter((r) => r.kind === kind);
+      if (!(kind in cc)) return '';
+      return html`<section><h3>${title} <span class="faint" style="text-transform:none;letter-spacing:0;font-weight:500">${fmtCompact(cc[kind])} conns · ${pct(cc[kind])} of traffic${unk[kind] ? ` · ${fmtCompact(unk[kind])} unknown` : ''}</span></h3>
+        ${list.length ? html`<table class="tbl crossings" data-kind="${kind}"><thead><tr><th>From</th><th></th><th>To</th><th class="num">Conns</th><th>Top service</th></tr></thead>
+        <tbody>${list.map((r) => html`<tr class="clickable" data-kind="${r.kind}" data-src="${r.src}" data-dst="${r.dst}" title="${(r.applications || []).join(', ')}">
+          <td><span class="badge ${kind === 'zone' ? 'x-zone' : 'x-env'}">${r.src}</span></td><td class="faint">→</td><td><span class="badge ${kind === 'zone' ? 'x-zone' : 'x-env'}">${r.dst}</span></td>
+          <td class="num">${fmtCompact(r.connections)}</td><td class="mono small nowrap">${r.services && r.services[0] ? fmtPort(r.services[0].port, r.services[0].protocol) : ''}</td></tr>`)}</tbody></table>`
+        : html`<div class="faint small">No ${kind} crossings.</div>`}</section>`;
+    };
+    setHTML(box, html`${section('zone', 'Zone → zone')}${section('environment', 'Environment → environment')}`);
+    box.querySelectorAll('tr[data-kind]').forEach((tr) => {
+      tr.onclick = () => {
+        box.querySelectorAll('tr.active').forEach((x) => x.classList.remove('active'));
+        tr.classList.add('active');
+        highlightCrossing(tr.dataset.kind, tr.dataset.src, tr.dataset.dst);
+      };
+    });
+  } catch (e) {
+    const box = p.querySelector('#crossings-body');
+    if (box) setHTML(box, emptyState('Could not load crossings', e.message));
+  }
+}
+
+function highlightCrossing(kind, src, dst) {
+  if (!cy) return 0;
+  cy.elements().removeClass('faded hl xsel');
+  const [sk, dk] = kind === 'zone' ? ['src_zone', 'dst_zone'] : ['src_environment', 'dst_environment'];
+  const edges = cy.edges().filter((e) => { const r = e.data('raw') || {}; return r[sk] === src && r[dk] === dst; });
+  if (!edges.length) return 0;
+  const hood = edges.union(edges.connectedNodes());
+  cy.elements().not(hood).not(hood.ancestors()).addClass('faded');
+  edges.addClass('xsel');
+  edges.connectedNodes().addClass('hl');
+  // fit the pair's edges but do not zoom in further than ~1.2x (a single edge would fill the screen)
+  cy.animate({ fit: { eles: hood, padding: 80 }, duration: 300,
+    complete: () => { if (cy && cy.zoom() > 1.2) cy.animate({ zoom: 1.2, center: { eles: hood }, duration: 150 }); } });
+  return edges.length;
 }
 
 function openPanel(el, content) {
   const p = el.querySelector('#panel');
+  if (p.dataset.kind === 'crossings' && cy) { cy.elements().removeClass('faded hl xsel'); if (state.search) highlight(cy, state.search); }
+  delete p.dataset.kind;
   setHTML(p, html`<button class="btn ghost small close" type="button" aria-label="Close panel">✕</button>${content}`);
   p.querySelector('.close').onclick = () => closePanel(el);
   if (p.classList.contains('hidden')) { p.classList.remove('hidden'); if (cy) cy.resize(); }
@@ -217,7 +329,9 @@ async function showNode(el, node) {
     <div style="margin:-4px 0 10px"><span class="badge accent">${r.type || 'node'}</span></div>
     <dl class="kv">
       <dt>Application</dt><dd>${r.application || html`<span class="faint">unassigned</span>`}</dd>
-      <dt>Zone</dt><dd>${r.zone || '–'}</dd>
+      <dt>Zone</dt><dd>${r.zone || '–'}${r.zones && r.zones.length > 1 ? html` <span class="faint small">(mixed: ${r.zones.join(', ')})</span>` : ''}</dd>
+      <dt>Environment</dt><dd>${r.environment || '–'}${r.environments && r.environments.length > 1 ? html` <span class="faint small">(mixed: ${r.environments.join(', ')})</span>` : ''}</dd>
+      ${r.server_type ? html`<dt>Server type</dt><dd>${r.server_type}${r.server_types && r.server_types.length > 1 ? html` <span class="faint small">(${r.server_types.join(', ')})</span>` : ''}</dd>` : ''}
       <dt>Subnet</dt><dd class="mono">${r.subnet || '–'}</dd>
       ${ip ? html`<dt>IP</dt><dd class="mono">${ip}</dd>` : ''}
       ${!ip && r.ips && r.ips.length ? html`<dt>IPs</dt><dd class="mono small">${r.ips.slice(0, 12).join(', ')}${r.ips.length > 12 ? ` … +${r.ips.length - 12}` : ''}</dd>` : ''}
@@ -268,13 +382,18 @@ function showEdge(el, edge) {
     <h2>${edge.source().data('label')} → ${edge.target().data('label')}</h2>
     <div style="margin:-4px 0 10px" class="chips">${(r.actions || []).map((a) => actionBadge(a))}
       ${kind === 'mixed' ? html`<span class="badge warn">allow + deny</span>` : ''}
-      ${crosses ? html`<span class="badge accent">crosses subnets</span>` : ''}</div>
+      ${crosses ? html`<span class="badge accent">crosses subnets</span>` : ''}
+      ${r.crosses_zone ? html`<span class="badge x-zone" id="badge-x-zone">crosses zone</span>` : ''}
+      ${r.crosses_environment ? html`<span class="badge x-env" id="badge-x-env">crosses environment</span>` : ''}
+      ${r.border_unknown && !r.crosses_zone && !r.crosses_environment ? html`<span class="badge" title="zone or environment not known on one side">border unknown</span>` : ''}</div>
     <dl class="kv">
       <dt>Connections</dt><dd>${fmtNum(r.connections)}</dd>
       <dt>Traffic</dt><dd>${fmtBytes(r.bytes)}</dd>
       <dt>Flow records</dt><dd>${fmtNum(r.flow_count)}</dd>
-      <dt>Source zone</dt><dd>${src.zone || '–'} <span class="faint mono">${src.subnet || ''}</span></dd>
-      <dt>Dest. zone</dt><dd>${dst.zone || '–'} <span class="faint mono">${dst.subnet || ''}</span></dd>
+      <dt>Source zone</dt><dd>${r.src_zone ?? src.zone ?? '–'} <span class="faint mono">${src.subnet || ''}</span></dd>
+      <dt>Dest. zone</dt><dd>${r.dst_zone ?? dst.zone ?? '–'} <span class="faint mono">${dst.subnet || ''}</span></dd>
+      <dt>Source env.</dt><dd>${r.src_environment ?? src.environment ?? '–'}</dd>
+      <dt>Dest. env.</dt><dd>${r.dst_environment ?? dst.environment ?? '–'}</dd>
     </dl>
     <section><h3>Services</h3>
       ${services.length ? html`<table class="tbl"><thead><tr><th>Service</th><th class="num">Connections</th><th style="width:40%">Share</th></tr></thead>

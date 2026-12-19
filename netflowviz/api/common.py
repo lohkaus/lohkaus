@@ -48,8 +48,12 @@ def application_out(app: Application, endpoint_count: int = 0) -> dict[str, Any]
 def endpoint_out(ep: Endpoint, app_name: str | None = None) -> dict[str, Any]:
     if app_name is None and ep.application_id is not None and ep.application is not None:
         app_name = ep.application.name
+    app = ep.application if ep.application_id is not None else None
     return {"id": ep.id, "ip": ep.ip, "hostname": ep.hostname, "application_id": ep.application_id,
             "application": app_name, "current_subnet": ep.current_subnet, "external": bool(ep.external),
+            "server_type": ep.server_type, "environment": ep.environment, "zone": ep.zone,
+            "effective_environment": ep.environment or (app.environment if app is not None else None),
+            "effective_zone": ep.zone or (app.zone if app is not None else None),
             "tags": ep.tags or {}, "first_seen": iso(ep.first_seen), "last_seen": iso(ep.last_seen)}
 
 

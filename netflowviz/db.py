@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -40,7 +40,34 @@ def init_engine(url: str | None = None) -> Engine:
     from . import models  # noqa: F401  (register tables)
 
     Base.metadata.create_all(_engine)
+    migrate(_engine)
     return _engine
+
+
+# Columns added after the first release: (table, column, DDL type). ``create_all`` never alters
+# existing tables, so ``migrate`` adds whatever is missing (idempotent, SQLite and PostgreSQL).
+ADDED_COLUMNS: list[tuple[str, str, str]] = [
+    ("endpoints", "server_type", "VARCHAR(64)"),
+    ("endpoints", "environment", "VARCHAR(64)"),
+    ("endpoints", "zone", "VARCHAR(64)"),
+]
+
+
+def migrate(engine: Engine) -> list[str]:
+    """Add missing columns to existing tables. Returns the ``table.column`` names added."""
+    insp = inspect(engine)
+    tables = set(insp.get_table_names())
+    added: list[str] = []
+    with engine.begin() as conn:
+        for table, column, ddl in ADDED_COLUMNS:
+            if table not in tables:
+                continue
+            existing = {c["name"] for c in insp.get_columns(table)}
+            if column in existing:
+                continue
+            conn.execute(text(f'ALTER TABLE {table} ADD COLUMN {column} {ddl}'))
+            added.append(f"{table}.{column}")
+    return added
 
 
 def get_engine() -> Engine:

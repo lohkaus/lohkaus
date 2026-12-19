@@ -6,7 +6,7 @@ import ipaddress
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
@@ -21,6 +21,9 @@ class EndpointPatch(BaseModel):
     hostname: str | None = None
     current_subnet: str | None = None
     external: bool | None = None
+    server_type: str | None = Field(default=None, max_length=64)
+    environment: str | None = Field(default=None, max_length=64)
+    zone: str | None = Field(default=None, max_length=64)
     tags: dict[str, Any] | None = None
 
 
@@ -42,11 +45,23 @@ def list_endpoints(
     application: str | None = None,
     unmapped: bool | None = None,
     q: str | None = None,
+    environment: str | None = None,
+    zone: str | None = None,
+    server_type: str | None = None,
     limit: int = Query(100, ge=1, le=10000),
     offset: int = Query(0, ge=0),
     db: Session = DB,
 ) -> dict:
+    """List endpoints. ``environment`` / ``zone`` match the *effective* value (endpoint's, else its app's)."""
     conds = []
+    if environment:
+        app_env = select(Application.environment).where(Application.id == Endpoint.application_id).scalar_subquery()
+        conds.append(func.coalesce(Endpoint.environment, app_env) == environment)
+    if zone:
+        app_zone = select(Application.zone).where(Application.id == Endpoint.application_id).scalar_subquery()
+        conds.append(func.coalesce(Endpoint.zone, app_zone) == zone)
+    if server_type:
+        conds.append(Endpoint.server_type == server_type)
     if application:
         conds.append(Endpoint.application_id.in_(select(Application.id).where(Application.name == application)))
     if unmapped is True:
@@ -82,9 +97,12 @@ def update_endpoint(endpoint_id: int, body: EndpointPatch, db: Session = DB) -> 
             v = {}
         if k == "external" and v is None:
             v = False
+        if k in ("server_type", "environment", "zone", "hostname") and isinstance(v, str):
+            v = v.strip() or None
         setattr(ep, k, v)
     db.commit()
     db.refresh(ep)
+    db.refresh(ep, ["application"])
     return endpoint_out(ep)
 
 
