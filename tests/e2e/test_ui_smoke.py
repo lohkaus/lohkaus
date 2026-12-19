@@ -428,3 +428,49 @@ def test_rule_analysis(page):
     page.wait_for_selector(".toast.success >> text=Analysis complete")
     assert page.locator("#ra-select option").count() >= 1
     no_errors(page)
+
+
+def test_resubnet_plan(page):
+    # start a plan from the recommendation page
+    goto(page, "recommendations/1")
+    page.wait_for_selector("#rec-plan")
+    page.click("#rec-plan")
+    page.wait_for_selector("dialog[open] input[name=name]")
+    page.fill("dialog input[name=name]", "e2e plan")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#plan-cmp-table tbody tr")
+    page.wait_for_function("() => ['current', 'recommendation', 'plan'].every((k) => { const c = document.querySelector('#plan-cy-' + k)._cy; return c && c.nodes().length > 5; })")
+    assert page.locator("#plan-pick option").filter(has_text="e2e plan").count() == 1
+    rows = page.locator("#plan-cmp-table tbody tr")
+    assert rows.count() == 8
+    crossing = rows.nth(0).locator("td")
+    # seeded from the recommendation: the plan matches it
+    assert crossing.nth(2).inner_text() == crossing.nth(3).inner_text().split()[0]
+    before = crossing.nth(3).inner_text().split()[0]
+    # move two applications into a new subnet
+    page.check('input[data-sel="app:redis-cache"]')
+    page.check('input[data-sel="app:orders"]')
+    page.click("#ed-new-subnet")
+    page.fill("dialog[open] input[name=name]", "prod-orders-cache")
+    page.click("dialog[open] button[type=submit]")
+    page.wait_for_function(f"() => document.querySelector('#plan-cmp-table tbody tr td:nth-child(4)').innerText.split(' ')[0] !== '{before}'")
+    assert page.locator("#plan-dirty:not(.hidden)").count() == 1
+    assert page.locator('select[data-assign="app:orders"]').input_value() == "prod-orders-cache"
+    assert page.locator('#sn-table input[data-field=cidr][placeholder^="auto: 10.0.0."]').count() == 1
+    # the flows table shows where traffic changes between the layouts
+    page.check("#fl-changed")
+    assert page.locator("#fl-table tbody tr").count() > 0
+    assert page.locator("#fl-table tbody tr").filter(has_text="orders").filter(has_text="redis-cache").count() >= 1
+    # move one server of an application on its own
+    page.click('button[data-expand="app:catalog"]')
+    server = page.locator("#ed-table tr.server-row").first
+    key = server.get_attribute("data-key")
+    assert key.startswith("ip:")
+    page.select_option(f'select[data-assign="{key}"]', "prod-orders-cache")
+    page.wait_for_selector('#ed-table tr[data-key="app:catalog"] >> text=1 server moved separately')
+    page.wait_for_function(f"""() => {{ const r = document.querySelector('#ed-table tr[data-key="{key}"]'); return r && r.classList.contains('moved'); }}""")
+    # single application back to its current subnet via the row select
+    page.select_option('select[data-assign="app:catalog"]', "")
+    page.click("#plan-save")
+    page.wait_for_selector("#plan-dirty.hidden", state="attached")
+    no_errors(page)

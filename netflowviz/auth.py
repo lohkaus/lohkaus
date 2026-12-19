@@ -92,6 +92,8 @@ def required_role(method: str, path: str) -> str:
         return "viewer"
     if method == "DELETE":
         return "admin"
+    if method == "POST" and path == "/api/v1/plans/compare":
+        return "viewer"  # read-only preview of an unsaved plan
     if path.startswith("/api/v1/recommendations/") and path.endswith("/approve"):
         return "admin"
     return "analyst"  # imports, inventory edits, policies, running recommendations / analyses

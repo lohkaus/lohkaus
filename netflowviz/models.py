@@ -239,6 +239,30 @@ class ApiToken(Base):
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class SubnetPlan(Base):
+    """A subnet layout designed by a user (re-subnetting), compared with today and a recommendation.
+
+    ``subnets`` = [{"name", "cidr" (optional, auto-allocated from ``base_cidr``), "zone", "environment",
+    "description"}]; ``assignments`` = {"app:<name>" | "ip:<addr>": subnet name}. Endpoints without an
+    assignment keep their current subnet. See ``analysis/plans.py``.
+    """
+
+    __tablename__ = "subnet_plans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    base_cidr: Mapped[str] = mapped_column(String(64), default="10.0.0.0/16")
+    # Recommendation to compare with (kept when the recommendation is deleted, then ignored).
+    recommendation_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    seed: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    subnets: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    assignments: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class AuditLog(Base):
     """Who changed what: imports, policy / inventory changes, approvals, tokens, logins."""
 
