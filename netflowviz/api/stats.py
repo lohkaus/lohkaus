@@ -1,0 +1,42 @@
+"""Health and summary statistics."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .. import __version__
+from ..models import Application, Endpoint, Flow, Recommendation, SegmentationPolicy, Source
+from .common import DB
+
+router = APIRouter(prefix="/api/v1", tags=["stats"])
+
+
+@router.get("/health")
+def health() -> dict:
+    return {"status": "ok", "version": __version__}
+
+
+@router.get("/stats")
+def stats(db: Session = DB) -> dict:
+    def count(model) -> int:
+        return db.scalar(select(func.count()).select_from(model)) or 0
+
+    total_conn, total_bytes = db.execute(
+        select(func.coalesce(func.sum(Flow.connections), 0), func.coalesce(func.sum(Flow.bytes), 0))
+    ).one()
+    unmapped = db.scalar(
+        select(func.count()).select_from(Endpoint).where(Endpoint.application_id.is_(None), Endpoint.external.is_(False))
+    ) or 0
+    return {
+        "flows": count(Flow),
+        "endpoints": count(Endpoint),
+        "applications": count(Application),
+        "sources": count(Source),
+        "policies": count(SegmentationPolicy),
+        "recommendations": count(Recommendation),
+        "total_connections": int(total_conn),
+        "total_bytes": int(total_bytes),
+        "unmapped_endpoints": int(unmapped),
+    }

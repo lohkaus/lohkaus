@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Netflow Visualizer</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+  <!-- Vendored libraries (UMD, loaded as classic scripts; no CDN). See /static/vendor/README.md -->
+  <script src="/static/vendor/cytoscape.min.js"></script>
+  <script src="/static/vendor/layout-base.js"></script>
+  <script src="/static/vendor/cose-base.js"></script>
+  <script src="/static/vendor/cytoscape-fcose.js"></script>
+  <script type="module" src="/static/js/app.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Main navigation">
+      <div class="brand">
+        <img src="/static/favicon.svg" alt="" width="28" height="28">
+        <div>
+          <div class="brand-name">Netflow Visualizer</div>
+          <div class="brand-sub">flows &rarr; subnets &rarr; rules</div>
+        </div>
+      </div>
+      <nav class="nav" id="nav">
+        <a href="#/overview" data-view="overview"><span class="ico">&#9638;</span>Overview</a>
+        <a href="#/map" data-view="map"><span class="ico">&#11041;</span>Flow map</a>
+        <a href="#/flows" data-view="flows"><span class="ico">&#8644;</span>Flows</a>
+        <a href="#/import" data-view="import"><span class="ico">&#8679;</span>Import</a>
+        <a href="#/inventory" data-view="inventory"><span class="ico">&#9776;</span>Inventory</a>
+        <a href="#/policies" data-view="policies"><span class="ico">&#9873;</span>Segmentation</a>
+        <a href="#/recommendations" data-view="recommendations"><span class="ico">&#10022;</span>Recommendations</a>
+      </nav>
+      <div class="sidebar-foot">
+        <button class="btn ghost small" id="theme-toggle" type="button" title="Toggle light/dark theme"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg>Theme</button>
+        <button class="btn ghost small" id="apikey-btn" type="button" title="Set API key for write requests"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 8h7M12.5 8v3M14.5 8v2" stroke="currentColor" stroke-width="1.5" fill="none"/></svg>API key</button>
+        <a class="muted small" href="/docs" target="_blank" rel="noopener">API docs</a>
+      </div>
+    </aside>
+    <main class="main" id="main" tabindex="-1">
+      <div id="view" class="view"></div>
+    </main>
+  </div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <dialog id="modal" class="modal"></dialog>
+  <noscript><p style="padding:2rem">Netflow Visualizer needs JavaScript.</p></noscript>
+</body>
+</html>

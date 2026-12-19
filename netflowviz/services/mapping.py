@@ -1,0 +1,158 @@
+"""CIDR mapping logic: assign endpoints to applications / current subnets by address range.
+
+Rules (see ``models.CidrMapping``):
+
+* the most specific (longest prefix) match wins, ties broken by ``priority`` (higher wins);
+* the application comes from the best match that has an ``application_id``;
+* ``current_subnet`` comes from the best match with ``is_subnet=True``;
+* an endpoint is ``external`` when a matching mapping says so, or when it has a
+  global (public) address, no application and no mapping at all.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+from collections.abc import Iterable
+from dataclasses import dataclass
+from functools import lru_cache
+
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from ..models import CidrMapping, Endpoint
+
+CHUNK = 500
+
+
+@dataclass(frozen=True)
+class _Rule:
+    id: int
+    network: ipaddress.IPv4Network | ipaddress.IPv6Network
+    application_id: int | None
+    is_subnet: bool
+    external: bool
+    priority: int
+
+
+@dataclass
+class MatchResult:
+    application_id: int | None = None
+    subnet: str | None = None
+    external: bool = False
+    matched: bool = False
+
+
+def parse_cidr(value: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
+    """Parse a CIDR leniently (host bits allowed); raises ValueError."""
+    return ipaddress.ip_network(str(value).strip(), strict=False)
+
+
+@lru_cache(maxsize=200_000)
+def is_public_ip(ip: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return addr.is_global and not addr.is_multicast
+
+
+class Matcher:
+    """Fast longest-prefix matcher over a set of CIDR mappings."""
+
+    def __init__(self, mappings: Iterable[CidrMapping]):
+        # (version, prefixlen) -> {network_int: [rules sorted by priority desc]}
+        self._tables: dict[tuple[int, int], dict[int, list[_Rule]]] = {}
+        for m in mappings:
+            try:
+                net = parse_cidr(m.cidr)
+            except ValueError:
+                continue
+            rule = _Rule(m.id, net, m.application_id, bool(m.is_subnet), bool(m.external), m.priority or 0)
+            table = self._tables.setdefault((net.version, net.prefixlen), {})
+            table.setdefault(int(net.network_address), []).append(rule)
+        for table in self._tables.values():
+            for rules in table.values():
+                rules.sort(key=lambda r: -r.priority)
+        self._order = {
+            v: sorted((pl for (ver, pl) in self._tables if ver == v), reverse=True) for v in (4, 6)
+        }
+
+    def __bool__(self) -> bool:
+        return bool(self._tables)
+
+    def candidates(self, ip: str) -> list[_Rule]:
+        """All matching rules, most specific first, then by priority."""
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            return []
+        bits = 32 if addr.version == 4 else 128
+        value = int(addr)
+        out: list[_Rule] = []
+        for pl in self._order[addr.version]:
+            mask = ((1 << pl) - 1) << (bits - pl) if pl else 0
+            rules = self._tables[(addr.version, pl)].get(value & mask)
+            if rules:
+                out.extend(rules)
+        return out
+
+    def match(self, ip: str) -> MatchResult:
+        res = MatchResult()
+        for rule in self.candidates(ip):
+            res.matched = True
+            if res.application_id is None and rule.application_id is not None:
+                res.application_id = rule.application_id
+            if res.subnet is None and rule.is_subnet:
+                res.subnet = str(rule.network)
+            if rule.external:
+                res.external = True
+        return res
+
+
+def load_matcher(db: Session) -> Matcher:
+    return Matcher(db.scalars(select(CidrMapping)).all())
+
+
+def apply_mappings(
+    db: Session,
+    overwrite: bool = False,
+    ips: Iterable[str] | None = None,
+    matcher: Matcher | None = None,
+) -> int:
+    """Apply CIDR mappings to endpoints; returns the number of endpoints changed.
+
+    Without ``overwrite`` only endpoints with no application get one and only
+    endpoints with no ``current_subnet`` get one. With ``overwrite`` every
+    matching endpoint is re-evaluated. ``ips`` restricts the update to those
+    addresses (used by the importer). Does not commit.
+    """
+    matcher = matcher if matcher is not None else load_matcher(db)
+    cols = (Endpoint.id, Endpoint.ip, Endpoint.application_id, Endpoint.current_subnet, Endpoint.external)
+
+    def rows():
+        if ips is None:
+            yield from db.execute(select(*cols)).all()
+        else:
+            ip_list = list(dict.fromkeys(ips))
+            for i in range(0, len(ip_list), CHUNK):
+                yield from db.execute(select(*cols).where(Endpoint.ip.in_(ip_list[i : i + CHUNK]))).all()
+
+    changes: list[dict] = []
+    for ep_id, ip, app_id, subnet, external in rows():
+        m = matcher.match(ip) if matcher else MatchResult()
+        new_app, new_subnet, new_ext = app_id, subnet, bool(external)
+        if m.application_id is not None and (overwrite or app_id is None):
+            new_app = m.application_id
+        if m.subnet is not None and (overwrite or not subnet):
+            new_subnet = m.subnet
+        if m.external:
+            new_ext = True
+        elif not m.matched and new_app is None and is_public_ip(ip):
+            new_ext = True
+        elif overwrite and m.matched:
+            new_ext = False
+        if (new_app, new_subnet, new_ext) != (app_id, subnet, bool(external)):
+            changes.append({"id": ep_id, "application_id": new_app, "current_subnet": new_subnet, "external": new_ext})
+    if changes:
+        db.execute(update(Endpoint), changes)
+    return len(changes)

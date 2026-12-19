@@ -1,5 +1,119 @@
-"""Recommendation endpoints (placeholder, implemented by the analysis work)."""
+"""Recommendation endpoints: subnet optimizer (+ optional Claude refinement) and firewall rules."""
 
-from fastapi import APIRouter
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..analysis import firewall
+from ..analysis.service import run_recommendation
+from ..db import get_db
+from ..models import Recommendation
 
 router = APIRouter(prefix="/api/v1/recommendations", tags=["recommendations"])
+
+
+class RecommendationRequest(BaseModel):
+    name: str = "proposal"
+    base_cidr: str = "10.0.0.0/16"
+    level: Literal["application", "endpoint"] = "application"
+    max_hosts_per_subnet: int = Field(250, ge=1)
+    min_prefix: int = Field(28, ge=1, le=128)
+    headroom: float = Field(0.5, ge=0, le=10)
+    use_ai: bool = True
+    include_deny: bool = False
+    min_connections: int = Field(0, ge=0)
+    source: str | None = None
+    resolution: float = Field(1.0, gt=0, le=10, description="Higher = more, smaller subnets")
+
+
+class RecommendationOut(BaseModel):
+    id: int
+    name: str
+    status: str
+    params: dict[str, Any]
+    result: dict[str, Any]
+    error: str | None
+    created_at: datetime | None
+
+
+class RecommendationSummary(BaseModel):
+    id: int
+    name: str
+    status: str
+    created_at: datetime | None
+    metrics: dict[str, Any] | None
+    error: str | None = None
+
+
+def _out(r: Recommendation) -> RecommendationOut:
+    return RecommendationOut(
+        id=r.id, name=r.name, status=r.status, params=r.params or {}, result=r.result or {},
+        error=r.error, created_at=r.created_at,
+    )
+
+
+def _get(db: Session, rec_id: int) -> Recommendation:
+    r = db.get(Recommendation, rec_id)
+    if r is None:
+        raise HTTPException(status_code=404, detail=f"recommendation {rec_id} not found")
+    return r
+
+
+@router.post("", response_model=RecommendationOut, status_code=201)
+def create_recommendation(body: RecommendationRequest | None = None, db: Session = Depends(get_db)):
+    body = body or RecommendationRequest()
+    return _out(run_recommendation(db, body.model_dump()))
+
+
+@router.get("", response_model=list[RecommendationSummary])
+def list_recommendations(db: Session = Depends(get_db)):
+    rows = db.execute(select(Recommendation).order_by(Recommendation.id.desc())).scalars()
+    return [
+        RecommendationSummary(
+            id=r.id, name=r.name, status=r.status, created_at=r.created_at,
+            metrics=(r.result or {}).get("metrics"), error=r.error,
+        )
+        for r in rows
+    ]
+
+
+@router.get("/{rec_id}", response_model=RecommendationOut)
+def get_recommendation(rec_id: int, db: Session = Depends(get_db)):
+    return _out(_get(db, rec_id))
+
+
+@router.delete("/{rec_id}", status_code=204)
+def delete_recommendation(rec_id: int, db: Session = Depends(get_db)):
+    db.delete(_get(db, rec_id))
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.get("/{rec_id}/firewall-rules")
+def get_firewall_rules(
+    rec_id: int,
+    format: str = Query("json", pattern="^(json|csv|iptables|nftables|paloalto|fortigate|cisco-asa)$"),
+    db: Session = Depends(get_db),
+):
+    r = _get(db, rec_id)
+    if r.status != "completed":
+        raise HTTPException(status_code=409, detail=f"recommendation {rec_id} has status {r.status}: {r.error}")
+    rules = (r.result or {}).get("firewall_rules") or []
+    if format == "json":
+        return rules
+    media, ext = firewall.FORMAT_INFO[format]
+    body = firewall.render(rules, format)
+    slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", r.name).strip("-") or "recommendation"
+    filename = f"{slug}-{rec_id}-{format}.{ext}"
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    if format == "csv":
+        return Response(content=body, media_type="text/csv", headers=headers)
+    return PlainTextResponse(content=body, media_type=media, headers=headers)

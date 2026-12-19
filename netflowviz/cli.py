@@ -1,0 +1,95 @@
+"""``netflowviz`` command line.
+
+    netflowviz serve [--host 127.0.0.1] [--port 8000] [--db URL] [--reload]
+    netflowviz import FILE [--source NAME] [--kind KIND] [--format csv|ndjson|json] [--db URL]
+    netflowviz sample [--count 5000] [--seed 42] [--db URL]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    if args.db:
+        os.environ["NETFLOWVIZ_DATABASE_URL"] = args.db
+    uvicorn.run("netflowviz.main:create_app", factory=True, host=args.host, port=args.port, reload=args.reload)
+    return 0
+
+
+def _cmd_import(args: argparse.Namespace) -> int:
+    from . import db
+    from .services.formats import detect_format, parse_records
+    from .services.ingest import ingest_records
+
+    db.init_engine(args.db)
+    if args.file == "-":
+        data = sys.stdin.buffer.read()
+        filename = None
+    else:
+        with open(args.file, "rb") as fh:
+            data = fh.read()
+        filename = args.file
+    fmt = args.format or detect_format(filename, data)
+    t0 = time.perf_counter()
+    with db.SessionLocal() as session:
+        result = ingest_records(session, parse_records(data, fmt), source=args.source,
+                                source_kind=args.kind, fmt=fmt)
+    out = result.model_dump()
+    out["seconds"] = round(time.perf_counter() - t0, 2)
+    print(json.dumps(out, indent=2))
+    return 0 if result.imported or not result.received else 1
+
+
+def _cmd_sample(args: argparse.Namespace) -> int:
+    from . import db
+    from .sample import load_sample
+
+    db.init_engine(args.db)
+    with db.SessionLocal() as session:
+        summary = load_sample(session, count=args.count, seed=args.seed, source=args.source)
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="netflowviz", description="Netflow Visualizer")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    s = sub.add_parser("serve", help="run the web server")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--db", help="SQLAlchemy URL (default: $NETFLOWVIZ_DATABASE_URL or sqlite:///./netflowviz.db)")
+    s.add_argument("--reload", action="store_true", help="auto-reload on code changes (development)")
+    s.set_defaults(func=_cmd_serve)
+
+    i = sub.add_parser("import", help="import a flow file straight into the database")
+    i.add_argument("file", help="CSV / NDJSON / JSON file with canonical records, or - for stdin")
+    i.add_argument("--source", default="default", help="source name (firewall / collector)")
+    i.add_argument("--kind", default="generic", help="source kind, e.g. paloalto, fortigate, netflow")
+    i.add_argument("--format", choices=["csv", "ndjson", "json"], help="default: from extension / content")
+    i.add_argument("--db", help="SQLAlchemy URL")
+    i.set_defaults(func=_cmd_import)
+
+    sm = sub.add_parser("sample", help="load a synthetic sample environment into the database")
+    sm.add_argument("--count", type=int, default=5000, help="number of flow records to generate")
+    sm.add_argument("--seed", type=int, default=42)
+    sm.add_argument("--source", default="sample-fw")
+    sm.add_argument("--db", help="SQLAlchemy URL")
+    sm.set_defaults(func=_cmd_sample)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

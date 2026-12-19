@@ -1,0 +1,230 @@
+// Inventory: applications CRUD, endpoints (assign to app, bulk by CIDR), CIDR mappings.
+import { api, getApplications, invalidate } from '../api.js';
+import { html, setHTML, fmtNum, fmtDate, loading, emptyState, toast, toastError, openModal, confirmDialog, formData, debounce, tagList, parseTags } from '../util.js';
+
+const TABS = [['applications', 'Applications'], ['endpoints', 'Endpoints'], ['mappings', 'CIDR mappings']];
+const CRITICALITY = ['', 'low', 'medium', 'high', 'critical'];
+let root = null;
+let tab = 'applications';
+
+export function update(args) {
+  if (!root) return false;
+  switchTab(args[0]);
+  return true;
+}
+
+export async function render(el, args) {
+  root = el;
+  setHTML(el, html`<div class="page-head"><h1>Inventory</h1><span class="sub">Applications, endpoints and IP-to-application mappings</span></div>
+    <div class="tabs" id="inv-tabs">${TABS.map(([k, l]) => html`<button type="button" data-tab="${k}">${l}</button>`)}</div>
+    <div id="inv-body"></div>`);
+  el.querySelector('#inv-tabs').onclick = (e) => {
+    const b = e.target.closest('button[data-tab]');
+    if (b) location.hash = `#/inventory/${b.dataset.tab}`;
+  };
+  switchTab(args[0]);
+  return () => { root = null; };
+}
+
+function switchTab(name) {
+  tab = TABS.some(([k]) => k === name) ? name : 'applications';
+  root.querySelectorAll('#inv-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  const body = root.querySelector('#inv-body');
+  body.onclick = null;
+  setHTML(body, loading());
+  ({ applications: renderApps, endpoints: renderEndpoints, mappings: renderMappings })[tab](body);
+}
+
+const appOptions = (apps, selected, emptyLabel = '— none —') => html`<option value="">${emptyLabel}</option>${apps.map((a) => html`<option value="${a.id}" ${String(a.id) === String(selected) ? 'selected' : ''}>${a.name}</option>`)}`;
+
+/* ---------------- Applications ---------------- */
+async function renderApps(body) {
+  let apps;
+  try { invalidate('apps'); apps = await getApplications(); } catch (e) { setHTML(body, emptyState('Could not load applications', e.message)); toastError(e); return; }
+  const zones = Array.from(new Set(apps.map((a) => a.zone).filter(Boolean))).sort();
+  setHTML(body, html`<div class="card flush">
+    <div class="card-head" style="padding:12px 16px"><h2>${fmtNum(apps.length)} applications</h2><span class="spacer"></span>
+      <input type="search" id="app-q" placeholder="Filter…" style="width:180px"><button class="btn primary" id="app-new">+ New application</button></div>
+    ${apps.length ? html`<div class="table-wrap"><table class="tbl" id="apps-table"><thead><tr><th>Name</th><th>Zone</th><th>Environment</th><th>Owner</th><th>Criticality</th><th class="num">Endpoints</th><th>Tags</th><th></th></tr></thead>
+      <tbody>${apps.map((a) => html`<tr data-q="${[a.name, a.zone, a.environment, a.owner].join(' ').toLowerCase()}">
+        <td><b>${a.name}</b>${a.description ? html`<div class="small muted">${a.description}</div>` : ''}</td>
+        <td>${a.zone ? html`<span class="badge accent">${a.zone}</span>` : html`<span class="faint">–</span>`}</td>
+        <td>${a.environment || ''}</td><td>${a.owner || ''}</td>
+        <td>${a.criticality ? html`<span class="badge ${a.criticality === 'critical' || a.criticality === 'high' ? 'warn' : ''}">${a.criticality}</span>` : ''}</td>
+        <td class="num"><a href="#/inventory/endpoints" data-app-endpoints="${a.name}">${fmtNum(a.endpoint_count)}</a></td>
+        <td><div class="chips">${tagList(a.tags).map((t) => html`<span class="badge">${t}</span>`)}</div></td>
+        <td class="nowrap right"><button class="btn small" data-edit="${a.id}">Edit</button> <button class="btn small danger" data-del="${a.id}">Delete</button></td></tr>`)}</tbody></table></div>`
+      : emptyState('No applications yet', 'Applications are created automatically from src_app/dst_app columns on import, or add them here.')}
+  </div>`);
+  body.querySelector('#app-new').onclick = () => appForm(null, zones);
+  const q = body.querySelector('#app-q');
+  q.oninput = () => body.querySelectorAll('#apps-table tbody tr').forEach((tr) => tr.classList.toggle('hidden', !tr.dataset.q.includes(q.value.toLowerCase())));
+  body.onclick = async (e) => {
+    const ed = e.target.closest('[data-edit]');
+    const del = e.target.closest('[data-del]');
+    const ep = e.target.closest('[data-app-endpoints]');
+    if (ed) appForm(apps.find((a) => String(a.id) === ed.dataset.edit), zones);
+    if (ep) { epFilter.application = ep.dataset.appEndpoints; }
+    if (del) {
+      const a = apps.find((x) => String(x.id) === del.dataset.del);
+      if (!a) return;
+      if (!(await confirmDialog(`Delete application “${a.name}”? Its endpoints become unmapped.`))) return;
+      try { await api.del(`/applications/${a.id}`); toast('Application deleted', 'success'); invalidate('apps'); renderApps(body); } catch (err) { toastError(err); }
+    }
+  };
+}
+
+function appForm(app, zones) {
+  const a = app || {};
+  openModal(app ? `Edit ${app.name}` : 'New application', html`<div class="form-grid">
+    <label class="field">Name *<input type="text" name="name" required value="${a.name || ''}"></label>
+    <label class="field">Zone<input type="text" name="zone" list="zone-list" value="${a.zone || ''}" placeholder="dmz, app, data, pci…"></label>
+    <label class="field">Environment<input type="text" name="environment" list="env-list" value="${a.environment || ''}"></label>
+    <label class="field">Owner<input type="text" name="owner" value="${a.owner || ''}"></label>
+    <label class="field">Criticality<select name="criticality">${CRITICALITY.map((c) => html`<option value="${c}" ${c === (a.criticality || '') ? 'selected' : ''}>${c || '—'}</option>`)}</select></label>
+    <label class="field">Tags<input type="text" name="tags" value="${tagList(a.tags).join(', ')}" placeholder="pci, team=shop"></label>
+    <label class="field span-2">Description<input type="text" name="description" value="${a.description || ''}"></label>
+    <datalist id="zone-list">${zones.map((z) => html`<option value="${z}">`)}</datalist>
+    <datalist id="env-list"><option value="production"><option value="staging"><option value="test"><option value="development"></datalist></div>`, {
+    onSubmit: async (form) => {
+      const d = formData(form);
+      const payload = { ...d, tags: parseTags(d.tags) };
+      for (const k of ['zone', 'environment', 'owner', 'criticality', 'description']) if (payload[k] === '') payload[k] = null;
+      if (app) await api.patch(`/applications/${app.id}`, payload);
+      else await api.post('/applications', payload);
+      toast(app ? 'Application updated' : 'Application created', 'success');
+      invalidate('apps');
+      if (root && tab === 'applications') renderApps(root.querySelector('#inv-body'));
+    },
+  });
+}
+
+/* ---------------- Endpoints ---------------- */
+const epFilter = { q: '', unmapped: false, application: '', offset: 0 };
+const EP_PAGE = 50;
+
+async function renderEndpoints(body) {
+  let apps = [];
+  try { apps = await getApplications(); } catch (e) { toastError(e); }
+  setHTML(body, html`<div class="grid side">
+    <div class="card">
+      <h2>Bulk assign</h2>
+      <p class="small muted">Assign every endpoint in a CIDR (or a list of IPs) to an application.</p>
+      <form id="bulk">
+        <label class="field">CIDR or IP list<textarea name="target" rows="3" placeholder="10.20.0.0/24&#10;or 10.1.1.5, 10.1.1.6"></textarea></label>
+        <label class="field" style="margin-top:10px">Application<select name="application_id" required>${appOptions(apps, '', '— choose —')}</select></label>
+        <div class="form-actions"><button class="btn primary" type="submit">Assign</button></div>
+      </form>
+    </div>
+    <div class="card flush">
+      <div class="toolbar" style="padding:12px 16px;border-bottom:1px solid var(--border)">
+        <label class="field">Search<input type="search" id="ep-q" placeholder="IP or hostname" value="${epFilter.q}"></label>
+        <label class="field">Application<select id="ep-app"><option value="">all</option>${apps.map((a) => html`<option ${a.name === epFilter.application ? 'selected' : ''}>${a.name}</option>`)}</select></label>
+        <label class="check" style="padding-bottom:6px"><input type="checkbox" id="ep-unmapped" ${epFilter.unmapped ? 'checked' : ''}> Unmapped only</label>
+      </div>
+      <div id="ep-table">${loading()}</div>
+    </div></div>`);
+  const reload = () => loadEndpoints(body, apps);
+  body.querySelector('#ep-q').oninput = debounce((e) => { epFilter.q = e.target.value.trim(); epFilter.offset = 0; reload(); }, 300);
+  body.querySelector('#ep-app').onchange = (e) => { epFilter.application = e.target.value; epFilter.offset = 0; reload(); };
+  body.querySelector('#ep-unmapped').onchange = (e) => { epFilter.unmapped = e.target.checked; epFilter.offset = 0; reload(); };
+  body.querySelector('#bulk').onsubmit = async (e) => {
+    e.preventDefault();
+    const d = formData(e.target);
+    const t = d.target.trim();
+    if (!t) { toast('Enter a CIDR or IP list', 'error'); return; }
+    const payload = { application_id: Number(d.application_id) };
+    if (t.includes('/') && !/[\s,]/.test(t)) payload.cidr = t;
+    else payload.ips = t.split(/[\s,;]+/).filter(Boolean);
+    try {
+      const r = await api.post('/endpoints/bulk-assign', payload);
+      toast(`Updated ${fmtNum(r.updated)} endpoints`, 'success');
+      invalidate('apps');
+      reload();
+    } catch (err) { toastError(err); }
+  };
+  reload();
+}
+
+async function loadEndpoints(body, apps) {
+  const box = body.querySelector('#ep-table');
+  if (!box) return;
+  setHTML(box, loading());
+  try {
+    const res = await api.get('/endpoints', { q: epFilter.q, application: epFilter.application, unmapped: epFilter.unmapped ? 'true' : '', limit: EP_PAGE, offset: epFilter.offset });
+    const items = res.items || [];
+    const total = res.total || 0;
+    if (!items.length) { setHTML(box, emptyState('No endpoints', epFilter.q || epFilter.unmapped || epFilter.application ? 'Nothing matches the filters.' : 'Endpoints appear when flows are imported.')); return; }
+    setHTML(box, html`<div class="table-wrap"><table class="tbl" id="ep-tbl"><thead><tr><th>IP</th><th>Hostname</th><th>Application</th><th>Current subnet</th><th>Last seen</th></tr></thead>
+      <tbody>${items.map((ep) => html`<tr>
+        <td class="mono">${ep.ip}${ep.external ? html` <span class="badge">external</span>` : ''}</td>
+        <td>${ep.hostname || ''}</td>
+        <td><select data-ep="${ep.id}" style="max-width:200px">${appOptions(apps, ep.application_id, '— unmapped —')}</select></td>
+        <td class="mono small">${ep.current_subnet || ''}</td>
+        <td class="small muted nowrap">${fmtDate(ep.last_seen)}</td></tr>`)}</tbody></table></div>
+      <div class="pager"><span>${fmtNum(epFilter.offset + 1)}–${fmtNum(epFilter.offset + items.length)} of ${fmtNum(total)}</span><span class="spacer"></span>
+        <button class="btn small" id="ep-prev" ${epFilter.offset === 0 ? 'disabled' : ''}>← Prev</button>
+        <button class="btn small" id="ep-next" ${epFilter.offset + items.length >= total ? 'disabled' : ''}>Next →</button></div>`);
+    box.querySelector('#ep-prev').onclick = () => { epFilter.offset = Math.max(0, epFilter.offset - EP_PAGE); loadEndpoints(body, apps); };
+    box.querySelector('#ep-next').onclick = () => { epFilter.offset += EP_PAGE; loadEndpoints(body, apps); };
+    box.querySelectorAll('select[data-ep]').forEach((sel) => {
+      sel.onchange = async () => {
+        try {
+          await api.patch(`/endpoints/${sel.dataset.ep}`, { application_id: sel.value ? Number(sel.value) : null });
+          toast('Endpoint updated', 'success');
+          invalidate('apps');
+        } catch (e) { toastError(e); }
+      };
+    });
+  } catch (e) { setHTML(box, emptyState('Could not load endpoints', e.message)); toastError(e); }
+}
+
+/* ---------------- Mappings ---------------- */
+async function renderMappings(body) {
+  let apps = [], maps = [];
+  try { [apps, maps] = await Promise.all([getApplications(), api.get('/mappings')]); } catch (e) { setHTML(body, emptyState('Could not load mappings', e.message)); toastError(e); return; }
+  setHTML(body, html`<div class="grid side">
+    <div class="card">
+      <h2>New mapping</h2>
+      <p class="small muted">Map a CIDR to an application (and/or declare it a current subnet or external range). Higher priority wins on overlap.</p>
+      <form id="map-form"><div class="form-grid">
+        <label class="field span-2">CIDR *<input type="text" name="cidr" required placeholder="10.20.0.0/24"></label>
+        <label class="field span-2">Application<select name="application_id">${appOptions(apps, '')}</select></label>
+        <label class="field">Priority<input type="number" name="priority" value="0"></label>
+        <div style="display:flex;flex-direction:column;gap:6px;justify-content:flex-end">
+          <label class="check"><input type="checkbox" name="is_subnet"> Is a current subnet</label>
+          <label class="check"><input type="checkbox" name="external"> External range</label></div>
+        <label class="field span-2">Description<input type="text" name="description"></label>
+      </div><div class="form-actions"><button class="btn primary" type="submit">Add mapping</button></div></form>
+    </div>
+    <div class="card flush">
+      <div class="card-head" style="padding:12px 16px"><h2>${fmtNum(maps.length)} mappings</h2><span class="spacer"></span>
+        <label class="check small"><input type="checkbox" id="overwrite"> overwrite existing assignments</label>
+        <button class="btn primary" id="apply" ${maps.length ? '' : 'disabled'}>Apply mappings</button></div>
+      ${maps.length ? html`<div class="table-wrap"><table class="tbl"><thead><tr><th>CIDR</th><th>Application</th><th>Flags</th><th class="num">Priority</th><th>Description</th><th></th></tr></thead>
+        <tbody>${maps.map((m) => html`<tr><td class="mono">${m.cidr}</td><td>${m.application || html`<span class="faint">–</span>`}</td>
+          <td><div class="chips">${m.is_subnet ? html`<span class="badge accent">subnet</span>` : ''}${m.external ? html`<span class="badge">external</span>` : ''}</div></td>
+          <td class="num">${m.priority ?? 0}</td><td class="small">${m.description || ''}</td>
+          <td class="right"><button class="btn small danger" data-del="${m.id}">Delete</button></td></tr>`)}</tbody></table></div>`
+        : emptyState('No mappings', 'Add CIDR → application rules, then “Apply mappings” to assign matching endpoints.')}
+    </div></div>`);
+  body.querySelector('#map-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const d = formData(e.target);
+    const payload = { ...d, application_id: d.application_id ? Number(d.application_id) : null, priority: d.priority ?? 0, description: d.description || null };
+    try { await api.post('/mappings', payload); toast('Mapping added', 'success'); renderMappings(body); } catch (err) { toastError(err); }
+  };
+  body.querySelector('#apply').onclick = async () => {
+    try {
+      const r = await api.post('/mappings/apply', undefined, { overwrite: body.querySelector('#overwrite').checked });
+      toast(`Mappings applied — ${fmtNum(r.updated)} endpoints updated`, 'success');
+      invalidate('apps');
+    } catch (err) { toastError(err); }
+  };
+  body.querySelectorAll('[data-del]').forEach((b) => {
+    b.onclick = async () => {
+      if (!(await confirmDialog('Delete this mapping?'))) return;
+      try { await api.del(`/mappings/${b.dataset.del}`); toast('Mapping deleted', 'success'); renderMappings(body); } catch (err) { toastError(err); }
+    };
+  });
+}

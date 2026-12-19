@@ -1,0 +1,597 @@
+"""Mock Netflow Visualizer API for UI development and the Playwright smoke test.
+
+Serves ``netflowviz/static`` exactly like the real backend (``/`` and ``/static``) and an
+in-memory implementation of the ``/api/v1`` contract in ``docs/API.md`` with deterministic
+demo data (a small shop with dmz / app / data / pci / mgmt zones), including a computed
+recommendation result.
+
+Run:  python tests/e2e/mock_server.py [--port 8765]
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import ipaddress
+import json
+import random
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+
+STATIC = Path(__file__).resolve().parents[2] / "netflowviz" / "static"
+NOW = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+
+# name, zone, current subnet, host count
+APPS = [
+    ("web-portal", "dmz", "10.1.0.0/24", 4), ("api-gateway", "dmz", "10.1.0.0/24", 3), ("reverse-proxy", "dmz", "10.1.0.0/24", 2),
+    ("orders", "app", "10.2.0.0/24", 4), ("catalog", "app", "10.2.1.0/24", 3), ("customers", "app", "10.2.2.0/24", 3),
+    ("auth", "app", "10.2.2.0/24", 2), ("notifications", "app", "10.4.0.0/24", 2), ("search", "app", "10.2.0.0/24", 3),
+    ("reporting", "app", "10.2.1.0/24", 2),
+    ("orders-db", "data", "10.2.1.0/24", 2), ("catalog-db", "data", "10.2.0.0/24", 2), ("customers-db", "data", "10.4.0.0/24", 2),
+    ("redis-cache", "data", "10.2.2.0/24", 3), ("kafka", "data", "10.2.1.0/24", 3), ("elastic", "data", "10.2.2.0/24", 3),
+    ("payments", "pci", "10.3.0.0/24", 3), ("card-vault", "pci", "10.3.0.0/24", 2),
+    ("monitoring", "mgmt", "10.9.0.0/24", 2), ("backup", "mgmt", "10.9.0.0/24", 2), ("jumphost", "mgmt", "10.9.0.0/24", 1),
+    ("ldap", "mgmt", "10.9.0.0/24", 2),
+]
+REL = [  # src, dst, proto, port, connections, action
+    ("reverse-proxy", "web-portal", "tcp", 443, 52000, "allow"), ("reverse-proxy", "api-gateway", "tcp", 443, 31000, "allow"),
+    ("web-portal", "api-gateway", "tcp", 8443, 41000, "allow"), ("api-gateway", "orders", "tcp", 8080, 18000, "allow"),
+    ("api-gateway", "catalog", "tcp", 8080, 26000, "allow"), ("api-gateway", "customers", "tcp", 8080, 9000, "allow"),
+    ("api-gateway", "auth", "tcp", 8080, 22000, "allow"), ("api-gateway", "search", "tcp", 8080, 14000, "allow"),
+    ("api-gateway", "payments", "tcp", 8443, 3100, "allow"), ("orders", "orders-db", "tcp", 5432, 36000, "allow"),
+    ("catalog", "catalog-db", "tcp", 5432, 28000, "allow"), ("customers", "customers-db", "tcp", 5432, 12000, "allow"),
+    ("orders", "redis-cache", "tcp", 6379, 44000, "allow"), ("catalog", "redis-cache", "tcp", 6379, 51000, "allow"),
+    ("orders", "kafka", "tcp", 9092, 15000, "allow"), ("notifications", "kafka", "tcp", 9092, 8000, "allow"),
+    ("reporting", "kafka", "tcp", 9092, 2000, "allow"), ("search", "elastic", "tcp", 9200, 19000, "allow"),
+    ("catalog", "elastic", "tcp", 9200, 4000, "allow"), ("orders", "payments", "tcp", 8443, 2900, "allow"),
+    ("payments", "card-vault", "tcp", 443, 2800, "allow"), ("auth", "ldap", "tcp", 636, 7000, "allow"),
+    ("customers", "auth", "tcp", 8080, 3000, "allow"), ("reporting", "orders-db", "tcp", 5432, 900, "allow"),
+    ("reporting", "customers-db", "tcp", 5432, 700, "allow"), ("monitoring", "orders", "tcp", 9100, 1400, "allow"),
+    ("monitoring", "catalog", "tcp", 9100, 1400, "allow"), ("monitoring", "payments", "tcp", 9100, 1400, "allow"),
+    ("monitoring", "kafka", "tcp", 9100, 1400, "allow"), ("backup", "orders-db", "tcp", 5432, 300, "allow"),
+    ("backup", "customers-db", "tcp", 5432, 300, "allow"), ("jumphost", "orders", "tcp", 22, 120, "allow"),
+    ("jumphost", "payments", "tcp", 22, 40, "allow"), ("web-portal", "card-vault", "tcp", 443, 35, "deny"),
+    ("notifications", "unmapped:10.2.3.50", "tcp", 25, 1600, "allow"), ("orders", "unmapped:10.2.3.61", "udp", 514, 900, "allow"),
+    ("external:203.0.113.10", "reverse-proxy", "tcp", 443, 60000, "allow"), ("external:198.51.100.23", "reverse-proxy", "tcp", 443, 24000, "allow"),
+    ("external:192.0.2.77", "jumphost", "tcp", 22, 85, "deny"), ("payments", "external:203.0.113.200", "tcp", 443, 2600, "allow"),
+    # intra-app
+    ("kafka", "kafka", "tcp", 9093, 9000, "allow"), ("elastic", "elastic", "tcp", 9300, 6000, "allow"), ("redis-cache", "redis-cache", "tcp", 6379, 3000, "allow"),
+]
+
+APP_ZONE = {a[0]: a[1] for a in APPS}
+APP_PREFIX = {"dmz": "10.1.0.", "app": "10.2.0.", "data": "10.2.1.", "pci": "10.3.0.", "mgmt": "10.9.0."}
+# Proposed design (what the optimizer would return)
+DESIGN = [
+    ("dmz-edge", "dmz", ["reverse-proxy", "web-portal", "api-gateway"], "Internet-facing tier; grouped because 95% of their traffic is between them."),
+    ("app-commerce", "app", ["orders", "catalog", "redis-cache"], "Orders and catalog hit the cache ~95k times; co-locating removes the busiest crossing."),
+    ("app-services", "app", ["customers", "auth", "search", "notifications", "reporting"], "Lower-volume services sharing the app zone."),
+    ("data-db", "data", ["orders-db", "catalog-db", "customers-db"], "Relational databases kept in the data zone as required."),
+    ("data-streaming", "data", ["kafka", "elastic"], "Cluster traffic (kafka 9093, elastic 9300) stays intra-subnet."),
+    ("pci-cde", "pci", ["payments", "card-vault"], "PCI zone isolation: cardholder-data environment on its own subnet."),
+    ("mgmt", "mgmt", ["monitoring", "backup", "jumphost", "ldap"], "Management tooling."),
+]
+
+
+class Store:
+    def __init__(self) -> None:
+        rnd = random.Random(42)
+        self.sources = [
+            {"id": 1, "name": "fw-dc1-paloalto", "kind": "paloalto", "description": "DC1 edge + core", "created_at": (NOW - timedelta(days=6)).isoformat()},
+            {"id": 2, "name": "fw-dc1-fortigate", "kind": "fortigate", "description": "PCI segment firewall", "created_at": (NOW - timedelta(days=5)).isoformat()},
+        ]
+        self.apps: list[dict[str, Any]] = []
+        self.endpoints: list[dict[str, Any]] = []
+        counters: dict[str, int] = defaultdict(lambda: 10)
+        for i, (name, zone, subnet, n) in enumerate(APPS, start=1):
+            self.apps.append({"id": i, "name": name, "description": None, "owner": rnd.choice(["team-shop", "team-platform", "team-sec"]),
+                              "environment": "production", "criticality": "critical" if zone == "pci" else rnd.choice(["low", "medium", "high"]),
+                              "zone": zone, "tags": {"tier": zone} if zone != "pci" else {"pci": True}})
+            for _ in range(n):
+                counters[zone] += 1
+                ip = APP_PREFIX[zone] + str(counters[zone])
+                self._add_ep(ip, f"{name}-{len([e for e in self.endpoints if e['application_id'] == i]) + 1:02d}", i, subnet)
+        for ip in ["10.2.3.50", "10.2.3.61"]:
+            self._add_ep(ip, None, None, "10.2.0.0/22")
+        for ip in ["203.0.113.10", "198.51.100.23", "192.0.2.77", "203.0.113.200"]:
+            self._add_ep(ip, None, None, None, external=True)
+        self.flows: list[dict[str, Any]] = []
+        for src, dst, proto, port, conns, action in REL:
+            s_eps, d_eps = self._eps_for(src), self._eps_for(dst)
+            pairs = [(a, b) for a in s_eps for b in d_eps if a["ip"] != b["ip"]]
+            rnd.shuffle(pairs)
+            pairs = pairs[: max(1, min(len(pairs), 4))]
+            for k, (a, b) in enumerate(pairs):
+                c = conns // len(pairs) + (conns % len(pairs) if k == 0 else 0)
+                self._add_flow(a["ip"], b["ip"], proto, port, c, action, source="fw-dc1-fortigate" if "pci" in (APP_ZONE.get(src), APP_ZONE.get(dst)) else "fw-dc1-paloalto",
+                               rnd=rnd)
+        self.mappings = [
+            {"id": 1, "cidr": "10.3.0.0/24", "application_id": None, "application": None, "is_subnet": True, "external": False, "priority": 0, "description": "PCI segment"},
+            {"id": 2, "cidr": "203.0.113.0/24", "application_id": None, "application": None, "is_subnet": False, "external": True, "priority": 0, "description": "Partner range"},
+        ]
+        self.policies = [
+            {"id": 1, "name": "PCI isolation", "kind": "zone_isolation", "params": {"zones": ["pci"]}, "enabled": True, "description": "PCI DSS 1.3"},
+            {"id": 2, "name": "DMZ must not reach PCI", "kind": "deny_flow", "params": {"src_zone": "dmz", "dst_zone": "pci"}, "enabled": True, "description": None},
+            {"id": 3, "name": "Max 200 hosts", "kind": "max_hosts", "params": {"max_hosts": 200}, "enabled": True, "description": None},
+            {"id": 4, "name": "DBs apart from apps", "kind": "separate", "params": {"applications": ["orders", "orders-db"]}, "enabled": False, "description": "<b>not</b> html"},
+        ]
+        self.imports = [
+            {"id": 1, "source": "fw-dc1-paloalto", "format": "csv", "received": 412, "imported": 410, "failed": 2, "errors": ["row 17: invalid src_ip 'n/a'", "row 230: missing dst_ip"], "created_at": (NOW - timedelta(days=6)).isoformat()},
+            {"id": 2, "source": "fw-dc1-fortigate", "format": "ndjson", "received": 96, "imported": 96, "failed": 0, "errors": [], "created_at": (NOW - timedelta(days=5)).isoformat()},
+        ]
+        self.recs: list[dict[str, Any]] = []
+        self.next_ids: dict[str, int] = defaultdict(lambda: 100)
+        self.create_recommendation({"name": "baseline proposal", "base_cidr": "10.0.0.0/16", "level": "application", "max_hosts_per_subnet": 250,
+                                    "min_prefix": 28, "headroom": 0.5, "use_ai": True, "include_deny": False, "min_connections": 0},
+                                   created=NOW - timedelta(hours=3))
+
+    # -- data helpers --
+    def _add_ep(self, ip, hostname, app_id, subnet, external=False):
+        self.endpoints.append({"id": len(self.endpoints) + 1, "ip": ip, "hostname": hostname, "application_id": app_id, "current_subnet": subnet,
+                               "external": external, "tags": {}, "first_seen": (NOW - timedelta(days=6)).isoformat(), "last_seen": NOW.isoformat()})
+
+    def _eps_for(self, ref: str):
+        if ":" in ref:
+            ip = ref.split(":", 1)[1]
+            return [e for e in self.endpoints if e["ip"] == ip]
+        app = next(a for a in self.apps if a["name"] == ref)
+        return [e for e in self.endpoints if e["application_id"] == app["id"]]
+
+    def _add_flow(self, src, dst, proto, port, conns, action, source, rnd=None):
+        r = rnd or random.Random(len(self.flows))
+        self.flows.append({"id": len(self.flows) + 1, "source": source, "src_ip": src, "dst_ip": dst, "protocol": proto, "dst_port": port,
+                           "action": action, "connections": conns, "bytes": conns * r.randint(800, 9000), "packets": conns * r.randint(6, 40),
+                           "first_seen": (NOW - timedelta(days=6)).isoformat(), "last_seen": (NOW - timedelta(minutes=r.randint(1, 900))).isoformat(),
+                           "device": "pa-dc1-01" if source.endswith("paloalto") else "fg-pci-01", "rule": f"rule-{r.randint(1, 60)}",
+                           "src_zone": None, "dst_zone": None, "application_hint": None})
+
+    def app_by_id(self, i):
+        return next((a for a in self.apps if a["id"] == i), None)
+
+    def ep_by_ip(self, ip):
+        return next((e for e in self.endpoints if e["ip"] == ip), None)
+
+    def app_of_ip(self, ip):
+        e = self.ep_by_ip(ip)
+        return self.app_by_id(e["application_id"]) if e and e["application_id"] else None
+
+    def flow_out(self, f):
+        sa, da = self.app_of_ip(f["src_ip"]), self.app_of_ip(f["dst_ip"])
+        return {**f, "src_app": sa["name"] if sa else None, "dst_app": da["name"] if da else None,
+                "src_zone": f.get("src_zone") or (sa["zone"] if sa else None), "dst_zone": f.get("dst_zone") or (da["zone"] if da else None)}
+
+    def app_out(self, a):
+        return {**a, "endpoint_count": sum(1 for e in self.endpoints if e["application_id"] == a["id"])}
+
+    def ep_out(self, e):
+        a = self.app_by_id(e["application_id"]) if e["application_id"] else None
+        return {**e, "application": a["name"] if a else None}
+
+    def next_id(self, kind, items):
+        return max([x["id"] for x in items] + [0]) + 1
+
+    # -- graph --
+    def node_for(self, ip, level):
+        e = self.ep_by_ip(ip)
+        a = self.app_of_ip(ip)
+        if level == "endpoint" or not a:
+            t = "endpoint" if a else ("external" if e and e["external"] else "unmapped")
+            return {"id": f"ip:{ip}", "label": (e and e["hostname"]) or ip, "type": t if level == "endpoint" or not a else "endpoint",
+                    "application": a["name"] if a else None, "zone": a["zone"] if a else None, "subnet": e["current_subnet"] if e else None,
+                    "endpoint_count": 1, "ip": ip, "connections": 0, "bytes": 0}
+        subnets = {x["current_subnet"] for x in self.endpoints if x["application_id"] == a["id"]}
+        return {"id": f"app:{a['name']}", "label": a["name"], "type": "application", "application": a["name"], "zone": a["zone"],
+                "subnet": next(iter(subnets)) if len(subnets) == 1 else None, "endpoint_count": self.app_out(a)["endpoint_count"],
+                "ip": None, "connections": 0, "bytes": 0}
+
+    def graph(self, level="application", action="all", min_connections=0, source="", include_external=True):
+        nodes: dict[str, dict] = {}
+        edges: dict[tuple, dict] = {}
+        for f in self.flows:
+            if action != "all" and f["action"] != action:
+                continue
+            if source and f["source"] != source:
+                continue
+            s, d = self.node_for(f["src_ip"], level), self.node_for(f["dst_ip"], level)
+            if not include_external and ("external" in (s["type"], d["type"])):
+                continue
+            for n in (s, d):
+                nodes.setdefault(n["id"], n)
+            k = (s["id"], d["id"])
+            e = edges.setdefault(k, {"id": f"{s['id']}->{d['id']}", "source": s["id"], "target": d["id"], "connections": 0, "bytes": 0,
+                                     "flow_count": 0, "actions": set(), "services": defaultdict(int)})
+            e["connections"] += f["connections"]
+            e["bytes"] += f["bytes"]
+            e["flow_count"] += 1
+            e["actions"].add(f["action"])
+            e["services"][(f["protocol"], f["dst_port"])] += f["connections"]
+        out_edges = []
+        for e in edges.values():
+            if e["connections"] < min_connections:
+                continue
+            e["actions"] = sorted(e["actions"])
+            e["services"] = [{"protocol": p, "port": port, "connections": c} for (p, port), c in sorted(e["services"].items(), key=lambda x: -x[1])]
+            out_edges.append(e)
+        used = {e["source"] for e in out_edges} | {e["target"] for e in out_edges}
+        for e in out_edges:
+            for nid in {e["source"], e["target"]}:
+                nodes[nid]["connections"] += e["connections"]
+                nodes[nid]["bytes"] += e["bytes"]
+        return {"level": level, "nodes": [n for n in nodes.values() if n["id"] in used], "edges": out_edges}
+
+    # -- recommendation --
+    def create_recommendation(self, params: dict, created: datetime | None = None) -> dict:
+        net = ipaddress.ip_network(params.get("base_cidr") or "10.0.0.0/16", strict=False)
+        cursor = int(net.network_address)
+        subnets, assignments = [], {}
+        for name, zone, apps, why in DESIGN:
+            eps = [e["ip"] for e in self.endpoints if e["application_id"] and self.app_by_id(e["application_id"])["name"] in apps]
+            need = max(int(len(eps) * (1 + float(params.get("headroom") or 0.5))) + 3, 2 ** (32 - int(params.get("min_prefix") or 28)))
+            prefix = 32 - max(2, (need - 1).bit_length())
+            size = 2 ** (32 - prefix)
+            cursor = (cursor + size - 1) // size * size
+            cidr = f"{ipaddress.ip_address(cursor)}/{prefix}"
+            cursor += size
+            subnets.append({"name": name, "cidr": cidr, "zone": zone, "applications": apps, "endpoints": eps, "endpoint_count": len(eps), "rationale": why})
+            for a in apps:
+                assignments[a] = name
+        by_name = {s["name"]: s for s in subnets}
+
+        def proposed(ip):
+            a = self.app_of_ip(ip)
+            return assignments.get(a["name"]) if a else None
+
+        def current(ip):
+            e = self.ep_by_ip(ip)
+            return e["current_subnet"] if e else None
+
+        total = inter = base_inter = 0
+        rules: dict[tuple, dict] = {}
+        violations = []
+        denied: dict[tuple, int] = defaultdict(int)
+        for f in self.flows:
+            if f["action"] == "deny" and not params.get("include_deny"):
+                if self.app_of_ip(f["src_ip"]) and self.app_of_ip(f["dst_ip"]):
+                    sa, da = self.app_of_ip(f["src_ip"]), self.app_of_ip(f["dst_ip"])
+                    if sa["zone"] == "dmz" and da["zone"] == "pci":
+                        denied[(sa["name"], da["name"], f["protocol"], f["dst_port"])] += f["connections"]
+                continue
+            total += f["connections"]
+            ps, pd = proposed(f["src_ip"]), proposed(f["dst_ip"])
+            if ps != pd or ps is None:
+                inter += f["connections"]
+            if current(f["src_ip"]) != current(f["dst_ip"]) or current(f["src_ip"]) is None:
+                base_inter += f["connections"]
+            if ps == pd and ps is not None:
+                continue
+            src_name = ps or ("external" if (self.ep_by_ip(f["src_ip"]) or {}).get("external") else f["src_ip"])
+            dst_name = pd or ("external" if (self.ep_by_ip(f["dst_ip"]) or {}).get("external") else f["dst_ip"])
+            k = (src_name, dst_name, f["protocol"], f["dst_port"])
+            sa, da = self.app_of_ip(f["src_ip"]), self.app_of_ip(f["dst_ip"])
+            r = rules.setdefault(k, {"src_subnet": src_name, "src_cidr": by_name[ps]["cidr"] if ps else ("0.0.0.0/0" if src_name == "external" else f"{f['src_ip']}/32"),
+                                     "dst_subnet": dst_name, "dst_cidr": by_name[pd]["cidr"] if pd else ("0.0.0.0/0" if dst_name == "external" else f"{f['dst_ip']}/32"),
+                                     "protocol": f["protocol"], "port": f["dst_port"], "action": "allow", "connections": 0, "applications": set()})
+            r["connections"] += f["connections"]
+            r["applications"].add(f"{sa['name'] if sa else f['src_ip']}->{da['name'] if da else f['dst_ip']}")
+        for (sa_n, da_n, proto, port), n in denied.items():
+            violations.append({"policy": "DMZ must not reach PCI", "kind": "deny_flow",
+                               "detail": f"Observed denied flow {sa_n} → {da_n} {proto}/{port} ({n} attempts); no allow rule generated."})
+        fw = []
+        for i, r in enumerate(sorted(rules.values(), key=lambda r: -r["connections"]), start=1):
+            r["applications"] = sorted(r["applications"])
+            r.update(id=i, name=f"{r['src_subnet']}_to_{r['dst_subnet']}_{r['protocol']}_{r['port']}".replace(".", "-"),
+                     comment=f"{r['connections']} observed connections")
+            fw.append(r)
+        use_ai = bool(params.get("use_ai"))
+        rid = max([x["id"] for x in self.recs] + [0]) + 1
+        rec = {
+            "id": rid, "name": params.get("name") or f"proposal {rid}", "status": "completed", "params": params, "error": None,
+            "created_at": (created or datetime.now(timezone.utc)).isoformat(),
+            "result": {
+                "subnets": subnets, "assignments": assignments,
+                "metrics": {"total_connections": total, "intra_subnet_connections": total - inter, "inter_subnet_connections": inter,
+                            "crossing_ratio": inter / total if total else 0.0,
+                            "baseline": {"crossing_ratio": base_inter / total if total else 0.0, "subnet_count": len({e["current_subnet"] for e in self.endpoints if e["current_subnet"]})},
+                            "subnet_count": len(subnets), "firewall_rule_count": len(fw)},
+                "violations": violations,
+                "firewall_rules": fw,
+                "ai": {"used": use_ai, "model": "claude-opus-5-5" if use_ai else None,
+                       "summary": "Moved redis-cache next to orders and catalog, which removes the single largest cross-subnet flow; kept PCI on a dedicated subnet and split kafka/elastic into a streaming subnet so cluster replication stays local." if use_ai else None,
+                       "changes": ["Moved redis-cache from data-platform to app-commerce (-95k crossing connections)",
+                                   "Split data tier into data-db and data-streaming", "Kept <pci-cde> isolated per policy “PCI isolation”"] if use_ai else [],
+                       "error": None if use_ai else "AI disabled for this run"},
+            },
+        }
+        self.recs.append(rec)
+        return rec
+
+
+def render_rules(rules: list[dict], fmt: str) -> str:
+    lines = []
+    for r in rules:
+        port = r["port"]
+        if fmt == "iptables":
+            lines.append(f"iptables -A FORWARD -s {r['src_cidr']} -d {r['dst_cidr']} -p {r['protocol']} --dport {port} -j ACCEPT  # {r['name']}")
+        elif fmt == "nftables":
+            lines.append(f"  ip saddr {r['src_cidr']} ip daddr {r['dst_cidr']} {r['protocol']} dport {port} accept comment \"{r['name']}\"")
+        elif fmt == "paloalto":
+            lines.append(f"set rulebase security rules {r['name']} source {r['src_cidr']} destination {r['dst_cidr']} service {r['protocol']}-{port} action allow")
+        elif fmt == "fortigate":
+            lines.append(f"    edit 0\n        set name \"{r['name'][:35]}\"\n        set srcaddr \"{r['src_cidr']}\"\n        set dstaddr \"{r['dst_cidr']}\"\n        set service \"{r['protocol'].upper()}/{port}\"\n        set action accept\n    next")
+        elif fmt == "cisco-asa":
+            s, d = ipaddress.ip_network(r["src_cidr"]), ipaddress.ip_network(r["dst_cidr"])
+            lines.append(f"access-list NFV extended permit {r['protocol']} {s.network_address} {s.netmask} {d.network_address} {d.netmask} eq {port}")
+    if fmt == "nftables":
+        return "table inet netflowviz {\n chain forward {\n  type filter hook forward priority 0; policy drop;\n" + "\n".join(lines) + "\n }\n}\n"
+    if fmt == "fortigate":
+        return "config firewall policy\n" + "\n".join(lines) + "\nend\n"
+    return "\n".join(lines) + "\n"
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="netflowviz mock")
+    st = Store()
+    app.state.store = st
+    V = "/api/v1"
+
+    @app.get("/")
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get(V + "/health")
+    def health():
+        return {"status": "ok", "version": "0.1.0-mock"}
+
+    @app.get(V + "/stats")
+    def stats():
+        return {"flows": len(st.flows), "endpoints": len(st.endpoints), "applications": len(st.apps), "sources": len(st.sources),
+                "policies": len(st.policies), "recommendations": len(st.recs), "total_connections": sum(f["connections"] for f in st.flows),
+                "total_bytes": sum(f["bytes"] for f in st.flows),
+                "unmapped_endpoints": sum(1 for e in st.endpoints if not e["application_id"] and not e["external"])}
+
+    @app.get(V + "/sources")
+    def sources():
+        return [{**s, "flow_count": sum(1 for f in st.flows if f["source"] == s["name"])} for s in st.sources]
+
+    @app.get(V + "/imports")
+    def imports():
+        return sorted(st.imports, key=lambda b: b["created_at"], reverse=True)
+
+    @app.post(V + "/flows/import/file")
+    async def import_file(request: Request, source: str = "upload", source_kind: str = "", format: str = ""):
+        ctype = request.headers.get("content-type", "")
+        if "multipart" in ctype:
+            form = await request.form()
+            up = form.get("file")
+            if up is None:
+                raise HTTPException(400, "missing file field")
+            raw, fname = await up.read(), up.filename or ""
+        else:
+            raw, fname = await request.body(), ""
+        text = raw.decode("utf-8", "replace")
+        fmt = format or ("csv" if fname.endswith(".csv") else "json" if fname.endswith(".json") else "ndjson" if fname.endswith((".ndjson", ".jsonl")) else "csv")
+        if fmt == "csv":
+            records = list(csv.DictReader(io.StringIO(text)))
+        elif fmt == "json":
+            data = json.loads(text)
+            records = data.get("flows", []) if isinstance(data, dict) else data
+        else:
+            records = [json.loads(line) for line in text.splitlines() if line.strip()]
+        errors, ok = [], 0
+        if not any(s["name"] == source for s in st.sources):
+            st.sources.append({"id": st.next_id("s", st.sources), "name": source, "kind": source_kind or "generic", "description": None, "created_at": datetime.now(timezone.utc).isoformat()})
+        for i, r in enumerate(records, start=1):
+            try:
+                ipaddress.ip_address(r["src_ip"]); ipaddress.ip_address(r["dst_ip"])  # noqa: E702
+            except (KeyError, ValueError):
+                errors.append(f"record {i}: invalid or missing src_ip/dst_ip")
+                continue
+            for ip in (r["src_ip"], r["dst_ip"]):
+                if not st.ep_by_ip(ip):
+                    st._add_ep(ip, None, None, None)
+            port = int(r["dst_port"]) if str(r.get("dst_port") or "").strip() else None
+            st._add_flow(r["src_ip"], r["dst_ip"], (r.get("protocol") or "tcp").lower(), port, int(r.get("connections") or 1),
+                         "deny" if (r.get("action") or "").lower() in ("deny", "drop", "reject", "block") else "allow", source)
+            ok += 1
+        batch = {"id": st.next_id("b", st.imports), "source": source, "format": fmt, "received": len(records), "imported": ok, "failed": len(errors),
+                 "errors": errors, "created_at": datetime.now(timezone.utc).isoformat()}
+        st.imports.append(batch)
+        return {"batch_id": batch["id"], "source": source, "received": len(records), "imported": ok, "failed": len(errors), "errors": errors}
+
+    @app.get(V + "/flows/export")
+    def export(format: str = "csv", source: str = ""):
+        rows = [st.flow_out(f) for f in st.flows if not source or f["source"] == source]
+        cols = ["src_ip", "dst_ip", "dst_port", "protocol", "action", "connections", "bytes", "packets", "first_seen", "last_seen", "src_app", "dst_app", "source"]
+        if format == "json":
+            return [{k: r[k] for k in cols} for r in rows]
+        if format == "ndjson":
+            return PlainTextResponse("".join(json.dumps({k: r[k] for k in cols}) + "\n" for r in rows), media_type="application/x-ndjson")
+        buf = io.StringIO()
+        w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+        return PlainTextResponse(buf.getvalue(), media_type="text/csv")
+
+    @app.get(V + "/flows")
+    def flows(src: str = "", dst: str = "", ip: str = "", port: int | None = None, protocol: str = "", action: str = "", application: str = "",
+              source: str = "", limit: int = 100, offset: int = 0, sort: str = "connections"):
+        rows = [st.flow_out(f) for f in st.flows]
+        rows = [r for r in rows if (not src or r["src_ip"] == src) and (not dst or r["dst_ip"] == dst) and (not ip or ip in (r["src_ip"], r["dst_ip"]))
+                and (port is None or r["dst_port"] == port) and (not protocol or r["protocol"] == protocol) and (not action or r["action"] == action)
+                and (not application or application in (r["src_app"], r["dst_app"])) and (not source or r["source"] == source)]
+        rows.sort(key=lambda r: r.get(sort) or 0, reverse=True)
+        return {"total": len(rows), "items": rows[offset: offset + limit]}
+
+    @app.get(V + "/graph")
+    def graph(level: str = "application", action: str = "all", min_connections: int = 0, source: str = "", include_external: bool = True):
+        return st.graph(level, action, min_connections, source, include_external)
+
+    # applications
+    @app.get(V + "/applications")
+    def apps():
+        return [st.app_out(a) for a in st.apps]
+
+    @app.post(V + "/applications", status_code=201)
+    async def app_create(request: Request):
+        body = await request.json()
+        if not body.get("name"):
+            raise HTTPException(422, "name is required")
+        if any(a["name"] == body["name"] for a in st.apps):
+            raise HTTPException(409, f"application {body['name']!r} already exists")
+        a = {"id": st.next_id("a", st.apps), "description": None, "owner": None, "environment": None, "criticality": None, "zone": None, "tags": {}, **body}
+        st.apps.append(a)
+        return st.app_out(a)
+
+    @app.patch(V + "/applications/{aid}")
+    async def app_patch(aid: int, request: Request):
+        a = st.app_by_id(aid) or (_ for _ in ()).throw(HTTPException(404, "not found"))
+        a.update(await request.json())
+        return st.app_out(a)
+
+    @app.delete(V + "/applications/{aid}", status_code=204)
+    def app_delete(aid: int):
+        st.apps[:] = [a for a in st.apps if a["id"] != aid]
+        for e in st.endpoints:
+            if e["application_id"] == aid:
+                e["application_id"] = None
+        return Response(status_code=204)
+
+    # endpoints
+    @app.get(V + "/endpoints")
+    def endpoints(application: str = "", unmapped: bool = False, q: str = "", limit: int = 100, offset: int = 0):
+        rows = [st.ep_out(e) for e in st.endpoints]
+        rows = [r for r in rows if (not application or r["application"] == application) and (not unmapped or not r["application_id"])
+                and (not q or q in r["ip"] or q in (r["hostname"] or ""))]
+        return {"total": len(rows), "items": rows[offset: offset + limit]}
+
+    @app.patch(V + "/endpoints/{eid}")
+    async def ep_patch(eid: int, request: Request):
+        e = next((x for x in st.endpoints if x["id"] == eid), None)
+        if not e:
+            raise HTTPException(404, "not found")
+        e.update(await request.json())
+        return st.ep_out(e)
+
+    @app.post(V + "/endpoints/bulk-assign")
+    async def bulk(request: Request):
+        b = await request.json()
+        aid = b.get("application_id")
+        n = 0
+        for e in st.endpoints:
+            hit = (b.get("cidr") and ipaddress.ip_address(e["ip"]) in ipaddress.ip_network(b["cidr"], strict=False)) or e["ip"] in (b.get("ips") or [])
+            if hit:
+                e["application_id"] = aid
+                n += 1
+        return {"updated": n}
+
+    # mappings
+    @app.get(V + "/mappings")
+    def mappings():
+        return st.mappings
+
+    @app.post(V + "/mappings", status_code=201)
+    async def mapping_create(request: Request):
+        b = await request.json()
+        try:
+            ipaddress.ip_network(b.get("cidr", ""), strict=False)
+        except ValueError:
+            raise HTTPException(422, f"invalid CIDR {b.get('cidr')!r}")
+        a = st.app_by_id(b.get("application_id")) if b.get("application_id") else None
+        m = {"id": st.next_id("m", st.mappings), "is_subnet": False, "external": False, "priority": 0, "description": None, **b, "application": a["name"] if a else None}
+        st.mappings.append(m)
+        return m
+
+    @app.delete(V + "/mappings/{mid}", status_code=204)
+    def mapping_delete(mid: int):
+        st.mappings[:] = [m for m in st.mappings if m["id"] != mid]
+        return Response(status_code=204)
+
+    @app.post(V + "/mappings/apply")
+    def mapping_apply(overwrite: bool = False):
+        return {"updated": 0}
+
+    # policies
+    @app.get(V + "/policies")
+    def policies():
+        return st.policies
+
+    @app.post(V + "/policies", status_code=201)
+    async def policy_create(request: Request):
+        b = await request.json()
+        if b.get("kind") not in ("zone_isolation", "separate", "together", "max_hosts", "deny_flow", "isolate_application"):
+            raise HTTPException(422, f"unknown policy kind {b.get('kind')!r}")
+        p = {"id": st.next_id("p", st.policies), "enabled": True, "description": None, "params": {}, **b}
+        st.policies.append(p)
+        return p
+
+    @app.patch(V + "/policies/{pid}")
+    async def policy_patch(pid: int, request: Request):
+        p = next((x for x in st.policies if x["id"] == pid), None)
+        if not p:
+            raise HTTPException(404, "not found")
+        p.update(await request.json())
+        return p
+
+    @app.delete(V + "/policies/{pid}", status_code=204)
+    def policy_delete(pid: int):
+        st.policies[:] = [p for p in st.policies if p["id"] != pid]
+        return Response(status_code=204)
+
+    # recommendations
+    @app.get(V + "/recommendations")
+    def recs():
+        return [{k: r[k] for k in ("id", "name", "status", "created_at")} | {"metrics": r["result"].get("metrics")} for r in st.recs]
+
+    @app.post(V + "/recommendations", status_code=201)
+    async def rec_create(request: Request):
+        return st.create_recommendation(await request.json())
+
+    def _rec(rid):
+        r = next((x for x in st.recs if x["id"] == rid), None)
+        if not r:
+            raise HTTPException(404, "recommendation not found")
+        return r
+
+    @app.get(V + "/recommendations/{rid}")
+    def rec_get(rid: int):
+        return _rec(rid)
+
+    @app.delete(V + "/recommendations/{rid}", status_code=204)
+    def rec_delete(rid: int):
+        _rec(rid)
+        st.recs[:] = [r for r in st.recs if r["id"] != rid]
+        return Response(status_code=204)
+
+    @app.get(V + "/recommendations/{rid}/firewall-rules")
+    def rec_rules(rid: int, format: str = "json"):
+        rules = _rec(rid)["result"]["firewall_rules"]
+        if format == "json":
+            return JSONResponse(rules)
+        if format == "csv":
+            buf = io.StringIO()
+            w = csv.DictWriter(buf, fieldnames=["id", "name", "src_subnet", "src_cidr", "dst_subnet", "dst_cidr", "protocol", "port", "action", "connections", "comment"], extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rules)
+            return PlainTextResponse(buf.getvalue(), media_type="text/csv")
+        if format not in ("iptables", "nftables", "paloalto", "fortigate", "cisco-asa"):
+            raise HTTPException(400, f"unknown format {format!r}")
+        return PlainTextResponse(render_rules(rules, format))
+
+    return app
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--host", default="127.0.0.1")
+    a = ap.parse_args()
+    uvicorn.run(create_app(), host=a.host, port=a.port, log_level="warning")
