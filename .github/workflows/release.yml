@@ -1,0 +1,122 @@
+name: Release
+
+# Push a tag like v0.1.0 to publish:
+#  - container images ghcr.io/<owner>/netflow-visualizer:{0.1.0,0.1,latest} (linux/amd64 + linux/arm64)
+#  - a GitHub release with docker-compose files pinned to that image, the Swarm stack and the syslog exporter .pyz
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to (re)publish, e.g. v0.1.0
+        required: true
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/netflow-visualizer
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve tag
+        id: tag
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}},value=${{ steps.tag.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.tag.outputs.tag }}
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.title=Netflow Visualizer
+            org.opencontainers.image.description=Network flow visualizer with AI-assisted subnet and firewall rule recommendations
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build release assets
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          mkdir -p dist
+          PINNED="${IMAGE}:${VERSION}"
+          # compose file that pulls the published image instead of building locally
+          python - <<'PY'
+          import os, re
+          img = os.environ["IMAGE"] + ":" + os.environ["VERSION"]
+          src = open("docker-compose.yml").read()
+          src = re.sub(r"\n    build: \.\n", "\n", src)
+          src = src.replace("${NETFLOWVIZ_IMAGE:-ghcr.io/olljanat-ai/netflow-visualizer:latest}", "${NETFLOWVIZ_IMAGE:-%s}" % img)
+          src = src.replace("docker compose up -d --build", "docker compose up -d")
+          open("dist/docker-compose.yml", "w").write(src)
+          ov = open("deploy/compose/sqlite.override.yml").read().replace("up -d --build app", "up -d app")
+          open("dist/docker-compose.sqlite.yml", "w").write(ov.replace("deploy/compose/sqlite.override.yml", "docker-compose.sqlite.yml"))
+          st = open("deploy/swarm/stack.yml").read().replace("${NETFLOWVIZ_IMAGE:-ghcr.io/olljanat-ai/netflow-visualizer:latest}", "${NETFLOWVIZ_IMAGE:-%s}" % img)
+          open("dist/swarm-stack.yml", "w").write(st)
+          PY
+          grep -q "$PINNED" dist/docker-compose.yml
+          ! grep -q "build: \." dist/docker-compose.yml
+          cp deploy/compose/.env.example dist/env.example
+          (cd exporters && ./build_pyz.sh) && cp exporters/dist/syslog-exporter.pyz dist/
+          (cd dist && sha256sum * > SHA256SUMS)
+          cat > release-notes.md <<EOF2
+          ## Netflow Visualizer ${VERSION}
+
+          **Container image:** \`${PINNED}\` (also \`latest\`), linux/amd64 and linux/arm64.
+
+          ### Run locally (app + SQL Server 2022)
+          \`\`\`sh
+          curl -LO https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/docker-compose.yml
+          curl -L -o .env https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/env.example   # set MSSQL_SA_PASSWORD
+          docker compose up -d
+          docker compose exec app netflowviz sample   # optional demo data
+          \`\`\`
+          SQLite only: also download \`docker-compose.sqlite.yml\` and run \`docker compose -f docker-compose.yml -f docker-compose.sqlite.yml up -d app\`.
+
+          ### Docker Swarm (external SQL Server)
+          Download \`swarm-stack.yml\`, create the \`netflowviz_db_url\` and \`netflowviz_session_secret\` secrets (see the comments in the file), then \`docker stack deploy -c swarm-stack.yml netflowviz\`.
+
+          ### Syslog exporter
+          \`syslog-exporter.pyz\`: a single-file zipapp, Python 3.9+, standard library only. Run \`python3 syslog-exporter.pyz --help\`.
+          EOF2
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --notes-file release-notes.md
+          fi

@@ -60,6 +60,7 @@ python3 -m syslog_exporter '/var/log/firewalls/*.log' --state /var/lib/netflowvi
 |---|---|---|
 | `NETFLOWVIZ_DATABASE_URL` | `sqlite:///./netflowviz.db` | SQLAlchemy URL: SQLite, PostgreSQL (`postgresql+psycopg://user:pw@host/netflowviz`) or SQL Server (`mssql+pyodbc://user:pw@host:1433/netflowviz?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes`). See [Databases](#databases) |
 | `NETFLOWVIZ_API_KEY` | empty | Legacy shared key. `none` auth mode: if set, all write requests need the header `X-API-Key`. Accepted as an admin-equivalent key in every mode. See [Authentication](#authentication) |
+| `NETFLOWVIZ_CORS_ORIGINS` | empty | Comma-separated browser origins allowed to call the API cross-origin. Empty = same-origin only |
 | `NETFLOWVIZ_AUTH_MODE` | `none` | `none` (reads open) or `oidc` (OIDC login, roles viewer / analyst / admin, reads need auth) |
 | `NETFLOWVIZ_OIDC_ISSUER` | | oidc: issuer URL (discovery via `/.well-known/openid-configuration`) |
 | `NETFLOWVIZ_OIDC_CLIENT_ID` / `NETFLOWVIZ_OIDC_CLIENT_SECRET` | | oidc: client; the secret is optional for public (PKCE-only) clients |
@@ -176,6 +177,8 @@ python3 -m syslog_exporter ... --source fw-dc1 --api-key nfv_...      # sent as 
 
 ## Docker
 
+Released images are published to `ghcr.io/olljanat-ai/netflow-visualizer` (tags `latest`, `0.1`, `0.1.0`, for linux/amd64 and linux/arm64). Each [GitHub release](https://github.com/olljanat-ai/netflow-visualizer/releases) ships a `docker-compose.yml` pinned to its image, the Swarm stack and the syslog exporter `.pyz`. To publish a release, push a `vX.Y.Z` tag (see `.github/workflows/release.yml`).
+
 The image includes the SQLite, PostgreSQL and SQL Server (ODBC Driver 18) drivers, both AI providers and OIDC support. Every `NETFLOWVIZ_*`, `ANTHROPIC_*` and `OPENAI_*` setting can also be read from a file by setting `<NAME>_FILE`, for example from Docker secrets: `NETFLOWVIZ_DATABASE_URL_FILE=/run/secrets/netflowviz_db_url`.
 
 ### Local: docker compose (app + SQL Server 2022)
@@ -194,14 +197,18 @@ SQL Server needs about 2 GB of RAM. To run only the app on SQLite instead, use `
 [deploy/swarm/stack.yml](deploy/swarm/stack.yml) runs 2 app replicas with rolling, start-first updates. It does not deploy SQL Server: the app connects to your existing SQL Server through a secret.
 
 ```sh
-docker build -t registry.example.com/netflowviz:0.1.0 . && docker push registry.example.com/netflowviz:0.1.0
+# image defaults to ghcr.io/olljanat-ai/netflow-visualizer:latest; set NETFLOWVIZ_IMAGE to pin a version or use your own registry
 printf '%s' 'mssql+pyodbc://netflowviz:PASSWORD@sql01.example.com:1433/netflowviz?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes' \
   | docker secret create netflowviz_db_url -
 openssl rand -hex 32 | docker secret create netflowviz_session_secret -
-NETFLOWVIZ_IMAGE=registry.example.com/netflowviz:0.1.0 docker stack deploy -c deploy/swarm/stack.yml netflowviz
+NETFLOWVIZ_IMAGE=ghcr.io/olljanat-ai/netflow-visualizer:0.1.0 docker stack deploy -c deploy/swarm/stack.yml netflowviz
 ```
 
 The database must already exist. The SQL login needs `db_ddladmin`, because tables are created and upgraded on startup, plus `db_datareader` and `db_datawriter`. Sessions and OIDC login state live in signed cookies, so any replica can serve any request. Put a TLS-terminating proxy in front and set `NETFLOWVIZ_PUBLIC_URL` when you use OIDC.
+
+## Security headers
+
+Every response sets `Content-Security-Policy` (same-origin scripts only, no inline script or eval, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy`. API responses also set `Cache-Control: no-store`. `Strict-Transport-Security` is added when the request arrives over HTTPS (through `--proxy-headers` behind a TLS proxy) or when `NETFLOWVIZ_PUBLIC_URL` is `https://`. The `/docs` page gets a CSP that also allows the Swagger UI bundle from jsDelivr. CORS is off unless `NETFLOWVIZ_CORS_ORIGINS` is set.
 
 ## Project layout
 
