@@ -819,7 +819,214 @@ def create_app() -> FastAPI:
             raise HTTPException(400, f"unknown format {format!r}")
         return PlainTextResponse(render_rules(rules, format))
 
+    # --- auth (mode "none": everything open), API tokens, audit log, approvals -------------------
+    tokens: list[dict] = [{"id": 1, "name": "fw-dc1 exporter", "prefix": "nfv_AbCd", "role": "analyst", "source_scope": "fw-dc1-paloalto",
+                           "created_by": "admin@example.com", "created_at": "2026-12-01T08:00:00+00:00",
+                           "last_used_at": "2026-12-18T23:55:00+00:00", "revoked": False}]
+    audit: list[dict] = [
+        {"id": 2, "at": "2026-12-18T09:12:00+00:00", "actor": "fw-dc1 exporter", "role": "analyst", "action": "flows.import",
+         "target": "fw-dc1-paloalto", "details": {"format": "ndjson", "received": 5000, "imported": 4998, "failed": 2}, "ip": "10.9.0.4"},
+        {"id": 1, "at": "2026-12-18T08:30:00+00:00", "actor": "ann@example.com", "role": "admin", "action": "policies.create",
+         "target": None, "details": {"method": "POST", "path": "/api/v1/policies"}, "ip": "10.1.2.3"},
+    ]
+
+    def audit_add(action, target=None, details=None):
+        audit.insert(0, {"id": max((a["id"] for a in audit), default=0) + 1, "at": datetime.now(timezone.utc).isoformat(),
+                         "actor": "anonymous", "role": "admin", "action": action, "target": target, "details": details or {}, "ip": "127.0.0.1"})
+
+    @app.get(V + "/auth/me")
+    def auth_me():
+        return {"mode": "none", "authenticated": False, "user": "anonymous", "email": None, "role": "admin", "kind": "anonymous",
+                "source_scope": None, "api_key_required": False, "login_url": None, "logout_url": None}
+
+    @app.get(V + "/tokens")
+    def tokens_list():
+        return [t for t in tokens if not t["revoked"]]
+
+    @app.post(V + "/tokens", status_code=201)
+    async def token_create(request: Request):
+        body = await request.json()
+        tid = max((t["id"] for t in tokens), default=0) + 1
+        value = f"nfv_mock{tid:04d}secretvalue"
+        t = {"id": tid, "name": body.get("name") or "token", "prefix": value[:8], "role": body.get("role") or "analyst",
+             "source_scope": body.get("source_scope"), "created_by": "anonymous", "created_at": datetime.now(timezone.utc).isoformat(),
+             "last_used_at": None, "revoked": False}
+        tokens.append(t)
+        audit_add("token.create", str(tid), {"name": t["name"], "role": t["role"], "source_scope": t["source_scope"]})
+        return {**t, "token": value}
+
+    @app.delete(V + "/tokens/{tid}", status_code=204)
+    def token_revoke(tid: int):
+        t = next((x for x in tokens if x["id"] == tid), None)
+        if not t:
+            raise HTTPException(404, "token not found")
+        t["revoked"] = True
+        audit_add("token.revoke", str(tid), {"name": t["name"]})
+        return Response(status_code=204)
+
+    @app.get(V + "/audit")
+    def audit_list(action: str = "", actor: str = "", limit: int = 100, offset: int = 0):
+        items = [a for a in audit if (not action or a["action"] == action or a["action"].startswith(action + "."))
+                 and (not actor or a["actor"] == actor)]
+        return {"total": len(items), "items": items[offset:offset + limit]}
+
+    @app.post(V + "/recommendations/{rid}/approve")
+    def rec_approve(rid: int):
+        r = _rec(rid)
+        if not r.get("approved_at"):
+            r["approved_by"] = "anonymous"
+            r["approved_at"] = datetime.now(timezone.utc).isoformat()
+            audit_add("recommendation.approve", str(rid), {"name": r["name"]})
+        return r
+
+    # migration plans: the real (pure) planner over the mock graph / recommendation
+    def _migration():
+        import sys
+        sys.path.insert(0, str(STATIC.parents[1]))
+        from netflowviz.analysis import migration
+        return migration
+
+    @app.post(V + "/recommendations/{rid}/migration-plan", status_code=201)
+    async def rec_plan_create(rid: int, request: Request):
+        r = _rec(rid)
+        try:
+            opts = await request.json()
+        except Exception:  # noqa: BLE001 - empty body
+            opts = {}
+        g = st.graph(level="application", action="allow")
+        for n in g["nodes"]:
+            if n["type"] == "application":
+                n["ips"] = sorted(e["ip"] for e in st.endpoints if e["application_id"] and st.app_by_id(e["application_id"])["name"] == n["application"])
+        meta = {a["name"]: {"criticality": a.get("criticality"), "owner": a.get("owner")} for a in st.apps}
+        info = {e["ip"]: {"hostname": e.get("hostname"), "subnet": e.get("current_subnet")} for e in st.endpoints}
+        mig = _migration()
+        pols = [p for p in st.policies if p.get("enabled", True)]
+        plan = mig.generate(r["result"], g, pols, {**(opts or {}), "use_ai": False}, meta, info)
+        if (opts or {}).get("use_ai"):
+            plan["ai"] = {"used": True, "accepted": False, "provider": "anthropic", "model": "claude-opus-5-5",
+                          "summary": "The deterministic order already moves coupled applications together; no change suggested.",
+                          "reasons": [], "changes": ["AI kept the deterministic wave order"], "error": None}
+        plan.update(recommendation_id=rid, generated_at=NOW.isoformat())
+        r["result"]["migration_plan"] = plan
+        return plan
+
+    def _plan(rid):
+        plan = _rec(rid)["result"].get("migration_plan")
+        if not plan:
+            raise HTTPException(404, "no migration plan yet")
+        return plan
+
+    @app.get(V + "/recommendations/{rid}/migration-plan")
+    def rec_plan_get(rid: int):
+        return _plan(rid)
+
+    @app.get(V + "/recommendations/{rid}/migration-plan.md")
+    def rec_plan_md(rid: int):
+        return PlainTextResponse(_migration().render_markdown(_plan(rid), f"Migration plan #{rid}"), media_type="text/markdown")
+
+    @app.get(V + "/recommendations/{rid}/migration-plan.csv")
+    def rec_plan_csv(rid: int):
+        return PlainTextResponse(_migration().render_csv(_plan(rid)), media_type="text/csv")
+
+    _add_ruleset_routes(app, st, V)
     return app
+
+
+def _add_ruleset_routes(app: FastAPI, st: Store, V: str) -> None:
+    """/api/v1/rulesets: in-memory, using the real parsers and analysis engine (issue #6)."""
+    from netflowviz.analysis.rule_analysis import FINDING_FIELDS, analyze, findings_rows
+    from netflowviz.analysis.rulesets import Rule, RulesetError, parse_ruleset
+
+    rulesets: list[dict[str, Any]] = []
+    analyses: dict[int, dict[str, Any]] = {}
+
+    def _rs(rid: int) -> dict:
+        rs = next((r for r in rulesets if r["id"] == rid), None)
+        if rs is None:
+            raise HTTPException(404, f"ruleset {rid} not found")
+        return rs
+
+    def _out(rs: dict, with_rules: bool = False) -> dict:
+        a = analyses.get(rs["id"])
+        out = {k: v for k, v in rs.items() if k not in ("rules", "warnings")}
+        out["warning_count"] = len(rs["warnings"])
+        out["latest_analysis"] = {"id": a["id"], "created_at": a["created_at"], "summary": a["summary"]} if a else None
+        if with_rules:
+            out["rules"], out["warnings"] = rs["rules"], rs["warnings"]
+        return out
+
+    @app.post(V + "/rulesets/import", status_code=201)
+    async def rs_import(request: Request, name: str = "", vendor: str = "auto", device: str = "", source: str = ""):
+        filename = None
+        if request.headers.get("content-type", "").startswith("multipart/form-data"):
+            form = await request.form()
+            up = form.get("file")
+            if up is None or isinstance(up, str):
+                raise HTTPException(422, "multipart field 'file' is required")
+            filename, data = up.filename, await up.read()
+        else:
+            data = await request.body()
+        if len(data) > 20 * 1024 * 1024:
+            raise HTTPException(413, "ruleset larger than 20 MB")
+        try:
+            parsed = parse_ruleset(data.decode("utf-8", "replace"), vendor or "auto", device or None)
+        except RulesetError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        rid = st.next_id("ruleset", rulesets)
+        rs = {"id": rid, "name": name or filename or f"{parsed.vendor} ruleset", "vendor": parsed.vendor,
+              "device": device or parsed.device, "source": source or None, "filename": filename, "size": len(data),
+              "sha256": None, "rule_count": len(parsed.rules), "meta": parsed.meta, "created_at": NOW.isoformat(),
+              "rules": [r.to_dict() for r in parsed.rules], "warnings": parsed.warnings}
+        rulesets.insert(0, rs)
+        return _out(rs, True)
+
+    @app.get(V + "/rulesets")
+    def rs_list():
+        return [_out(r) for r in rulesets]
+
+    @app.get(V + "/rulesets/{rid}")
+    def rs_get(rid: int):
+        return _out(_rs(rid), True)
+
+    @app.delete(V + "/rulesets/{rid}", status_code=204)
+    def rs_delete(rid: int):
+        _rs(rid)
+        rulesets[:] = [r for r in rulesets if r["id"] != rid]
+        analyses.pop(rid, None)
+        return Response(status_code=204)
+
+    @app.post(V + "/rulesets/{rid}/analyze")
+    def rs_analyze(rid: int, broad_port_threshold: int = 100, window_days: float | None = None, device: str = ""):
+        rs = _rs(rid)
+        flows = []
+        for f in st.flows:
+            fo = st.flow_out(f)
+            s_ep, d_ep = st.ep_by_ip(f["src_ip"]), st.ep_by_ip(f["dst_ip"])
+            fo["src_external"] = bool(s_ep and s_ep["external"])
+            fo["dst_external"] = bool(d_ep and d_ep["external"])
+            flows.append(fo)
+        res = analyze([Rule.from_dict(d) for d in rs["rules"]], flows, broad_port_threshold=broad_port_threshold)
+        res["params"].update({"window_days": window_days, "source": None, "device": device or None})
+        res["ruleset"] = {"id": rid, "name": rs["name"], "vendor": rs["vendor"], "device": rs["device"]}
+        res["id"], res["created_at"] = st.next_id("analysis", list(analyses.values())), NOW.isoformat()
+        analyses[rid] = res
+        return res
+
+    @app.get(V + "/rulesets/{rid}/analysis")
+    def rs_analysis(rid: int):
+        _rs(rid)
+        if rid not in analyses:
+            raise HTTPException(404, f"ruleset {rid} has not been analysed yet")
+        return analyses[rid]
+
+    @app.get(V + "/rulesets/{rid}/analysis.csv")
+    def rs_analysis_csv(rid: int):
+        res = rs_analysis(rid)
+        buf = io.StringIO()
+        w = csv.DictWriter(buf, fieldnames=FINDING_FIELDS, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(findings_rows(res))
+        return PlainTextResponse(buf.getvalue(), media_type="text/csv")
 
 
 if __name__ == "__main__":

@@ -6,6 +6,13 @@ const KEY_STORAGE = 'netflowviz.apiKey';
 export function getApiKey() { return localStorage.getItem(KEY_STORAGE) || ''; }
 export function setApiKey(k) { if (k) localStorage.setItem(KEY_STORAGE, k); else localStorage.removeItem(KEY_STORAGE); }
 
+/* Who is signed in: filled from GET /api/v1/auth/me on start (see app.js). */
+export const session = { mode: 'none', authenticated: false, role: 'admin', user: null };
+const ROLE_RANK = { viewer: 0, analyst: 1, admin: 2 };
+export function setSession(me) { Object.assign(session, me || {}); }
+/** True when the current user has at least `role` (viewer < analyst < admin). */
+export function hasRole(role) { return session.role != null && ROLE_RANK[session.role] >= ROLE_RANK[role]; }
+
 export class ApiError extends Error {
   constructor(message, status, body) { super(message); this.status = status; this.body = body; }
 }
@@ -46,10 +53,8 @@ export async function request(method, path, opts = {}) {
   if (opts.json !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(opts.json); }
   else if (opts.form) body = opts.form;
   else if (opts.body !== undefined) body = opts.body;
-  if (method !== 'GET') {
-    const key = getApiKey();
-    if (key) headers['X-API-Key'] = key;
-  }
+  const key = getApiKey();  // legacy key or an nfv_ API token
+  if (key && (method !== 'GET' || session.mode === 'oidc')) headers['X-API-Key'] = key;
   let res;
   try {
     res = await fetch(url(path, opts.query), { method, headers, body });
@@ -61,6 +66,13 @@ export async function request(method, path, opts = {}) {
   const payload = ctype.includes('application/json') && !opts.text ? await res.json().catch(() => null) : await res.text();
   if (!res.ok) {
     const msg = describeError(res.status, payload);
+    if (res.status === 401 && session.mode === 'oidc') {
+      window.dispatchEvent(new CustomEvent('auth:required'));  // app.js shows the sign-in screen
+      throw new ApiError('Your session has expired — please sign in again', 401, payload);
+    }
+    if (res.status === 403 && session.mode === 'oidc') {
+      throw new ApiError(`Your role (${session.role || 'none'}) can't do this: ${msg}`, 403, payload);
+    }
     const hint = res.status === 401 || res.status === 403 ? ' — set an API key (sidebar → API key)' : '';
     throw new ApiError(`${method} ${path}: ${msg}${hint}`, res.status, payload);
   }

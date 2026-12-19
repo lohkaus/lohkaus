@@ -37,6 +37,26 @@ class Settings:
     # Set to "0" to disable AI calls globally even when credentials exist.
     ai_enabled: bool = field(default_factory=lambda: os.environ.get("NETFLOWVIZ_AI_ENABLED", "1") != "0")
 
+    # --- authentication (see README "Authentication" and netflowviz/auth.py) ---------------------
+    # "none" (default: reads open, optional NETFLOWVIZ_API_KEY for writes) or "oidc" (login required).
+    auth_mode: str = field(default_factory=lambda: _env("NETFLOWVIZ_AUTH_MODE", "none").lower())
+    oidc_issuer: str = field(default_factory=lambda: _env("NETFLOWVIZ_OIDC_ISSUER").rstrip("/"))
+    oidc_client_id: str = field(default_factory=lambda: _env("NETFLOWVIZ_OIDC_CLIENT_ID"))
+    oidc_client_secret: str = field(default_factory=lambda: _env("NETFLOWVIZ_OIDC_CLIENT_SECRET"), repr=False)
+    oidc_scopes: str = field(default_factory=lambda: _env("NETFLOWVIZ_OIDC_SCOPES", "openid profile email"))
+    # Accepted "aud" values of bearer tokens (comma separated). Default: the client id.
+    oidc_audience: str = field(default_factory=lambda: _env("NETFLOWVIZ_OIDC_AUDIENCE"))
+    # Claim holding role / group values; dotted path for nested claims (Keycloak: realm_access.roles).
+    oidc_roles_claim: str = field(default_factory=lambda: _env("NETFLOWVIZ_OIDC_ROLES_CLAIM", "roles"))
+    # "admin:NetflowAdmins,analyst:NetflowAnalysts|Ops,viewer:*". Empty = claim values admin/analyst/viewer.
+    oidc_role_map: str = field(default_factory=lambda: _env("NETFLOWVIZ_OIDC_ROLE_MAP"))
+    # Role for users matching no mapping. Empty = none (403).
+    oidc_default_role: str = field(default_factory=lambda: _env("NETFLOWVIZ_OIDC_DEFAULT_ROLE").lower())
+    session_secret: str = field(default_factory=lambda: _env("NETFLOWVIZ_SESSION_SECRET"), repr=False)
+    session_max_age: int = field(default_factory=lambda: int(_float_env("NETFLOWVIZ_SESSION_MAX_AGE", 8 * 3600)))
+    # External base URL, e.g. https://netflow.example.com (redirect URI = <public_url>/auth/callback).
+    public_url: str = field(default_factory=lambda: _env("NETFLOWVIZ_PUBLIC_URL").rstrip("/"))
+
     def __post_init__(self) -> None:
         openai = self.ai_provider == "openai"
         if self.ai_model is None:
@@ -54,6 +74,10 @@ class Settings:
 DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5"
 AI_PROVIDERS = ("anthropic", "openai")
 AI_JSON_MODES = ("schema", "json_object", "none")
+
+
+def _env(name: str, default: str = "") -> str:
+    return os.environ.get(name, "").strip() or default
 
 
 def _float_env(name: str, default: float) -> float:

@@ -2,7 +2,7 @@
 
 Base path: `/api/v1`. JSON everywhere unless stated. Interactive docs: `/docs` (FastAPI OpenAPI).
 
-If `NETFLOWVIZ_API_KEY` is set, every non-GET request needs header `X-API-Key: <key>`.
+Authentication depends on `NETFLOWVIZ_AUTH_MODE` (see [Authentication](#authentication)). Default (`none`): reads are open; if `NETFLOWVIZ_API_KEY` is set, every non-GET request needs header `X-API-Key: <key>`.
 
 ## Canonical flow record
 
@@ -160,7 +160,7 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
    "use_ai": true, "include_deny": false, "min_connections": 0, "ai_model": null}
   ```
   `ai_model` (optional) overrides `NETFLOWVIZ_AI_MODEL` for this run. The AI provider, base URL and API key are server-side configuration only.
-  -> Recommendation (201) `{id, name, status, params, result, error, created_at}`. Result:
+  -> Recommendation (201) `{id, name, status, params, result, error, created_at, approved_by, approved_at}` (approval: see [Recommendation approval](#recommendation-approval)). Result:
   ```json
   {
     "subnets": [{"name": "dmz-web", "cidr": "10.0.0.0/26", "zone": "dmz", "environment": "prod", "applications": ["web"],
@@ -181,6 +181,82 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
 - `GET /api/v1/recommendations` (list, without full result: `{id, name, status, created_at, metrics}`), `GET /api/v1/recommendations/{id}`, `DELETE /api/v1/recommendations/{id}`
 - `GET /api/v1/recommendations/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa` -> rules in that syntax (text/plain except json/csv).
 
+### Migration plan
+Phased plan from the current addresses to a recommendation's subnets. It is stored in the recommendation's `result.migration_plan`, and generating a new plan replaces it. The planner rebuilds the flow graph with the recommendation's parameters and uses the currently enabled policies.
+- `POST /api/v1/recommendations/{id}/migration-plan` (201; 404 unknown recommendation, 409 recommendation not completed) body (all optional):
+  ```json
+  {"max_apps_per_wave": 5, "max_endpoints_per_wave": 50, "strategy": "risk", "infrastructure_last": true,
+   "risk_window": 10, "order": ["app moved first"], "exclude": ["app that stays"], "use_ai": false, "ai_model": null}
+  ```
+  Response (shortened):
+  ```json
+  {"version": 1, "recommendation_id": 1, "generated_at": "...", "options": {...}, "assumptions": ["..."],
+   "units": [{"id": "web", "label": "web", "applications": ["web"], "endpoints": 4, "zone": "web", "criticality": "high",
+              "infrastructure": false, "risk": 41.2, "risk_factors": {...}, "old_subnets": ["10.10.0.0/23"],
+              "target_subnets": ["prod-web"], "wave": 2, "status": "moves"}],
+   "waves": [{"index": 0, "kind": "prepare", "subnets_created": [...], "target_rules_activated": [1, 2]},
+             {"index": 1, "kind": "move", "units": ["reporting"], "applications": ["reporting"], "endpoint_count": 2,
+              "moves": [{"unit": "reporting", "application": "reporting", "ip": "10.20.0.5", "hostname": "rep-01",
+                         "old_subnet": "10.20.0.0/24", "new_subnet": "prod-app", "new_cidr": "10.0.1.0/27", "suggested_ip": "10.0.1.4"}],
+              "subnets_opened": ["prod-app"], "target_rules_effective": [7], "temp_rules_added": ["T1"], "temp_rules_removed": [],
+              "pre_checks": ["..."], "rollback": ["..."], "blast_radius": {"peers": 3, "connections": 120}, "risk": 30.5,
+              "validation": {"ok": true, "flows_checked": 211, "violations": 0, "active_temp_rules": 4}},
+             {"index": 7, "kind": "cleanup", "legacy_rules": "...", "decommission": ["10.20.0.0/24"], "temp_rules_removed": []}],
+   "temp_rules": [{"id": "T1", "kind": "temporary", "src_name": "prod-app", "src": ["10.0.1.0/27"], "dst_name": "orders-db (old)",
+                   "dst": ["10.10.4.12", "10.10.4.13"], "protocol": "tcp", "port": 5432, "port_end": null, "connections": 32,
+                   "applications": ["reporting->orders-db"], "added_in_wave": 1, "removed_in_wave": 4, "reason": "..."}],
+   "target_rules": [{"id": 1, "src_subnet": "...", "src_cidr": "...", "activated_in_wave": 0}],
+   "excluded": [], "unplaced": [], "decommission": ["10.20.0.0/24"], "blocked_flows": [], "warnings": ["..."],
+   "totals": {"waves": 6, "units": 29, "endpoints": 99, "temp_rules": 85, "temp_rules_peak": 62, "supplementary_rules": 0,
+              "retained_rules": 0, "target_rules": 77, "blocked_flows": 0, "flows": 279},
+   "validation": {"ok": true, "states_checked": 8, "flow_checks": 1200, "errors": [], "error_count": 0, "blocked_by_design": []},
+   "ai": {"used": false, "accepted": false, "provider": null, "model": null, "summary": "", "reasons": [], "changes": [],
+          "error": "AI review not requested (use_ai=false)"}}
+  ```
+  Semantics:
+  * **Units of movement.** Applications move as units, and the apps of a `together` policy move as one unit. Unmapped endpoints move individually. At `level=endpoint`, all endpoints of an application form one unit.
+  * **Risk.** Higher risk moves later. Risk adds up criticality (from the inventory), zone (pci > data > dmz > mgmt), endpoint count, traffic volume, distinct peers, a shared-infrastructure role and external exposure.
+  * **Packing.** Each wave starts with the lowest-risk remaining unit. Units coupled to the wave by traffic or a shared target subnet are pulled in if their risk is within `risk_window`. Then the wave is filled in risk order, up to the per-wave limits. A single unit that is bigger than a limit gets a wave of its own. Units listed in `order` start the first waves.
+  * **Shared infrastructure** (DNS, NTP, LDAP, syslog, monitoring and similar) is detected by name, by inbound traffic on infrastructure ports, or by many internal inbound peers. With `infrastructure_last`, it moves in dedicated final waves.
+  * **Rule states.** State *k* is the network after wave *k*. Flows between two unmoved nodes (old ↔ old, old ↔ external) are permitted by the existing legacy rules, which are assumed to stay until the cleanup wave. All other flows need one of:
+    * a target rule (all target rules are installed in wave 0),
+    * a temporary rule (new subnet CIDR ↔ old IPs of the peer, per protocol and port),
+    * both ends in the same new subnet.
+  * **Temporary rules.** Each one is removed in the wave where its peer moves. A rule involving an `exclude`d app becomes `retained` and stays after cleanup. If the recommendation's rules miss a new ↔ new flow (for example, the data changed since the recommendation), it gets a permanent `supplementary` rule and a warning.
+  * **`deny_flow`.** Flows matching a `deny_flow` policy never get a temporary rule. They are listed in `blocked_flows`, with the wave from which they are blocked, as in the target design.
+  * **Validation.** Units of one wave are cut over in the same change window. `validation` re-derives every state from the plan and checks each observed flow against the rules active in that state.
+  * **AI review (`use_ai`).** Uses the configured provider (`anthropic` or `openai`-compatible), and the same fallbacks as recommendations. The AI may only reorder and regroup units across waves. Its order is applied only if:
+    * every movable unit appears exactly once,
+    * the per-wave limits and `infrastructure_last` are respected,
+    * the validator passes,
+    * temporary rules grow by no more than 10%.
+    
+    Otherwise the deterministic plan is kept and `ai.changes` says why. AI never fails the plan.
+- `GET /api/v1/recommendations/{id}/migration-plan`: the stored plan (404 if none yet).
+- `GET /api/v1/recommendations/{id}/migration-plan.md`: Markdown export with an overview, assumptions, warnings, the wave table, and per-wave subnets, moves, temporary rules, pre-checks and rollback (`text/markdown`, attachment).
+- `GET /api/v1/recommendations/{id}/migration-plan.csv`: one row per action, columns `wave,wave_kind,action,object,details`. Actions are `create-subnet`, `activate-target-rule`, `add-temp-rule`, `add-supplementary-rule`, `move`, `remove-temp-rule` and `cleanup`.
+
+### Rule analysis (existing rulesets)
+Import the firewall policy that runs today and compare it with the observed flows (code: `netflowviz/analysis/rulesets/`, `netflowviz/analysis/rule_analysis.py`).
+
+- `POST /api/v1/rulesets/import?name=&vendor=auto&device=&source=` -> 201 ruleset incl. `rules` and `warnings`. Body: multipart field `file` (form fields `name`, `vendor`, `device`, `source` also accepted) or the raw config text. Max 20 MB (413). 422 when the format can't be detected / parsed or no rules are found.
+  * `vendor`: `auto` (default) | `paloalto` (set commands or XML export: address, address-group static, service, service-group, `rulebase`/`pre-rulebase`/`post-rulebase security rules`) | `fortigate` (`config firewall address/addrgrp/service custom/service group/policy`, predefined services such as HTTP, HTTPS, SSH, DNS, ALL built in) | `asa` (object / object-group network+service+protocol, `access-list ... extended`, `inactive`, remarks, `access-group` interface = zone) | `iptables` (`iptables-save` filter table or `iptables -A` scripts; chain policies in `meta.policies`) | `nftables` (`nft list ruleset`, named sets).
+  * Unparseable lines and unresolved objects (FQDN objects, ipsets, dynamic groups...) become `warnings`; unresolved names make that side of the rule match any address and are flagged. conntrack state, loopback, LOG and jump rules are kept with `action: "other"` and not evaluated.
+  * Normalised rule: `{"name", "position", "group" (rulebase / ACL / chain), "action" (allow|deny|other), "enabled", "src"/"dst" (CIDRs or ["any"]), "src_names"/"dst_names", "src_unresolved"/"dst_unresolved", "src_negate"/"dst_negate", "src_zones"/"dst_zones", "services": [{"protocol", "port_from", "port_to"}], "service_labels", "service_names", "applications", "application_default", "rule_id", "device", "line", "raw", "comment"}`.
+- `GET /api/v1/rulesets` -> list (without rules) with `latest_analysis: {id, created_at, summary}`; `GET /api/v1/rulesets/{id}` -> incl. `rules`, `warnings`; `DELETE /api/v1/rulesets/{id}` -> 204 (also deletes analyses).
+- `POST /api/v1/rulesets/{id}/analyze?window_days=&since=&until=&source=&device=&broad_port_threshold=100&aggregate_prefix=24` -> stores and returns the analysis.
+  * Window: `since`/`until` (ISO-8601) or `window_days` ending at the newest observed flow; default all data. Flows count when their first/last-seen interval overlaps the window.
+  * Flows: `source` (default: the ruleset's source) and `device` (default: the ruleset's device if flows carry that `Flow.device`; `*` = all devices).
+  * Evaluation: first match per rule group in group order, disabled rules skipped. Zones are compared only when both the flow and the rule have them and the rule's zone/interface name occurs in the flow data (otherwise listed in `zones_ignored`); PAN-OS applications are compared with `application_hint` the same way. A flow whose `rule` field names a rule of the ruleset is attributed to that rule; disagreements with first-match are `mismatches`.
+  * Result: `summary` (`rules, enabled, disabled, not_evaluated, evaluated, used, unused, broad, broad_high, shadowed, redundant, conflicting, overlaps, deny_groups, possible_breakage, allowed_not_permitted, mismatches, flows, connections, allowed_connections, denied_connections, covered_connections, coverage` = covered / allowed connections, `first_seen, last_seen`), `window`, `params`, `ruleset`, and
+    * `rules[]`: rule + `hits {connections, flows, bytes, allowed_connections, denied_connections, unique_sources, unique_destinations, unique_services, by_logged_name, by_first_match, evaluated_connections, evaluated_flows, first_seen, last_seen, last_seen_any}` + `flags` (unused, broad, shadowed, conflicting, disabled, unresolved, zones-ignored);
+    * `unused[]`: enabled rules without hits in the window (neither attributed nor first-match), with `last_seen` from older traffic;
+    * `broad[]`: allow rules with `reasons` (any source / any destination / any service / large port range > threshold / all ports / wide destination /16+), `severity` (high: any service, large range or any-to-any; medium: unzoned any or wide destination; low: any address inside a zone pair), `observed {services, sources, destinations}` (top 25 with app names and connections) and `suggestion {src, dst, services, text, note}` — observed sources aggregated to /`aggregate_prefix`, destination hosts, observed services; many public peers keep `any`;
+    * `shadowed[]`: rules fully covered by one earlier rule of the same group (`kind` redundant = same action, conflicting = different action, `shadowed_by`); `overlaps[]`: partial overlaps with a different action (info);
+    * `deny_flows[]`: denied flows grouped by source / destination label (application, else zone or external) + service, `category` (`explicit_deny`, `implicit_deny` = no rule, `permitted_by_rule` = the ruleset would allow it), `likelihood` of breakage (high: internal app-to-app hitting no rule or a cleanup rule; medium: a specific deny rule or mismatch; low: from outside), sample IPs; `allowed_not_permitted[]`: allowed flows the ruleset would not permit (`denied_by_rule` / `no_matching_rule`);
+    * `mismatches[]` (`logged_rule`, `evaluated_rule`, counts, examples), `unknown_logged_rules[]` (rule names in flows that are not in the ruleset), `zones_ignored[]`, `group_policies` (iptables / nftables chain policies).
+- `GET /api/v1/rulesets/{id}/analysis` -> latest stored result (404 before the first run). `GET /api/v1/rulesets/{id}/analysis.csv` -> findings, columns `type,severity,rule_position,rule,detail,connections,suggestion` (types `unused`, `broad`, `shadowed-redundant|conflicting`, `overlap`, `deny-<category>`, `allowed-<category>`, `logged-rule-mismatch`).
+
 ### AI backend status
 - `GET /api/v1/ai/status` -> which AI backend recommendations use. Never returns secrets; `base_url` is reduced to `scheme://host[:port]`.
   ```json
@@ -194,4 +270,56 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
 - `GET /` serves the single-page UI from `netflowviz/static/index.html`; static assets under `/static/`.
 
 ### Schema upgrades
-Tables are created with `create_all`; on startup `db.migrate()` additionally adds columns introduced later (currently `endpoints.server_type`, `endpoints.environment`, `endpoints.zone`) to existing SQLite / PostgreSQL databases. It is idempotent.
+Tables are created with `create_all`; on startup `db.migrate()` additionally adds columns introduced later (currently `endpoints.server_type`, `endpoints.environment`, `endpoints.zone`, `recommendations.approved_by`, `recommendations.approved_at`) to existing SQLite / PostgreSQL / SQL Server databases (`ALTER TABLE .. ADD [COLUMN] ..`, type compiled per dialect). It is idempotent.
+
+## Authentication
+
+`NETFLOWVIZ_AUTH_MODE`:
+
+* `none` (default) - no login. Reads are open. Writes are open unless `NETFLOWVIZ_API_KEY` is set; then they need `X-API-Key: <key>` (401 otherwise). API tokens (below) work too.
+* `oidc` - every request except the public ones needs one of:
+  * a browser session (cookie `nfv_session`, set by the login flow),
+  * `Authorization: Bearer <JWT>` - an ID or access token from the configured issuer, validated against its JWKS (signature, `iss`, `aud` = `NETFLOWVIZ_OIDC_AUDIENCE` or the client id, `exp`),
+  * an API token `nfv_...` in `X-API-Key` or `Authorization: Bearer`,
+  * the legacy `NETFLOWVIZ_API_KEY` (admin-equivalent; a warning is logged at start).
+
+Public (no auth in any mode): `GET /`, `/static/*`, `/auth/*`, `GET /api/v1/health`, `GET /api/v1/auth/me`, `/docs`, `/openapi.json`.
+
+Errors: `401` (no / invalid credentials; `WWW-Authenticate: Bearer`), `403` (authenticated, role too low, or a source-scoped token used outside its scope).
+
+### Browser login (OIDC authorization code + PKCE)
+- `GET /auth/login?next=/#/flows` -> 302 to the IdP (`state`, `nonce`, S256 `code_challenge`; short-lived signed cookie `nfv_oidc`).
+- `GET /auth/callback?code&state` -> exchanges the code at the token endpoint (`client_secret` sent when configured; public PKCE clients work without), validates the ID token (signature via JWKS, `iss`, `aud`, `exp`, `nonce`), maps the role, sets `nfv_session` (HttpOnly, SameSite=Lax, Secure when `NETFLOWVIZ_PUBLIC_URL` is https; lifetime `NETFLOWVIZ_SESSION_MAX_AGE`, default 8 h) and redirects to `next` (relative paths only). No mapped role -> 403 page.
+- `GET /auth/logout` -> clears the session; redirects to the IdP's `end_session_endpoint` when it has one.
+- `GET /api/v1/auth/me` -> `{"mode": "none|oidc", "authenticated": bool, "user", "email", "role", "kind": "anonymous|session|bearer|token|api_key", "source_scope", "api_key_required", "login_url", "logout_url"}`. In `none` mode without a key the anonymous role is `admin` (everything open); with `NETFLOWVIZ_API_KEY` it is `viewer`.
+
+### Roles
+Roles come from the claim `NETFLOWVIZ_OIDC_ROLES_CLAIM` (default `roles`; dotted path for nested claims, e.g. `realm_access.roles`; list or space/comma separated string) mapped by `NETFLOWVIZ_OIDC_ROLE_MAP` (`admin:NetflowAdmins,analyst:NetflowAnalysts|Ops,viewer:*`; highest matching role wins; `*` matches everyone; empty map = claim values `admin` / `analyst` / `viewer` used as-is). No match -> `NETFLOWVIZ_OIDC_DEFAULT_ROLE` (empty = no role -> 403).
+
+### Role matrix
+
+| Request | viewer | analyst | admin |
+|---|---|---|---|
+| `GET` anything under `/api/v1` (flows, graph, inventory, policies, recommendations, exports, ...) | yes | yes | yes |
+| `POST/PUT/PATCH` - imports (flows, servers), inventory edits (applications, endpoints, mappings), sources, policies, run recommendations / analyses / migration plans | - | yes | yes |
+| `DELETE` anything | - | - | yes |
+| `POST /api/v1/recommendations/{id}/approve` | - | - | yes |
+| `/api/v1/tokens`, `/api/v1/audit`, `/api/v1/settings*` (any method) | - | - | yes |
+
+Implemented in `netflowviz/auth.py` (`required_role`) as one global FastAPI dependency, so new routers follow the same rules.
+
+### API tokens (admin)
+For exporters and scripts. Only the SHA-256 is stored; the value is shown once.
+- `GET /api/v1/tokens[?include_revoked=true]` -> `[{"id", "name", "prefix", "role", "source_scope", "created_by", "created_at", "last_used_at", "revoked"}]`
+- `POST /api/v1/tokens` `{"name": "fw-dc1 exporter", "role": "analyst", "source_scope": "fw-dc1"}` -> 201, same fields + `"token": "nfv_..."`. A token with `source_scope` may **only** call `POST /api/v1/flows/import*`, and only for that source: `source` must be the scope (or omitted/`default`, which is pinned to the scope); records with another per-record `source` -> 403 (JSON body) or counted as failed (file import). `role` must be analyst or admin for scoped tokens.
+- `DELETE /api/v1/tokens/{id}` -> 204 (revoked; further use -> 401).
+
+Use: `X-API-Key: nfv_...` or `Authorization: Bearer nfv_...`.
+
+### Audit log (admin)
+- `GET /api/v1/audit?action=&actor=&since=&limit=100&offset=0` -> `{"total", "items": [{"id", "at", "actor", "role", "action", "target", "details", "ip"}]}` newest first. `action` matches exactly or as prefix (`policies` matches `policies.create`).
+
+Recorded actions: `flows.import` (target = source, details = format / received / imported / failed), `servers.import` (counts), `recommendation.approve`, `token.create`, `token.revoke`, `auth.login`, `auth.logout`, `auth.login_denied`, and every other successful write under `/api/v1` generically as `<resource>.<create|update|delete>` or `<resource>.<sub-action>` (e.g. `policies.create`, `endpoints.update`, `mappings.apply`, `recommendations.delete`; target = the id in the path).
+
+### Recommendation approval
+- `POST /api/v1/recommendations/{id}/approve` (admin) -> the recommendation with `approved_by` / `approved_at` set (idempotent; 409 if the run failed). `GET /api/v1/recommendations[/{id}]` include both fields (null when not approved).

@@ -321,3 +321,110 @@ def test_flow_map_filters(page):
     page.click("#f-clear")
     page.wait_for_function(f"() => document.querySelector('#cy')._cy.nodes().length === {total}")
     no_errors(page)
+
+
+def test_admin_tokens_and_audit(page):
+    goto(page, "admin")
+    page.wait_for_selector("#tok-table tbody tr")
+    assert page.locator('#nav a[data-view="admin"]').is_visible()
+    assert "Authentication is off" in page.inner_text("#auth-off-note")
+    assert "fw-dc1 exporter" in page.inner_text("#tok-table")
+    page.wait_for_selector("#audit-table tbody tr")
+    assert "flows.import" in page.inner_text("#audit-table")
+    assert "Auth off" in page.inner_text("#userbox")
+    # create a scoped token: value shown once
+    page.click("#tok-new")
+    page.fill("dialog input[name=name]", "fw-dc2 exporter")
+    page.fill("dialog input[name=source_scope]", "fw-dc2")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#token-value")
+    assert page.inner_text("#token-value").startswith("nfv_")
+    page.click("dialog [data-close]")
+    page.wait_for_selector("#tok-table >> text=fw-dc2 exporter")
+    page.wait_for_selector("#audit-table >> text=token.create")
+    # filter the audit log
+    page.fill("#audit-flt input[name=action]", "flows")
+    page.click("#audit-flt button[type=submit]")
+    page.wait_for_function("() => !document.querySelector('#audit-table').innerText.includes('token.create')")
+    # revoke
+    page.click("#tok-table tr:has-text('fw-dc2 exporter') [data-revoke]")
+    page.click("dialog [data-yes]")
+    page.wait_for_function("() => !document.querySelector('#tok-table').innerText.includes('fw-dc2 exporter')")
+    no_errors(page)
+
+
+def test_recommendation_approve(page):
+    goto(page, "recommendations")
+    page.wait_for_selector("#rec-approve")
+    page.click("#rec-approve")
+    page.wait_for_selector("#rec-approved")
+    assert "approved by" in page.inner_text("#rec-approved")
+    no_errors(page)
+
+
+def test_migration_plan(page, tmp_path):
+    goto(page, "recommendations")
+    page.wait_for_selector("#migration-plan >> text=No migration plan yet")
+    page.fill("#mig-form input[name=max_apps_per_wave]", "4")
+    page.check("#mig-form input[name=use_ai]")
+    page.click("#mig-run")
+    page.wait_for_selector("#migration-plan .mig-step")
+    assert "all observed flows permitted" in page.inner_text("#mig-badge")
+    steps = page.locator(".mig-step")
+    assert steps.count() >= 4
+    assert "Prepare" in steps.first.inner_text() and "Cleanup" in steps.last.inner_text()
+    # wave 1 is selected after generation: moves + temporary rules + rollback
+    page.wait_for_selector("#mig-moves tbody tr")
+    assert "Rollback" in page.inner_text(".mig-wave") or "ROLLBACK" in page.inner_text(".mig-wave")
+    assert "kept deterministic plan" in page.inner_text(".mig-ai")
+    page.click(".mig-step[data-wave='0']")
+    page.wait_for_selector(".mig-wave >> text=Subnets to create")
+    steps.last.click()
+    page.wait_for_selector(".mig-wave >> text=Old subnets to decommission")
+    with page.expect_download() as dl:
+        page.click("#mig-md")
+    md = tmp_path / "plan.md"
+    dl.value.save_as(md)
+    assert md.read_text().startswith("# Migration plan")
+    with page.expect_download() as dl:
+        page.click("#mig-csv")
+    assert dl.value.suggested_filename.endswith(".csv")
+    no_errors(page)
+
+
+def test_rule_analysis(page):
+    from pathlib import Path
+
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "rulesets" / "paloalto_set.txt"
+    goto(page, "rules")
+    page.wait_for_selector("#ra-detail #ra-drop")  # empty state with inline import (or a ruleset already listed)
+    page.click("#ra-new")
+    page.set_input_files("dialog #ra-file", str(fixture))
+    page.fill("dialog input[name=name]", "<b>pa</b> synthetic")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#ra-broad tbody tr[data-expand]")
+    assert "<b>pa</b> synthetic" in page.inner_text("#ra-detail .card-head h2")  # escaped, shown as text
+    assert page.locator(".ra-tiles .tile").count() == 6
+    assert "allow-web-to-app" in page.inner_text("#ra-broad")
+    page.click("#ra-broad tbody tr[data-expand]")
+    page.wait_for_selector(".ra-expand .ra-code code")
+    assert page.inner_text(".ra-expand .ra-code code").startswith("allow")
+    page.click("[data-tab=shadowed]")
+    page.wait_for_selector("#ra-shadowed")
+    assert "conflicting" in page.inner_text("#ra-shadowed")
+    page.click("[data-tab=unused]")
+    page.wait_for_selector("#ra-unused")
+    assert "allow-legacy-ftp" in page.inner_text("#ra-unused")
+    page.click("[data-tab=deny]")
+    page.wait_for_selector("#ra-tab")
+    page.click("[data-tab=rules]")
+    page.wait_for_selector("#ra-rules tbody tr")
+    assert page.locator("#ra-rules tbody tr").count() == 25
+    page.fill("#ra-filter", "legacy-ftp")
+    page.wait_for_function("() => document.querySelectorAll('#ra-rules tbody tr').length === 1")
+    page.fill("#ra-filter", "")
+    page.select_option("#ra-an-form select[name=window_days]", "7")
+    page.click("#ra-run")
+    page.wait_for_selector(".toast.success >> text=Analysis complete")
+    assert page.locator("#ra-select option").count() >= 1
+    no_errors(page)

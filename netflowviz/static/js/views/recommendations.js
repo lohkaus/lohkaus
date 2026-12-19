@@ -2,6 +2,7 @@
 import { api } from '../api.js';
 import { html, setHTML, fmtNum, fmtPct, fmtDate, fmtPort, fmtCompact, loading, emptyState, toast, toastError, confirmDialog, formData, download, copyText } from '../util.js';
 import { hasCytoscape, createCy, buildElements, runLayout, exportPng, collapseExternal } from '../graph.js';
+import { renderMigration } from './migration.js';
 
 const FORMATS = [['json', 'JSON'], ['csv', 'CSV'], ['iptables', 'iptables'], ['nftables', 'nftables'], ['paloalto', 'Palo Alto (set)'], ['fortigate', 'FortiGate'], ['cisco-asa', 'Cisco ASA']];
 const EXT = { json: 'json', csv: 'csv', iptables: 'sh', nftables: 'nft', paloalto: 'txt', fortigate: 'txt', 'cisco-asa': 'txt' };
@@ -138,7 +139,8 @@ function renderDetail(box, rec) {
     <div class="card">
       <div class="card-head"><h2 style="font-size:17px">${rec.name || `Recommendation #${rec.id}`}</h2>
         <span class="badge ${failed ? 'bad' : 'good'}">${rec.status || 'completed'}</span><span class="spacer"></span>
-        <button class="btn small danger" id="rec-del">Delete</button></div>
+        ${rec.approved_at ? html`<span class="badge good" id="rec-approved" title="${fmtDate(rec.approved_at)}">✓ approved by ${rec.approved_by}</span>` : failed ? '' : html`<button class="btn small admin-only" id="rec-approve">Approve</button>`}
+        <button class="btn small danger admin-only" id="rec-del">Delete</button></div>
       <div class="small muted">${fmtDate(rec.created_at)} · base <span class="mono">${p.base_cidr || '?'}</span> · level ${p.level || 'application'}
         · max ${p.max_hosts_per_subnet ?? '–'} hosts · min /${p.min_prefix ?? '–'} · headroom ${p.headroom ?? '–'}${p.include_deny ? ' · incl. denied flows' : ''}${p.use_ai === false ? ' · AI off' : ''}</div>
       ${failed ? html`<div class="violation" style="margin-top:10px"><b>Error:</b> ${rec.error || 'unknown error'}</div>` : ''}
@@ -201,9 +203,14 @@ function renderDetail(box, rec) {
         </div>
         <textarea class="rules-text" id="fw-text" readonly spellcheck="false" aria-label="Rendered firewall rules"></textarea>
       </div>
-    </div>`}
+    </div>
+    <div id="mig-slot"></div>`}
   </div>`);
 
+  const approveBtn = box.querySelector('#rec-approve');
+  if (approveBtn) approveBtn.onclick = async () => {
+    try { await api.post(`/recommendations/${rec.id}/approve`); toast('Recommendation approved', 'success'); selectRun(rec.id); } catch (e) { toastError(e); }
+  };
   box.querySelector('#rec-del').onclick = async () => {
     if (!(await confirmDialog(`Delete recommendation “${rec.name}”?`))) return;
     try {
@@ -244,6 +251,7 @@ function renderDetail(box, rec) {
   loadRules();
 
   renderTopology(box, rec);
+  renderMigration(box.querySelector('#mig-slot'), rec);
 }
 
 /* ---------------- Proposed topology ---------------- */

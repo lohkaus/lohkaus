@@ -1,30 +1,22 @@
-"""Shared API helpers: DB dependency, API key check, serialisers."""
+"""Shared API helpers: DB dependency, auth dependency, serialisers."""
 
 from __future__ import annotations
 
-import secrets
 from typing import Any
 
-from fastapi import Depends, Header, HTTPException, Request
+from fastapi import Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from ..config import get_settings
+from ..auth import authorize
 from ..db import get_db
 from ..models import Application, CidrMapping, Endpoint, SegmentationPolicy, Source
 from ..services.formats import iso
 
 __all__ = ["get_db", "require_api_key", "DB", "iso", "not_found"]
 
-SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
-
-
-def require_api_key(request: Request, x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> None:
-    """Global dependency: non-GET requests need ``X-API-Key`` when NETFLOWVIZ_API_KEY is set."""
-    key = get_settings().api_key
-    if not key or request.method in SAFE_METHODS:
-        return
-    if not x_api_key or not secrets.compare_digest(x_api_key, key):
-        raise HTTPException(status_code=401, detail="missing or invalid X-API-Key")
+# Global dependency (see main.py): resolves the caller (session, IdP bearer token, API token or the
+# legacy NETFLOWVIZ_API_KEY) and enforces the role matrix. Kept under its old name for compatibility.
+require_api_key = authorize
 
 
 DB = Depends(get_db)

@@ -1,0 +1,121 @@
+// Admin: API tokens (create / revoke, value shown once) and the audit log.
+import { api, session, hasRole } from '../api.js';
+import { html, setHTML, fmtDate, fmtNum, loading, emptyState, toast, toastError, openModal, confirmDialog, formData } from '../util.js';
+
+const PAGE = 50;
+let root = null;
+let auditFilter = { action: '', actor: '', offset: 0 };
+
+export async function render(el) {
+  root = el;
+  const authOff = session.mode !== 'oidc';
+  if (!authOff && !hasRole('admin')) {
+    setHTML(el, emptyState('Admins only', `Your role (${session.role || 'none'}) can't open the admin view.`));
+    return null;
+  }
+  setHTML(el, html`<div class="page-head"><h1>Admin</h1><span class="sub">API tokens and audit log</span></div>
+    ${authOff ? html`<div class="card note" id="auth-off-note" style="margin-bottom:16px"><b>Authentication is off</b> (<code>NETFLOWVIZ_AUTH_MODE=none</code>).
+      Reads are open${session.api_key_required ? ' and writes need the API key' : ' and so are writes'}. API tokens still work for exporters; set
+      <code>NETFLOWVIZ_AUTH_MODE=oidc</code> to require sign-in (see README → Authentication).</div>` : ''}
+    <div class="card flush" style="margin-bottom:16px">
+      <div class="card-head" style="padding:12px 16px"><h2>API tokens</h2><span class="sub small muted">for exporters and scripts: <code>X-API-Key: nfv_…</code></span>
+        <span class="spacer"></span><button class="btn primary" id="tok-new">+ New token</button></div>
+      <div id="tok-list">${loading()}</div>
+    </div>
+    <div class="card flush">
+      <div class="card-head" style="padding:12px 16px"><h2>Audit log</h2><span class="spacer"></span>
+        <form id="audit-flt" class="toolbar" autocomplete="off" style="margin:0">
+          <input type="search" name="action" placeholder="Action (e.g. flows.import)" value="${auditFilter.action}" style="width:200px">
+          <input type="search" name="actor" placeholder="Actor" value="${auditFilter.actor}" style="width:160px">
+          <button class="btn" type="submit">Filter</button></form></div>
+      <div id="audit-list">${loading()}</div>
+    </div>`);
+  el.querySelector('#tok-new').onclick = tokenForm;
+  el.querySelector('#audit-flt').onsubmit = (e) => {
+    e.preventDefault();
+    const f = formData(e.target);
+    auditFilter = { action: f.action, actor: f.actor, offset: 0 };
+    loadAudit();
+  };
+  await Promise.all([loadTokens(), loadAudit()]);
+  return () => { root = null; };
+}
+
+async function loadTokens() {
+  const box = root && root.querySelector('#tok-list');
+  if (!box) return;
+  let list;
+  try { list = (await api.get('/tokens')) || []; } catch (e) { setHTML(box, emptyState('Could not load tokens', e.message)); return; }
+  if (!list.length) {
+    setHTML(box, emptyState('No API tokens', 'Create one per exporter, scoped to its source.'));
+    return;
+  }
+  setHTML(box, html`<div class="table-wrap"><table class="tbl" id="tok-table"><thead><tr><th>Name</th><th>Token</th><th>Role</th><th>Source scope</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+    <tbody>${list.map((t) => html`<tr>
+      <td><b>${t.name}</b>${t.created_by ? html`<div class="small muted">by ${t.created_by}</div>` : ''}</td>
+      <td><code class="small">${t.prefix}…</code></td>
+      <td><span class="badge ${t.role === 'admin' ? 'warn' : 'accent'}">${t.role}</span></td>
+      <td>${t.source_scope ? html`<span class="badge">${t.source_scope}</span>` : html`<span class="faint">any</span>`}</td>
+      <td class="small nowrap">${fmtDate(t.created_at)}</td><td class="small nowrap">${t.last_used_at ? fmtDate(t.last_used_at) : html`<span class="faint">never</span>`}</td>
+      <td class="right"><button class="btn small danger" data-revoke="${t.id}">Revoke</button></td></tr>`)}</tbody></table></div>`);
+  box.onclick = async (e) => {
+    const b = e.target.closest('[data-revoke]');
+    if (!b) return;
+    const t = list.find((x) => String(x.id) === b.dataset.revoke);
+    if (!t || !(await confirmDialog(`Revoke token “${t.name}”? Exporters using it stop working immediately.`, { okLabel: 'Revoke' }))) return;
+    try { await api.del(`/tokens/${t.id}`); toast('Token revoked', 'success'); loadTokens(); loadAudit(); } catch (err) { toastError(err); }
+  };
+}
+
+function tokenForm() {
+  openModal('New API token', html`
+    <label class="field">Name<input type="text" name="name" required placeholder="fw-dc1 syslog exporter" maxlength="200"></label>
+    <label class="field">Role<select name="role">
+      <option value="analyst" selected>analyst — import, edit, run analyses</option>
+      <option value="viewer">viewer — read only</option>
+      <option value="admin">admin — everything</option></select></label>
+    <label class="field">Source scope (optional)<input type="text" name="source_scope" placeholder="fw-dc1"></label>
+    <p class="small muted">A scoped token can only import flows into that source — recommended for exporters.</p>`, {
+    submitLabel: 'Create',
+    onSubmit: async (form) => {
+      const f = formData(form);
+      const t = await api.post('/tokens', { name: f.name, role: f.role, source_scope: f.source_scope || null });
+      showTokenOnce(t);
+      loadTokens();
+      loadAudit();
+      return false;
+    },
+  });
+}
+
+function showTokenOnce(t) {
+  const { dlg } = openModal('Token created', html`<p>Copy the token now — it is shown <b>only once</b>.</p>
+    <div class="token-once"><code id="token-value">${t.token}</code><button type="button" class="btn" id="token-copy">Copy</button></div>
+    <p class="small muted" style="margin-top:10px">Exporter: <code>--api-key ${t.prefix}…</code> · HTTP: <code>X-API-Key</code> or <code>Authorization: Bearer</code>.</p>`);
+  dlg.querySelector('#token-copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(t.token); toast('Copied', 'success'); } catch { toast('Copy failed — select the text manually', 'error'); }
+  };
+}
+
+async function loadAudit() {
+  const box = root && root.querySelector('#audit-list');
+  if (!box) return;
+  let data;
+  try {
+    data = await api.get('/audit', { action: auditFilter.action, actor: auditFilter.actor, limit: PAGE, offset: auditFilter.offset });
+  } catch (e) { setHTML(box, emptyState('Could not load audit log', e.message)); return; }
+  const { total, items } = data;
+  if (!items.length) { setHTML(box, emptyState('No audit entries', auditFilter.action || auditFilter.actor ? 'Nothing matches the filter.' : 'Imports, changes and logins appear here.')); return; }
+  const off = auditFilter.offset;
+  setHTML(box, html`<div class="table-wrap"><table class="tbl" id="audit-table"><thead><tr><th>Time</th><th>Actor</th><th>Role</th><th>Action</th><th>Target</th><th>Details</th><th>IP</th></tr></thead>
+    <tbody>${items.map((a) => html`<tr>
+      <td class="small nowrap">${fmtDate(a.at)}</td><td>${a.actor || ''}</td><td>${a.role ? html`<span class="badge">${a.role}</span>` : ''}</td>
+      <td><span class="badge accent">${a.action}</span></td><td>${a.target || ''}</td>
+      <td class="small muted audit-details" title="${JSON.stringify(a.details)}">${Object.entries(a.details || {}).filter(([k]) => k !== 'path' && k !== 'method').map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ') || (a.details && a.details.path) || ''}</td>
+      <td class="small muted">${a.ip || ''}</td></tr>`)}</tbody></table></div>
+    <div class="pager"><span>${fmtNum(off + 1)}–${fmtNum(off + items.length)} of ${fmtNum(total)}</span><span class="spacer"></span>
+      <button class="btn small" id="audit-prev" ${off <= 0 ? 'disabled' : ''}>‹ Prev</button>
+      <button class="btn small" id="audit-next" ${off + items.length >= total ? 'disabled' : ''}>Next ›</button></div>`);
+  box.querySelector('#audit-prev').onclick = () => { auditFilter.offset = Math.max(0, off - PAGE); loadAudit(); };
+  box.querySelector('#audit-next').onclick = () => { auditFilter.offset = off + PAGE; loadAudit(); };
+}

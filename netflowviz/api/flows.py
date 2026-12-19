@@ -10,11 +10,14 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from ..audit import record
+from ..auth import current_principal, enforce_source_scope
+from ..dbcompat import chunks
 from ..models import Application, Endpoint, Flow, ImportBatch, Source
 from pydantic import BaseModel
 
 from ..schemas import FlowRecord, ImportResult
-from ..services.formats import MEDIA_TYPES, FormatError, detect_format, parse_records, serialise_records
+from ..services.formats import MEDIA_TYPES, _ParseError, FormatError, detect_format, parse_records, serialise_records
 from ..services.ingest import ingest_records, normalise_action, normalise_protocol
 from .common import DB, iso
 
@@ -34,9 +37,22 @@ class LenientImportRequest(BaseModel):
 
 
 @router.post("/flows/import", response_model=ImportResult)
-def import_flows(body: LenientImportRequest, db: Session = DB) -> ImportResult:
+def import_flows(body: LenientImportRequest, request: Request, db: Session = DB) -> ImportResult:
     """Import canonical flow records (see ``FlowRecord``). Invalid records are skipped and reported."""
-    return ingest_records(db, body.flows, source=body.source, source_kind=body.source_kind, fmt="json")
+    record_sources = {str(s) for s in map(_record_source, body.flows) if s}
+    source = enforce_source_scope(request, body.source, record_sources) or body.source
+    result = ingest_records(db, body.flows, source=source, source_kind=body.source_kind, fmt="json")
+    _audit_import(request, source, "json", result)
+    return result
+
+
+def _record_source(rec: Any) -> Any:
+    return rec.get("source") if isinstance(rec, dict) else getattr(rec, "source", None)
+
+
+def _audit_import(request: Request, source: str, fmt: str, result: ImportResult) -> None:
+    record(request, "flows.import", source, {"format": fmt, "received": result.received,
+                                             "imported": result.imported, "failed": result.failed})
 
 
 @router.post("/flows/import/file", response_model=ImportResult)
@@ -61,6 +77,7 @@ async def import_file(
         data = await request.body()
     if not data.strip():
         raise HTTPException(status_code=422, detail="empty payload")
+    source = enforce_source_scope(request, source) or source
     fmt = format or detect_format(filename, data)
     try:
         records = parse_records(data, fmt)
@@ -68,7 +85,22 @@ async def import_file(
             records = list(records)
     except FormatError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return await run_in_threadpool(ingest_records, db, records, source, source_kind, fmt)
+    scope = current_principal(request)
+    if scope is not None and scope.source_scope:
+        records = _pin_source(records, scope.source_scope)
+    result = await run_in_threadpool(ingest_records, db, records, source, source_kind, fmt)
+    _audit_import(request, source, fmt, result)
+    return result
+
+
+def _pin_source(records, scope: str):
+    """Scoped API token: records naming another ``source`` are rejected (reported as failed records)."""
+    for rec in records:
+        other = _record_source(rec)
+        if other and other != scope:
+            yield _ParseError(f"source {other!r} not allowed for this API token (scope {scope!r})")
+        else:
+            yield rec
 
 
 @router.get("/imports")
@@ -197,10 +229,11 @@ def list_flows(
     ips = {f.src_ip for f, _ in rows} | {f.dst_ip for f, _ in rows}
     apps: dict[str, str | None] = {}
     if ips:
-        apps = dict(db.execute(
-            select(Endpoint.ip, Application.name).outerjoin(Application, Application.id == Endpoint.application_id)
-            .where(Endpoint.ip.in_(ips))
-        ).all())
+        for part in chunks(sorted(ips)):  # chunked: SQL Server allows max 2100 bound params
+            apps.update(db.execute(
+                select(Endpoint.ip, Application.name).outerjoin(Application, Application.id == Endpoint.application_id)
+                .where(Endpoint.ip.in_(part))
+            ).all())
     items = [{
         "id": f.id, "source": name, "src_ip": f.src_ip, "dst_ip": f.dst_ip, "protocol": f.protocol,
         "dst_port": f.dst_port, "action": f.action, "connections": f.connections, "bytes": f.bytes,

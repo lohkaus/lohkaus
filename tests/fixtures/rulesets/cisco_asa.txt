@@ -1,0 +1,58 @@
+: SYNTHETIC Cisco ASA running-config for tests and demos - not a real device.
+: Internet edge in front of the DMZ of `netflowviz sample`.
+hostname asa-edge-01
+!
+interface GigabitEthernet0/0
+ nameif untrust
+ security-level 0
+!
+interface GigabitEthernet0/1
+ nameif dmz
+ security-level 50
+!
+object network EDGE-LB-01
+ host 172.16.10.10
+object network EDGE-LB-NET
+ range 172.16.10.10 172.16.10.12
+object network NET-DMZ
+ subnet 172.16.10.0 255.255.255.0
+object network NET-INFRA
+ subnet 10.30.0.0 255.255.255.0
+object network PARTNER-PSP
+ subnet 145.40.12.0 255.255.255.0
+object network ntp-pool
+ fqdn pool.ntp.example
+object service HTTPS-ALT
+ service tcp destination eq 8443
+object-group network WEB-FRONTENDS
+ network-object object EDGE-LB-NET
+ network-object host 172.16.10.15
+ network-object 172.16.10.16 255.255.255.255
+object-group service WEB-PORTS tcp
+ port-object eq www
+ port-object eq https
+object-group service MGMT-PORTS
+ service-object tcp destination eq ssh
+ service-object tcp destination range 3389 3390
+ service-object object HTTPS-ALT
+object-group service DNS-NTP
+ service-object udp destination eq domain
+ service-object udp destination eq ntp
+!
+access-list OUTSIDE_IN remark Published web services
+access-list OUTSIDE_IN extended permit tcp any object-group WEB-FRONTENDS object-group WEB-PORTS
+access-list OUTSIDE_IN extended permit tcp any4 host 172.16.10.10 eq https
+access-list OUTSIDE_IN remark Vendor remote support (expired)
+access-list OUTSIDE_IN extended permit object-group MGMT-PORTS any object NET-DMZ inactive
+access-list OUTSIDE_IN extended permit tcp any object NET-DMZ range 1 65535
+access-list OUTSIDE_IN extended deny tcp any object NET-DMZ eq telnet log
+access-list OUTSIDE_IN extended deny ip any any log
+access-list INSIDE_OUT extended permit object-group DNS-NTP object NET-INFRA any
+access-list INSIDE_OUT extended permit tcp 10.10.0.0 255.255.0.0 any eq https
+access-list INSIDE_OUT extended permit tcp object-group WEB-FRONTENDS object PARTNER-PSP eq 8443
+access-list INSIDE_OUT extended permit udp object NET-INFRA object ntp-pool eq ntp
+access-list INSIDE_OUT extended deny ip any any
+access-list BROKEN extended permit tcp any frobnicate eq https
+!
+access-group OUTSIDE_IN in interface untrust
+access-group INSIDE_OUT in interface dmz

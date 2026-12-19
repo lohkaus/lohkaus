@@ -29,7 +29,7 @@ def stats(db: Session = DB) -> dict:
     ).one()
     crossing = crossing_summary(db, type="any", action="all", limit=100000)
     unmapped = db.scalar(
-        select(func.count()).select_from(Endpoint).where(Endpoint.application_id.is_(None), Endpoint.external.is_(False))
+        select(func.count()).select_from(Endpoint).where(Endpoint.application_id.is_(None), Endpoint.external == False)  # noqa: E712 (T-SQL has no IS 0)
     ) or 0
     return {
         "flows": count(Flow),

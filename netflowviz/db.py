@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine, event, inspect, text
-from sqlalchemy.engine import Engine
+from sqlalchemy import DateTime, String, create_engine, event, inspect, text
+from sqlalchemy.engine import Dialect, Engine
+from sqlalchemy.types import TypeEngine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import get_settings
@@ -44,13 +45,27 @@ def init_engine(url: str | None = None) -> Engine:
     return _engine
 
 
-# Columns added after the first release: (table, column, DDL type). ``create_all`` never alters
-# existing tables, so ``migrate`` adds whatever is missing (idempotent, SQLite and PostgreSQL).
-ADDED_COLUMNS: list[tuple[str, str, str]] = [
-    ("endpoints", "server_type", "VARCHAR(64)"),
-    ("endpoints", "environment", "VARCHAR(64)"),
-    ("endpoints", "zone", "VARCHAR(64)"),
+# Columns added after the first release: (table, column, SQLAlchemy type). ``create_all`` never alters
+# existing tables, so ``migrate`` adds whatever is missing (idempotent; SQLite, PostgreSQL and SQL Server).
+ADDED_COLUMNS: list[tuple[str, str, TypeEngine]] = [
+    ("endpoints", "server_type", String(64)),
+    ("endpoints", "environment", String(64)),
+    ("endpoints", "zone", String(64)),
+    ("recommendations", "approved_by", String(200)),
+    ("recommendations", "approved_at", DateTime(timezone=True)),
 ]
+
+
+def add_column_ddl(dialect: Dialect, table: str, column: str, type_: TypeEngine) -> str:
+    """``ALTER TABLE .. ADD ..`` for one nullable column, valid on the given dialect.
+
+    T-SQL (SQL Server) has no ``COLUMN`` keyword in ``ADD``; the type is compiled per dialect
+    (e.g. ``DateTime(timezone=True)`` -> ``DATETIMEOFFSET`` on SQL Server, ``TIMESTAMP WITH TIME ZONE`` on PostgreSQL).
+    """
+    prep = dialect.identifier_preparer
+    ddl_type = type_.compile(dialect=dialect)
+    keyword = "ADD" if dialect.name == "mssql" else "ADD COLUMN"
+    return f"ALTER TABLE {prep.quote(table)} {keyword} {prep.quote(column)} {ddl_type} NULL"
 
 
 def migrate(engine: Engine) -> list[str]:
@@ -59,13 +74,13 @@ def migrate(engine: Engine) -> list[str]:
     tables = set(insp.get_table_names())
     added: list[str] = []
     with engine.begin() as conn:
-        for table, column, ddl in ADDED_COLUMNS:
+        for table, column, type_ in ADDED_COLUMNS:
             if table not in tables:
                 continue
             existing = {c["name"] for c in insp.get_columns(table)}
             if column in existing:
                 continue
-            conn.execute(text(f'ALTER TABLE {table} ADD COLUMN {column} {ddl}'))
+            conn.execute(text(add_column_ddl(engine.dialect, table, column, type_)))
             added.append(f"{table}.{column}")
     return added
 

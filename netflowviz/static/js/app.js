@@ -8,8 +8,13 @@ import * as importer from './views/import.js';
 import * as inventory from './views/inventory.js';
 import * as policies from './views/policies.js';
 import * as recommendations from './views/recommendations.js';
+import * as admin from './views/admin.js';
+import * as rulesView from './views/rules.js';
+import { initAuth } from './auth.js';
 
 const VIEWS = { overview, map: flowmap, flows, import: importer, inventory, policies, recommendations };
+VIEWS.admin = admin;  // API tokens + audit log (admins; see auth.js)
+VIEWS.rules = rulesView;  // existing firewall ruleset analysis (views/rules.js)
 let cleanup = null;
 let current = null;
 
@@ -68,7 +73,7 @@ function init() {
   };
   if (typeof window.cytoscape !== 'function') toast('Graph library failed to load (static/vendor/cytoscape.min.js)', 'error');
   window.addEventListener('hashchange', route);
-  route();
+  initAuth().then((ok) => { if (ok) route(); });
 }
 
 init();

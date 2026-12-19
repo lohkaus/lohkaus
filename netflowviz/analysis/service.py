@@ -31,7 +31,8 @@ DEFAULT_PARAMS: dict[str, Any] = {
 
 def load_policies(db: Session) -> list[dict[str, Any]]:
     rows = db.execute(
-        select(SegmentationPolicy).where(SegmentationPolicy.enabled.is_(True)).order_by(SegmentationPolicy.id)
+        # ``== True`` (not ``.is_(True)``): T-SQL has no ``IS 1``.
+        select(SegmentationPolicy).where(SegmentationPolicy.enabled == True).order_by(SegmentationPolicy.id)  # noqa: E712
     ).scalars()
     return [{"name": p.name, "kind": p.kind, "params": p.params or {}, "enabled": p.enabled} for p in rows]
 

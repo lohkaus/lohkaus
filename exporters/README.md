@@ -89,7 +89,7 @@ The default subcommand is `read`, so `python3 -m syslog_exporter FILE ...` is th
 | `--since` / `--until` | time window: ISO-8601 or relative (`2h`, `30m`, `1d`) |
 | `--sample-limit N` | stop after N records (testing) |
 | `-o PATH` | `.csv`, `.ndjson`/`.jsonl`, `.json`, or `-`. strftime codes allowed (`flows-%Y%m%d-%H%M.ndjson`, one file per flush) |
-| `--api-url URL --source NAME --source-kind KIND --api-key KEY` | push to the API (`X-API-Key` header). `--api-key` defaults to `$NETFLOWVIZ_API_KEY` |
+| `--api-url URL --source NAME --source-kind KIND --api-key KEY` | push to the API (`X-API-Key` header). `--api-key` defaults to `$NETFLOWVIZ_API_KEY`. Use an API token (`nfv_...`, created in the Admin view) scoped to the `--source`, so the exporter can only import into its own source |
 | `--batch-size 5000 --retries 5 --backoff 1.0 --timeout 60` | API batching and retry. Retries cover connection errors, 408/425/429/5xx and `Retry-After`; the delay doubles each time |
 | `--state FILE` | resume position (read mode) |
 | `--follow`, `--from-end`, `--poll-interval`, `--flush-interval`, `--max-runtime` | follow mode |

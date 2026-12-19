@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from ..audit import record
 from ..services.formats import MEDIA_TYPES, FormatError, detect_format, serialise_records
 from ..services.servers import EXPORT_FIELDS, import_servers, iter_servers, parse_server_records, tags_text
 from .common import DB
@@ -41,7 +42,9 @@ async def import_server_list(
         records = list(parse_server_records(data, fmt))
     except FormatError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return await run_in_threadpool(import_servers, db, records)
+    result = await run_in_threadpool(import_servers, db, records)
+    record(request, "servers.import", fmt, {k: v for k, v in result.items() if isinstance(v, (int, float, str))})
+    return result
 
 
 @router.get("/export")

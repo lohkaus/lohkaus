@@ -13,16 +13,17 @@ from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import insert, select, tuple_, update
+from sqlalchemy import insert, select, update
 from sqlalchemy.orm import Session
 
+from ..dbcompat import dialect_name, pair_in
 from ..models import Application, Endpoint, Flow, ImportBatch, Source
 from ..schemas import FlowRecord, ImportResult
 from .formats import _ParseError
 from .mapping import apply_mappings, load_matcher
 
 BATCH_SIZE = 20_000
-CHUNK = 400  # keys per preload query (2 bound params each for pairs)
+CHUNK = 400  # keys per preload query (2 bound params each for pairs; < 2100 params for SQL Server)
 MAX_ERRORS = 50
 
 PROTOCOL_NUMBERS = {1: "icmp", 6: "tcp", 17: "udp", 47: "gre", 50: "esp", 58: "icmpv6"}
@@ -248,6 +249,7 @@ class _Importer:
 
         inserts: list[dict] = []
         updates: list[dict] = []
+        dialect = dialect_name(self.db)
         for sid, items in by_source.items():
             existing: dict[tuple, tuple] = {}
             pairs = list({(k[0], k[1]) for k in items})
@@ -255,7 +257,7 @@ class _Importer:
                 stmt = select(
                     Flow.id, Flow.src_ip, Flow.dst_ip, Flow.protocol, Flow.dst_port, Flow.action,
                     Flow.connections, Flow.bytes, Flow.packets, Flow.first_seen, Flow.last_seen,
-                ).where(Flow.source_id == sid, tuple_(Flow.src_ip, Flow.dst_ip).in_(pairs[i : i + CHUNK]))
+                ).where(Flow.source_id == sid, pair_in(Flow.src_ip, Flow.dst_ip, pairs[i : i + CHUNK], dialect))
                 for row in self.db.execute(stmt):
                     existing[(row[1], row[2], row[3], row[4], row[5])] = row
             for key, agg in items.items():

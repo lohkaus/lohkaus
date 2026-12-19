@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..analysis import firewall
+from ..audit import record
+from ..auth import current_principal
 from ..analysis.service import run_recommendation
 from ..db import get_db
 from ..models import Recommendation
@@ -46,6 +48,8 @@ class RecommendationOut(BaseModel):
     result: dict[str, Any]
     error: str | None
     created_at: datetime | None
+    approved_by: str | None = None
+    approved_at: datetime | None = None
 
 
 class RecommendationSummary(BaseModel):
@@ -55,12 +59,14 @@ class RecommendationSummary(BaseModel):
     created_at: datetime | None
     metrics: dict[str, Any] | None
     error: str | None = None
+    approved_by: str | None = None
+    approved_at: datetime | None = None
 
 
 def _out(r: Recommendation) -> RecommendationOut:
     return RecommendationOut(
         id=r.id, name=r.name, status=r.status, params=r.params or {}, result=r.result or {},
-        error=r.error, created_at=r.created_at,
+        error=r.error, created_at=r.created_at, approved_by=r.approved_by, approved_at=r.approved_at,
     )
 
 
@@ -84,6 +90,7 @@ def list_recommendations(db: Session = Depends(get_db)):
         RecommendationSummary(
             id=r.id, name=r.name, status=r.status, created_at=r.created_at,
             metrics=(r.result or {}).get("metrics"), error=r.error,
+            approved_by=r.approved_by, approved_at=r.approved_at,
         )
         for r in rows
     ]
@@ -99,6 +106,21 @@ def delete_recommendation(rec_id: int, db: Session = Depends(get_db)):
     db.delete(_get(db, rec_id))
     db.commit()
     return Response(status_code=204)
+
+
+@router.post("/{rec_id}/approve", response_model=RecommendationOut)
+def approve_recommendation(rec_id: int, request: Request, db: Session = Depends(get_db)):
+    """Mark a completed recommendation as approved (admin). Idempotent: re-approving keeps the first approval."""
+    r = _get(db, rec_id)
+    if r.status != "completed":
+        raise HTTPException(status_code=409, detail=f"recommendation {rec_id} has status {r.status}")
+    if r.approved_at is None:
+        p = current_principal(request)
+        r.approved_by = p.actor if p else "anonymous"
+        r.approved_at = datetime.now(timezone.utc)
+        db.commit()
+        record(request, "recommendation.approve", rec_id, {"name": r.name})
+    return _out(r)
 
 
 @router.get("/{rec_id}/firewall-rules")

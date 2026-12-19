@@ -1,0 +1,140 @@
+# SYNTHETIC PAN-OS configuration (set format) for tests and demos - not a real device.
+# Designed against the demo data of `netflowviz sample` (netflowviz/sample.py) so that a rule
+# analysis shows every finding type: unused, overly broad, shadowed (redundant + conflicting),
+# deny flows / possible breakage, logged-rule mismatches and allowed flows no rule permits.
+set deviceconfig system hostname pa-dc1-01
+set address EDGE-LB-01 ip-netmask 172.16.10.10
+set address EDGE-LB-02 ip-netmask 172.16.10.11
+set address EDGE-LB-03 ip-netmask 172.16.10.12
+set address-group EDGE-LB static [ EDGE-LB-01 EDGE-LB-02 EDGE-LB-03 ]
+set address WEB-SHOP-01 ip-netmask 10.10.0.11/32
+set address WEB-SHOP-02 ip-netmask 10.10.0.13/32
+set address WEB-SHOP-NET ip-range 10.10.0.14-10.10.0.16
+set address WEB-SHOP-06 ip-netmask 10.20.0.11
+set address-group WEB-SHOP static [ WEB-SHOP-01 WEB-SHOP-02 WEB-SHOP-NET WEB-SHOP-06 ]
+set address-group WEB-PORTAL static [ 10.20.0.10 10.10.0.10 172.16.10.15 172.16.10.16 ]
+set address-group WEB-FRONTENDS static [ WEB-SHOP WEB-PORTAL ]
+set address API-GW ip-range 10.10.0.17-10.10.0.19
+set address ORDERS-DB-TEST ip-netmask 10.10.4.23/32
+set address PAYMENT-SVC-01 ip-netmask 10.10.0.36
+set address PAYMENT-SVC-02 ip-netmask 10.10.0.38
+set address PAYMENT-SVC-03 ip-netmask 10.10.0.41
+set address-group PAYMENT-SVC static [ PAYMENT-SVC-01 PAYMENT-SVC-02 PAYMENT-SVC-03 ]
+set address NET-OFFICE ip-netmask 10.200.0.0/22
+set address NET-INFRA ip-netmask 10.30.0.0/24
+set address NET-INTERNAL ip-netmask 10.0.0.0/8
+set address NET-DMZ ip-netmask 172.16.10.0/24
+set address PARTNER-PSP ip-netmask 145.40.12.0/24
+set address LEGACY-FTP ip-netmask 10.20.0.40
+set address partner-sftp fqdn sftp.partner.example
+set service tcp-8080 protocol tcp port 8080
+set service tcp-5432 protocol tcp port 5432
+set service tcp-1433 protocol tcp port 1433
+set service tcp-3306 protocol tcp port 3306
+set service tcp-6379 protocol tcp port 6379
+set service tcp-9092 protocol tcp port 9092
+set service tcp-22 protocol tcp port 22
+set service tcp-23 protocol tcp port 23
+set service tcp-21 protocol tcp port 21
+set service tcp-3389 protocol tcp port 3389
+set service tcp-389 protocol tcp port 389
+set service tcp-636 protocol tcp port 636
+set service udp-53 protocol udp port 53
+set service udp-123 protocol udp port 123
+set service udp-514 protocol udp port 514
+set service udp-161 protocol udp port 161
+set service udp-162 protocol udp port 162
+set service tcp-high protocol tcp port 1024-65535
+set service-group DB-PORTS members [ tcp-5432 tcp-1433 tcp-3306 ]
+set service-group APP-PORTS members [ tcp-8080 tcp-9092 tcp-6379 ]
+set service-group INFRA-SERVICES members [ udp-53 udp-123 udp-514 udp-162 tcp-389 tcp-636 ]
+set service-group MGMT-ACCESS members [ tcp-22 tcp-3389 udp-161 ]
+set rulebase security rules allow-untrust-to-dmz from untrust
+set rulebase security rules allow-untrust-to-dmz to dmz
+set rulebase security rules allow-untrust-to-dmz source any
+set rulebase security rules allow-untrust-to-dmz destination EDGE-LB
+set rulebase security rules allow-untrust-to-dmz application any
+set rulebase security rules allow-untrust-to-dmz service [ service-https service-http ]
+set rulebase security rules allow-untrust-to-dmz action allow
+set rulebase security rules allow-dmz-to-web from dmz to web source EDGE-LB destination WEB-FRONTENDS
+set rulebase security rules allow-dmz-to-web service tcp-8080
+set rulebase security rules allow-dmz-to-web action allow
+set rulebase security rules allow-users-to-web from users
+set rulebase security rules allow-users-to-web to web
+set rulebase security rules allow-users-to-web source NET-OFFICE
+set rulebase security rules allow-users-to-web destination [ NET-INTERNAL NET-DMZ ]
+set rulebase security rules allow-users-to-web service service-https
+set rulebase security rules allow-users-to-web action allow
+set rulebase security rules allow-users-to-web description "office users to intranet portal"
+set rulebase security rules allow-web-to-web from web
+set rulebase security rules allow-web-to-web to web
+set rulebase security rules allow-web-to-web source WEB-FRONTENDS
+set rulebase security rules allow-web-to-web destination API-GW
+set rulebase security rules allow-web-to-web service service-https
+set rulebase security rules allow-web-to-web action allow
+set rulebase security rules allow-web-to-app from web
+set rulebase security rules allow-web-to-app to app
+set rulebase security rules allow-web-to-app source any
+set rulebase security rules allow-web-to-app destination any
+set rulebase security rules allow-web-to-app service any
+set rulebase security rules allow-web-to-app action allow
+set rulebase security rules allow-web-to-app description "TEMP during migration - tighten!"
+set rulebase security rules allow-web-to-app-8080 from web
+set rulebase security rules allow-web-to-app-8080 to app
+set rulebase security rules allow-web-to-app-8080 source WEB-FRONTENDS
+set rulebase security rules allow-web-to-app-8080 destination any
+set rulebase security rules allow-web-to-app-8080 service tcp-8080
+set rulebase security rules allow-web-to-app-8080 action allow
+set rulebase security rules deny-web-to-app-telnet from web
+set rulebase security rules deny-web-to-app-telnet to app
+set rulebase security rules deny-web-to-app-telnet source any
+set rulebase security rules deny-web-to-app-telnet destination any
+set rulebase security rules deny-web-to-app-telnet service tcp-23
+set rulebase security rules deny-web-to-app-telnet action deny
+set rulebase security rules allow-app-to-app from app to app source any destination any service APP-PORTS action allow
+set rulebase security rules allow-app-to-data from app to data source any destination any service DB-PORTS action allow
+set rulebase security rules allow-data-to-app from data to app source any destination any service tcp-9092 action allow
+set rulebase security rules allow-web-to-data from web to data source any destination ORDERS-DB-TEST service tcp-5432 action allow
+set rulebase security rules allow-mgmt-to-servers from mgmt
+set rulebase security rules allow-mgmt-to-servers to [ app data web dmz pci mgmt ]
+set rulebase security rules allow-mgmt-to-servers source NET-INFRA
+set rulebase security rules allow-mgmt-to-servers destination any
+set rulebase security rules allow-mgmt-to-servers service MGMT-ACCESS
+set rulebase security rules allow-mgmt-to-servers action allow
+set rulebase security rules allow-mgmt-icmp from mgmt to any source NET-INFRA destination any
+set rulebase security rules allow-mgmt-icmp application [ icmp ping ]
+set rulebase security rules allow-mgmt-icmp service application-default
+set rulebase security rules allow-mgmt-icmp action allow
+set rulebase security rules allow-servers-to-infra from [ app data dmz pci web mgmt ]
+set rulebase security rules allow-servers-to-infra to mgmt
+set rulebase security rules allow-servers-to-infra source any
+set rulebase security rules allow-servers-to-infra destination NET-INFRA
+set rulebase security rules allow-servers-to-infra service INFRA-SERVICES
+set rulebase security rules allow-servers-to-infra action allow
+set rulebase security rules allow-users-to-mgmt from users to mgmt source NET-OFFICE destination NET-INFRA
+set rulebase security rules allow-users-to-mgmt service [ tcp-389 udp-53 tcp-3389 ]
+set rulebase security rules allow-users-to-mgmt action allow
+set rulebase security rules allow-outbound-internet from [ app web ]
+set rulebase security rules allow-outbound-internet to untrust
+set rulebase security rules allow-outbound-internet source any
+set rulebase security rules allow-outbound-internet destination any
+set rulebase security rules allow-outbound-internet service [ service-https tcp-high ]
+set rulebase security rules allow-outbound-internet action allow
+set rulebase security rules allow-mgmt-to-untrust from mgmt to untrust source NET-INFRA destination any
+set rulebase security rules allow-mgmt-to-untrust service [ udp-53 udp-123 ]
+set rulebase security rules allow-mgmt-to-untrust action allow
+set rulebase security rules allow-pci-to-pci from pci to pci source PAYMENT-SVC destination any
+set rulebase security rules allow-pci-to-pci service [ service-https tcp-5432 ]
+set rulebase security rules allow-pci-to-pci action allow
+set rulebase security rules allow-web-to-pci from web to pci source API-GW destination PAYMENT-SVC service service-https action allow
+set rulebase security rules allow-pci-to-partner from pci to partner source PAYMENT-SVC destination PARTNER-PSP
+set rulebase security rules allow-pci-to-partner service service-https
+set rulebase security rules allow-pci-to-partner action allow
+set rulebase security rules allow-legacy-ftp from app to app source any destination LEGACY-FTP service tcp-21 action allow
+set rulebase security rules allow-legacy-ftp description "decommissioned FTP server"
+set rulebase security rules allow-partner-sftp from partner to pci source partner-sftp destination PAYMENT-SVC service tcp-22 action allow
+set rulebase security rules temp-vendor-access from untrust to mgmt source any destination NET-INFRA service tcp-22 action allow
+set rulebase security rules temp-vendor-access disabled yes
+set rulebase security rules block-office-to-db from users to data source NET-OFFICE destination any service DB-PORTS action deny
+set rulebase security rules deny-all-cleanup from any to any source any destination any application any service any action deny
+set rulebase nat rules snat-out from trust to untrust

@@ -20,7 +20,11 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__, db
 from .api import ai_status, applications, endpoints, flows, graph, mappings, policies, servers, sources, stats
+from .api import auth as auth_api
 from .api.common import require_api_key
+from .audit import AuditMiddleware
+from .auth import validate_settings as validate_auth_settings
+from .config import get_settings
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -33,6 +37,7 @@ PLACEHOLDER_HTML = """<!doctype html>
 
 
 def create_app(database_url: str | None = None) -> FastAPI:
+    validate_auth_settings(get_settings())
     db.init_engine(database_url)
     app = FastAPI(
         title="Netflow Visualizer",
@@ -41,6 +46,8 @@ def create_app(database_url: str | None = None) -> FastAPI:
         dependencies=[Depends(require_api_key)],
     )
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+    app.add_middleware(AuditMiddleware)
+    app.include_router(auth_api.router)  # /auth/*, /api/v1/auth/me, /api/v1/tokens, /api/v1/audit
 
     from .api.recommendations import router as recommendations_router
 
@@ -58,6 +65,10 @@ def create_app(database_url: str | None = None) -> FastAPI:
         ai_status.router,
     ):
         app.include_router(router)
+    from .api.migration import router as migration_router
+    app.include_router(migration_router)  # /api/v1/recommendations/{id}/migration-plan[.md|.csv]
+    from .api.rule_analysis import router as rule_analysis_router
+    app.include_router(rule_analysis_router)  # /api/v1/rulesets (existing ruleset analysis, issue #6)
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR, check_dir=False), name="static")
 
