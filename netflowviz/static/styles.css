@@ -326,3 +326,13 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .chip { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); cursor: pointer; line-height: 18px; }
 .chip:hover { border-color: var(--accent); color: var(--text); }
 .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+.dropdown { position: relative; }
+.dd-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; width: 260px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-lg); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.dd-menu.hidden { display: none; }
+.dd-menu input[type=search] { height: 28px; padding: 0 8px; width: 100%; }
+.dd-actions, .dd-foot { display: flex; gap: 6px; justify-content: space-between; }
+.dd-list { max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; }
+.dd-item { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 4px; font-size: 13px; color: var(--text); cursor: pointer; }
+.dd-item:hover { background: var(--surface-2); }
+.dd-item.hidden { display: none; }

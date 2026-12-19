@@ -310,9 +310,12 @@ def test_flow_map_filters(page):
     page.wait_for_function(f"() => document.querySelector('#cy')._cy.nodes().length < {total}")
     page.click("#f-envs .chip[data-value=test]")
     page.wait_for_function(f"() => document.querySelector('#cy')._cy.nodes().length === {total}")
+    page.click("#app-dd-btn")
     page.fill("#app-input", "orders")
-    page.press("#app-input", "Enter")
+    page.check("#app-list input[value=orders]")
+    page.click("#app-dd-apply")
     page.wait_for_selector("#f-apps .chip[data-value=orders]")
+    assert "1 application" in page.inner_text("#app-dd-btn")
     page.wait_for_function(f"() => document.querySelector('#cy')._cy.nodes().length < {total}")
     assert page.evaluate("() => document.querySelector('#cy')._cy.getElementById('app:orders').length") == 1
     page.click("#f-clear")
