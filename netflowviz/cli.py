@@ -20,7 +20,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
     if args.db:
         os.environ["NETFLOWVIZ_DATABASE_URL"] = args.db
-    uvicorn.run("netflowviz.main:create_app", factory=True, host=args.host, port=args.port, reload=args.reload)
+    uvicorn.run("netflowviz.main:create_app", factory=True, host=args.host, port=args.port, reload=args.reload,
+                server_header=False, proxy_headers=True)
     return 0
 
 

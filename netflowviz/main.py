@@ -25,6 +25,7 @@ from .api.common import require_api_key
 from .audit import AuditMiddleware
 from .auth import validate_settings as validate_auth_settings
 from .config import get_settings
+from .security import SecurityHeadersMiddleware, cors_origins
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -45,8 +46,12 @@ def create_app(database_url: str | None = None) -> FastAPI:
         description="Store network flows from any source, visualise them and get subnet / firewall recommendations.",
         dependencies=[Depends(require_api_key)],
     )
-    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+    origins = cors_origins()
+    if origins:  # cross-origin browser access only when explicitly configured
+        app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"],
+                           allow_credentials="*" not in origins)
     app.add_middleware(AuditMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
     app.include_router(auth_api.router)  # /auth/*, /api/v1/auth/me, /api/v1/tokens, /api/v1/audit
 
     from .api.recommendations import router as recommendations_router
