@@ -10,7 +10,7 @@ Standard library only (Python 3.9+), so the package (or the single-file
 server on its own.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 # Copy of netflowviz.schemas.CANONICAL_FIELDS (kept here so the exporter has no
 # dependency on the server package). Order = CSV column order.

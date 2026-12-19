@@ -474,3 +474,35 @@ def test_resubnet_plan(page):
     page.click("#plan-save")
     page.wait_for_selector("#plan-dirty.hidden", state="attached")
     no_errors(page)
+
+
+def test_load_balancers(page):
+    from pathlib import Path
+
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "loadbalancers" / "netscaler_ns.conf"
+    goto(page, "loadbalancers")
+    page.wait_for_selector("#lb-detail #lb-drop")  # empty state with inline import
+    page.click("#lb-new")
+    page.set_input_files("dialog #lb-file", str(fixture))
+    page.fill("dialog input[name=name]", "<b>adc</b> dmz")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#lb-frontends tbody tr[data-expand]")
+    assert "<b>adc</b> dmz" in page.inner_text("#lb-detail .card-head h2")  # escaped, shown as text
+    assert page.locator(".ra-tiles .tile").count() == 6
+    assert page.locator("#lb-frontends tbody tr[data-expand]").count() == 5
+    page.click("#lb-frontends tbody tr[data-expand='cs_www_https']")
+    page.wait_for_selector(".lb-entries")
+    assert "cspol_api" in page.inner_text(".lb-entries") and "10.10.0.17:443" in page.inner_text(".lb-entries")
+    page.click("[data-tab=dns]")
+    page.wait_for_selector("#lb-dns tbody tr")
+    assert "shop.example.com" in page.inner_text("#lb-dns")
+    page.fill("#lb-filter", "b2b")
+    page.wait_for_function("() => document.querySelectorAll('#lb-dns tbody tr').length === 1")
+    page.fill("#lb-filter", "")
+    for tab, sel in (("e2e", "#lb-tab"), ("rules", "#lb-rules tbody tr"), ("unmatched", "#lb-tab")):
+        page.click(f"[data-tab={tab}]")
+        page.wait_for_selector(sel)
+    page.click("[data-tab=mapping]")
+    page.click("#lb-apply button[type=submit]")
+    page.wait_for_selector(".toast.success >> text=DNS names")
+    no_errors(page)

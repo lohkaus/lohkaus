@@ -1,0 +1,48 @@
+{
+  "class": "AS3",
+  "action": "deploy",
+  "declaration": {
+    "class": "ADC",
+    "schemaVersion": "3.50.0",
+    "Tenant_Web": {
+      "class": "Tenant",
+      "App_Blog": {
+        "class": "Application",
+        "vs_blog": {
+          "class": "Service_HTTPS",
+          "virtualAddresses": ["198.51.100.20"],
+          "pool": "blog_pool",
+          "snat": {"use": "blog_snat"},
+          "policyEndpoint": "blog_policy",
+          "serverTLS": "blog_tls"
+        },
+        "vs_blog_redirect": {
+          "class": "Service_HTTP",
+          "virtualAddresses": ["198.51.100.20"],
+          "pool": "blog_pool",
+          "snat": "none"
+        },
+        "blog_pool": {
+          "class": "Pool",
+          "monitors": ["http"],
+          "members": [{"servicePort": 8080, "serverAddresses": ["10.70.0.11", "10.70.0.12"]}]
+        },
+        "media_pool": {
+          "class": "Pool",
+          "members": [{"servicePort": 80, "serverAddresses": ["10.70.1.11"]}]
+        },
+        "blog_snat": {"class": "Snat_Pool", "snatAddresses": ["10.70.0.250"]},
+        "blog_policy": {
+          "class": "Endpoint_Policy",
+          "rules": [{
+            "name": "media",
+            "conditions": [
+              {"type": "httpHeader", "name": "host", "event": "request", "all": {"values": ["media.example.org"], "operand": "equals"}},
+              {"type": "httpUri", "path": {"operand": "starts-with", "values": ["/img"]}}],
+            "actions": [{"type": "forward", "event": "request", "select": {"pool": {"use": "media_pool"}}}]
+          }]
+        }
+      }
+    }
+  }
+}

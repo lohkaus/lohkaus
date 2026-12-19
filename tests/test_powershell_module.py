@@ -232,3 +232,24 @@ def test_egress_cmdlets(server_url, tmp_path, client):
             "www.dropbox.com/file-sharing/internet") in out
     assert "status=allowed,allowed,denied" in out and "unapproved=0" in out and "by_category=3" in out
     assert "rules=3" in out and "azure=3" in out and "squid=True" in out and "csv=3" in out and "after=2" in out
+
+
+def test_load_balancer_cmdlets(server_url, tmp_path):
+    fixture = Path(__file__).parent / "fixtures" / "loadbalancers" / "f5_bigip.conf"
+    run_ps(
+        f"""
+$null = Connect-NetflowViz '{server_url}'
+function Assert($cond, $msg) {{ if (-not $cond) {{ throw "assert failed: $msg" }} }}
+$lb = Import-NfvLoadBalancer -Path '{fixture}' -Apply
+Assert ($lb.vendor -eq 'f5' -and $lb.name -eq 'f5_bigip' -and $lb.virtual_server_count -eq 3) 'lb import'
+Assert ($null -ne $lb.apply_result) 'apply'
+$dns = @(Export-NfvLoadBalancer $lb.id)
+Assert (@($dns | Where-Object {{ $_.fqdn -eq 'api.example.com' -and $_.vip -eq '10.50.0.10' }}).Count -eq 1) 'dns csv objects'
+$rules = @(Export-NfvLoadBalancer $lb.id -Kind rules)
+Assert (@($rules | Where-Object leg -eq 'back').Count -gt 0) 'rules csv objects'
+Assert ((Export-NfvLoadBalancer $lb.id -Kind analysis).summary.frontends -eq 3) 'analysis json'
+$f = Export-NfvLoadBalancer $lb.id -Path dns.csv
+Assert ((Import-Csv $f.FullName).Count -eq $dns.Count) 'dns csv file'
+""",
+        tmp_path,
+    )

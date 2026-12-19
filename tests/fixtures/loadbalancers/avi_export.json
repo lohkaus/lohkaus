@@ -1,0 +1,62 @@
+{
+  "META": {"version": {"Version": "30.2.1"}},
+  "VsVip": [
+    {"name": "vsvip-shop", "uuid": "vsvip-1111", "tenant_ref": "/api/tenant/?name=admin",
+     "vip": [{"vip_id": "1", "ip_address": {"addr": "10.80.0.10", "type": "V4"}}],
+     "dns_info": [{"fqdn": "shop.example.com"}, {"fqdn": "www.example.com"}]},
+    {"name": "vsvip-sni", "uuid": "vsvip-2222",
+     "vip": [{"vip_id": "1", "ip_address": {"addr": "10.80.0.20", "type": "V4"}}]}
+  ],
+  "Pool": [
+    {"name": "pool-shop", "uuid": "pool-1111", "default_server_port": 8080,
+     "health_monitor_refs": ["/api/healthmonitor/?tenant=admin&name=System-HTTP"],
+     "servers": [{"ip": {"addr": "10.80.1.11", "type": "V4"}, "port": 8080, "hostname": "shop-01"},
+                 {"ip": {"addr": "10.80.1.12", "type": "V4"}, "enabled": false, "hostname": "shop-02"}]},
+    {"name": "pool-api", "uuid": "pool-2222", "default_server_port": 9000,
+     "servers": [{"ip": {"addr": "10.80.2.11", "type": "V4"}}, {"ip": {"addr": "10.80.2.12", "type": "V4"}}]},
+    {"name": "pool-blue", "uuid": "pool-3333", "default_server_port": 443,
+     "servers": [{"ip": {"addr": "10.80.3.11", "type": "V4"}}]},
+    {"name": "pool-green", "uuid": "pool-4444", "default_server_port": 443,
+     "servers": [{"ip": {"addr": "10.80.3.21", "type": "V4"}}]},
+    {"name": "pool-hr", "uuid": "pool-5555", "default_server_port": 8443,
+     "servers": [{"ip": {"addr": "10.80.4.11", "type": "V4"}}]}
+  ],
+  "PoolGroup": [
+    {"name": "pg-bluegreen", "uuid": "poolgroup-1111",
+     "members": [{"pool_ref": "/api/pool/?tenant=admin&name=pool-blue", "ratio": 90},
+                 {"pool_ref": "/api/pool/?tenant=admin&name=pool-green", "ratio": 10}]}
+  ],
+  "HTTPPolicySet": [
+    {"name": "vs-shop-HTTP-Policy-Set", "uuid": "httppolicyset-1111",
+     "http_request_policy": {"rules": [
+       {"name": "api", "index": 1, "enable": true,
+        "match": {"host_hdr": {"match_criteria": "HDR_EQUALS", "value": ["shop.example.com"]},
+                  "path": {"match_criteria": "BEGINS_WITH", "match_str": ["/api"]}},
+        "switching_action": {"action": "HTTP_SWITCHING_SELECT_POOL", "pool_ref": "/api/pool/?tenant=admin&name=pool-api"}},
+       {"name": "app", "index": 2, "enable": true,
+        "match": {"host_hdr": {"match_criteria": "HDR_ENDS_WITH", "value": [".app.example.com"]}},
+        "switching_action": {"action": "HTTP_SWITCHING_SELECT_POOLGROUP", "pool_group_ref": "/api/poolgroup/?tenant=admin&name=pg-bluegreen"}}]}}
+  ],
+  "VirtualService": [
+    {"name": "vs-shop", "uuid": "virtualservice-1111", "enabled": true,
+     "vsvip_ref": "/api/vsvip/?tenant=admin&name=vsvip-shop",
+     "services": [{"port": 443, "enable_ssl": true}, {"port": 80}],
+     "application_profile_ref": "/api/applicationprofile/?tenant=admin&name=System-Secure-HTTP",
+     "network_profile_ref": "/api/networkprofile/?tenant=admin&name=System-TCP-Proxy",
+     "pool_ref": "/api/pool/?tenant=admin&name=pool-shop",
+     "http_policies": [{"index": 11, "http_policy_set_ref": "/api/httppolicyset/?tenant=admin&name=vs-shop-HTTP-Policy-Set"}],
+     "snat_ip": [{"addr": "10.80.0.250", "type": "V4"}]},
+    {"name": "vs-sni-parent", "uuid": "virtualservice-2222", "type": "VS_TYPE_VH_PARENT",
+     "vsvip_ref": "/api/vsvip/?tenant=admin&name=vsvip-sni",
+     "services": [{"port": 443, "enable_ssl": true}],
+     "application_profile_ref": "/api/applicationprofile/?tenant=admin&name=System-Secure-HTTP"},
+    {"name": "vs-hr", "uuid": "virtualservice-3333", "type": "VS_TYPE_VH_CHILD",
+     "vh_parent_vs_ref": "/api/virtualservice/?tenant=admin&name=vs-sni-parent",
+     "vh_domain_name": ["hr.example.com"], "services": [],
+     "pool_ref": "/api/pool/?tenant=admin&name=pool-hr"},
+    {"name": "vs-dns", "uuid": "virtualservice-4444", "enabled": false,
+     "vip": [{"ip_address": {"addr": "10.80.0.53", "type": "V4"}}],
+     "services": [{"port": 53}],
+     "network_profile_ref": "/api/networkprofile/?tenant=admin&name=System-UDP-Fast-Path"}
+  ]
+}

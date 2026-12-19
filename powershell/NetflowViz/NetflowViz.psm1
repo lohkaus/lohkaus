@@ -668,6 +668,75 @@ function Import-NfvRuleset {
     }
 }
 
+function Import-NfvLoadBalancer {
+    <#
+    .SYNOPSIS
+        Imports a load balancer / reverse proxy configuration.
+    .DESCRIPTION
+        POST /api/v1/loadbalancers/import with the configuration text. Vendors: auto (default), netscaler
+        (Citrix NetScaler / ADC ns.conf), f5 (bigip.conf, iControl REST JSON, AS3), avi (NSX Advanced Load
+        Balancer configuration export or API JSON), azure (Load Balancer, Application Gateway, Front Door
+        ARM export or az CLI JSON). Returns the stored configuration with its virtual servers, pools and warnings.
+    .PARAMETER Apply
+        Also write the DNS names (name -> VIP) and endpoint tags into the inventory
+        (POST /api/v1/loadbalancers/<id>/apply) and return the counts as apply_result.
+    .EXAMPLE
+        Import-NfvLoadBalancer -Path .\ns.conf -Vendor netscaler -Apply
+    .EXAMPLE
+        az network application-gateway show -g rg -n agw > agw.json
+        Import-NfvLoadBalancer .\agw.json
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, Position = 0, ValueFromPipelineByPropertyName)][Alias('PSPath')][string[]]$Path,
+        [string]$Name,
+        [string]$Vendor = 'auto',
+        [string]$Device,
+        [switch]$Apply
+    )
+    process {
+        foreach ($file in (Resolve-NfvInputFile -Cmdlet $PSCmdlet -LiteralPath $Path)) {
+            $cfgName = if ($Name) { $Name } else { [IO.Path]::GetFileNameWithoutExtension($file) }
+            if (-not $PSCmdlet.ShouldProcess($file, "Import load balancer config '$cfgName' ($Vendor)")) { continue }
+            $query = [ordered]@{ name = $cfgName; vendor = $Vendor; device = $Device }
+            $response = Invoke-NfvRequest -Method POST -Endpoint 'loadbalancers/import' -Query $query -InFile $file -ContentType 'text/plain'
+            $config = (Get-NfvResponseText $response) | ConvertFrom-Json
+            $config | Add-Member -NotePropertyName path -NotePropertyValue $file
+            if ($Apply) {
+                $result = Invoke-NfvJson -Method POST -Endpoint "loadbalancers/$($config.id)/apply" -Body @{}
+                $config | Add-Member -NotePropertyName apply_result -NotePropertyValue $result
+            }
+            $config
+        }
+    }
+}
+
+function Export-NfvLoadBalancer {
+    <#
+    .SYNOPSIS
+        Exports the DNS name -> VIP -> backend map or the two-leg firewall rules of a load balancer config.
+    .DESCRIPTION
+        -Kind dns (default): fqdn, origin, vip, ports, protocol, paths, frontend, chain, pool, members, snat.
+        -Kind rules: firewall rules for the client -> VIP and LB -> backend legs.
+        -Kind analysis: the full analysis as JSON (frontends with traffic, end-to-end flows, suggestions).
+        With -Path the CSV / JSON is written to the file, otherwise objects are returned.
+    .EXAMPLE
+        Export-NfvLoadBalancer -Id 1 -Path .\lb-dns.csv
+    .EXAMPLE
+        Export-NfvLoadBalancer 1 -Kind rules | Where-Object observed -eq 'False'
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory, Position = 0)][int]$Id,
+        [ValidateSet('dns', 'rules', 'analysis')][string]$Kind = 'dns',
+        [string]$Path,
+        [switch]$Force
+    )
+    $endpoint = switch ($Kind) { 'dns' { "loadbalancers/$Id/dns.csv" } 'rules' { "loadbalancers/$Id/rules.csv" } default { "loadbalancers/$Id/analysis" } }
+    $format = if ($Kind -eq 'analysis') { 'json' } else { 'csv' }
+    Export-NfvDocument -Cmdlet $PSCmdlet -Endpoint $endpoint -Path $Path -Force:$Force -Kind $format
+}
+
 function Export-NfvFirewallRule {
     <#
     .SYNOPSIS
@@ -1044,7 +1113,8 @@ Export-ModuleMember -Function @(
     'Connect-NetflowViz', 'Disconnect-NetflowViz', 'Get-NfvConnection', 'Invoke-NfvApi',
     'Import-NfvFlow', 'Export-NfvFlow', 'Get-NfvImport',
     'Import-NfvServer', 'Export-NfvServer',
-    'Import-NfvRuleset', 'Export-NfvFirewallRule', 'Export-NfvMigrationPlan', 'Export-NfvRuleAnalysis',
+    'Import-NfvRuleset', 'Import-NfvLoadBalancer', 'Export-NfvLoadBalancer',
+    'Export-NfvFirewallRule', 'Export-NfvMigrationPlan', 'Export-NfvRuleAnalysis',
     'Get-NfvEgressDestination', 'Get-NfvEgressRange', 'Add-NfvEgressRange', 'Remove-NfvEgressRange',
     'Get-NfvEgressRule', 'Add-NfvEgressRule', 'Remove-NfvEgressRule', 'Get-NfvEgressCategory', 'Add-NfvEgressCategory',
     'Remove-NfvEgressCategory', 'Import-NfvDnsLog', 'Export-NfvEgressRule'

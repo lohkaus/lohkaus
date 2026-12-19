@@ -12,12 +12,14 @@ import * as admin from './views/admin.js';
 import * as rulesView from './views/rules.js';
 import * as plansView from './views/plans.js';
 import * as egressView from './views/egress.js';
+import * as lbView from './views/loadbalancers.js';
 import { initAuth } from './auth.js';
 
 const VIEWS = { overview, map: flowmap, flows, import: importer, inventory, policies, recommendations };
 VIEWS.admin = admin;  // API tokens + audit log (admins; see auth.js)
 VIEWS.rules = rulesView;  // existing firewall ruleset analysis (views/rules.js)
 VIEWS.plans = plansView;  // user-driven re-subnetting (views/plans.js)
+VIEWS.loadbalancers = lbView;  // load balancer / reverse proxy configs (views/loadbalancers.js)
 VIEWS.egress = egressView;  // internet egress by FQDN (views/egress.js); hidden when the server turns it off
 let cleanup = null;
 let current = null;

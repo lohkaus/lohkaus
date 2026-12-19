@@ -481,3 +481,10 @@ body.role-viewer #nav a[data-view="import"] { display: none; }
 .eg-cats .chip.active .faint { color: inherit; opacity: .8; }
 .eg-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); display: inline-block; }
 .badge.eg-cat { font-size: 11px; }
+
+/* Load balancers (views/loadbalancers.js) */
+.lb-entries { width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.lb-entries td, .lb-entries th { padding: 6px 8px; vertical-align: top; }
+.lb-members { display: flex; flex-direction: column; gap: 2px; }
+.lb-mapping .toolbar { padding: 12px 14px; border-bottom: 1px solid var(--border); flex-wrap: wrap; gap: 14px; align-items: center; }
+.lb-mapping .toolbar .btn { margin-left: auto; }

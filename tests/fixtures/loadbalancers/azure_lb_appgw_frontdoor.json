@@ -1,0 +1,139 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "loadBalancers_ilb_sql_name": {"defaultValue": "ilb-sql", "type": "String"},
+    "applicationGateways_agw_web_name": {"defaultValue": "agw-web", "type": "String"},
+    "publicIPAddresses_pip_agw_name": {"defaultValue": "pip-agw", "type": "String"},
+    "virtualNetworks_vnet_hub_name": {"defaultValue": "vnet-hub", "type": "String"},
+    "profiles_afd_global_name": {"defaultValue": "afd-global", "type": "String"}
+  },
+  "variables": {},
+  "resources": [
+    {
+      "type": "Microsoft.Network/publicIPAddresses", "apiVersion": "2023-09-01",
+      "name": "[parameters('publicIPAddresses_pip_agw_name')]", "location": "westeurope",
+      "properties": {"ipAddress": "20.50.60.70", "publicIPAllocationMethod": "Static",
+                     "dnsSettings": {"domainNameLabel": "contoso-web", "fqdn": "contoso-web.westeurope.cloudapp.azure.com"}}
+    },
+    {
+      "type": "Microsoft.Network/virtualNetworks", "apiVersion": "2023-09-01",
+      "name": "[parameters('virtualNetworks_vnet_hub_name')]",
+      "properties": {"addressSpace": {"addressPrefixes": ["10.90.0.0/16"]},
+        "subnets": [
+          {"name": "snet-agw", "properties": {"addressPrefix": "10.90.1.0/24"}},
+          {"name": "snet-web", "properties": {"addressPrefix": "10.90.2.0/24"}},
+          {"name": "snet-sql", "properties": {"addressPrefix": "10.90.3.0/24"}}]}
+    },
+    {
+      "type": "Microsoft.Network/networkInterfaces", "apiVersion": "2023-09-01", "name": "nic-sql-01",
+      "properties": {"ipConfigurations": [{"name": "ipconfig1", "properties": {
+        "privateIPAddress": "10.90.3.11",
+        "loadBalancerBackendAddressPools": [{"id": "[concat(resourceId('Microsoft.Network/loadBalancers', parameters('loadBalancers_ilb_sql_name')), '/backendAddressPools/bep-sql')]"}]}}]}
+    },
+    {
+      "type": "Microsoft.Network/networkInterfaces", "apiVersion": "2023-09-01", "name": "nic-sql-02",
+      "properties": {"ipConfigurations": [{"name": "ipconfig1", "properties": {
+        "privateIPAddress": "10.90.3.12",
+        "loadBalancerBackendAddressPools": [{"id": "[concat(resourceId('Microsoft.Network/loadBalancers', parameters('loadBalancers_ilb_sql_name')), '/backendAddressPools/bep-sql')]"}]}}]}
+    },
+    {
+      "type": "Microsoft.Network/networkInterfaces", "apiVersion": "2023-09-01", "name": "nic-web-01",
+      "properties": {"ipConfigurations": [{"name": "ipconfig1", "properties": {
+        "privateIPAddress": "10.90.2.11",
+        "applicationGatewayBackendAddressPools": [{"id": "[concat(resourceId('Microsoft.Network/applicationGateways', parameters('applicationGateways_agw_web_name')), '/backendAddressPools/bep-web')]"}]}}]}
+    },
+    {
+      "type": "Microsoft.Network/loadBalancers", "apiVersion": "2023-09-01",
+      "name": "[parameters('loadBalancers_ilb_sql_name')]", "sku": {"name": "Standard"},
+      "properties": {
+        "frontendIPConfigurations": [{"name": "fe-sql", "properties": {"privateIPAddress": "10.90.3.10", "privateIPAllocationMethod": "Static",
+          "subnet": {"id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', parameters('virtualNetworks_vnet_hub_name'), 'snet-sql')]"}}}],
+        "backendAddressPools": [
+          {"name": "bep-sql", "properties": {}},
+          {"name": "bep-listener", "properties": {"loadBalancerBackendAddresses": [
+            {"name": "sql-03", "properties": {"ipAddress": "10.90.3.13"}}]}}],
+        "loadBalancingRules": [
+          {"name": "lbr-sql-1433", "properties": {
+            "frontendIPConfiguration": {"id": "[concat(resourceId('Microsoft.Network/loadBalancers', parameters('loadBalancers_ilb_sql_name')), '/frontendIPConfigurations/fe-sql')]"},
+            "backendAddressPool": {"id": "[concat(resourceId('Microsoft.Network/loadBalancers', parameters('loadBalancers_ilb_sql_name')), '/backendAddressPools/bep-sql')]"},
+            "protocol": "Tcp", "frontendPort": 1433, "backendPort": 1433, "enableFloatingIP": true}},
+          {"name": "lbr-ha-ports", "properties": {
+            "frontendIPConfiguration": {"id": "[concat(resourceId('Microsoft.Network/loadBalancers', parameters('loadBalancers_ilb_sql_name')), '/frontendIPConfigurations/fe-sql')]"},
+            "backendAddressPool": {"id": "[concat(resourceId('Microsoft.Network/loadBalancers', parameters('loadBalancers_ilb_sql_name')), '/backendAddressPools/bep-listener')]"},
+            "protocol": "All", "frontendPort": 0, "backendPort": 0}}],
+        "inboundNatRules": [
+          {"name": "nat-rdp-sql01", "properties": {
+            "frontendIPConfiguration": {"id": "[concat(resourceId('Microsoft.Network/loadBalancers', parameters('loadBalancers_ilb_sql_name')), '/frontendIPConfigurations/fe-sql')]"},
+            "backendIPConfiguration": {"id": "[concat(resourceId('Microsoft.Network/networkInterfaces', 'nic-sql-01'), '/ipConfigurations/ipconfig1')]"},
+            "protocol": "Tcp", "frontendPort": 50001, "backendPort": 3389}}]
+      }
+    },
+    {
+      "type": "Microsoft.Network/applicationGateways", "apiVersion": "2023-09-01",
+      "name": "[parameters('applicationGateways_agw_web_name')]",
+      "properties": {
+        "sku": {"name": "WAF_v2", "tier": "WAF_v2"},
+        "gatewayIPConfigurations": [{"name": "appGatewayIpConfig", "properties": {
+          "subnet": {"id": "[concat(resourceId('Microsoft.Network/virtualNetworks', parameters('virtualNetworks_vnet_hub_name')), '/subnets/snet-agw')]"}}}],
+        "frontendIPConfigurations": [
+          {"name": "appGwPublicFrontendIp", "properties": {"publicIPAddress": {"id": "[resourceId('Microsoft.Network/publicIPAddresses', parameters('publicIPAddresses_pip_agw_name'))]"}}},
+          {"name": "appGwPrivateFrontendIp", "properties": {"privateIPAddress": "10.90.1.10", "privateIPAllocationMethod": "Static"}}],
+        "frontendPorts": [{"name": "port_443", "properties": {"port": 443}}, {"name": "port_80", "properties": {"port": 80}}],
+        "backendAddressPools": [
+          {"name": "bep-web", "properties": {"backendAddresses": [{"ipAddress": "10.90.2.12"}]}},
+          {"name": "bep-api", "properties": {"backendAddresses": [{"fqdn": "api-internal.contoso.local"}, {"ipAddress": "10.90.2.21"}]}},
+          {"name": "bep-intranet", "properties": {"backendAddresses": [{"ipAddress": "10.90.2.31"}]}}],
+        "backendHttpSettingsCollection": [
+          {"name": "be-https-8443", "properties": {"port": 8443, "protocol": "Https"}},
+          {"name": "be-http-80", "properties": {"port": 80, "protocol": "Http"}}],
+        "httpListeners": [
+          {"name": "lst-www", "properties": {
+            "frontendIPConfiguration": {"id": "[concat(resourceId('Microsoft.Network/applicationGateways', parameters('applicationGateways_agw_web_name')), '/frontendIPConfigurations/appGwPublicFrontendIp')]"},
+            "frontendPort": {"id": "[concat(resourceId('Microsoft.Network/applicationGateways', parameters('applicationGateways_agw_web_name')), '/frontendPorts/port_443')]"},
+            "protocol": "Https", "hostNames": ["www.contoso.com", "contoso.com"]}},
+          {"name": "lst-intranet", "properties": {
+            "frontendIPConfiguration": {"id": "[concat(resourceId('Microsoft.Network/applicationGateways', parameters('applicationGateways_agw_web_name')), '/frontendIPConfigurations/appGwPrivateFrontendIp')]"},
+            "frontendPort": {"id": "[concat(resourceId('Microsoft.Network/applicationGateways', parameters('applicationGateways_agw_web_name')), '/frontendPorts/port_80')]"},
+            "protocol": "Http", "hostName": "intranet.contoso.local"}}],
+        "urlPathMaps": [{"name": "pm-www", "properties": {
+          "defaultBackendAddressPool": {"id": "[concat(resourceId('Microsoft.Network/applicationGateways', parameters('applicationGateways_agw_web_name')), '/backendAddressPools/bep-web')]"},
+          "defaultBackendHttpSettings": {"id": "[concat(resourceId('Microsoft.Network/applicationGateways', parameters('applicationGateways_agw_web_name')), '/backendHttpSettingsCollection/be-https-8443')]"},
+          "pathRules": [{"name": "api", "properties": {"paths": ["/api/*"],
+            "backendAddressPool": {"id": "[concat(resourceId('Microsoft.Network/applicationGateways', parameters('applicationGateways_agw_web_name')), '/backendAddressPools/bep-api')]"},
+            "backendHttpSettings": {"id": "[concat(resourceId('Microsoft.Network/applicationGateways', parameters('applicationGateways_agw_web_name')), '/backendHttpSettingsCollection/be-https-8443')]"}}}]}}],
+        "requestRoutingRules": [
+          {"name": "rr-www", "properties": {"ruleType": "PathBasedRouting", "priority": 100,
+            "httpListener": {"id": "[concat(resourceId('Microsoft.Network/applicationGateways', parameters('applicationGateways_agw_web_name')), '/httpListeners/lst-www')]"},
+            "urlPathMap": {"id": "[concat(resourceId('Microsoft.Network/applicationGateways', parameters('applicationGateways_agw_web_name')), '/urlPathMaps/pm-www')]"}}},
+          {"name": "rr-intranet", "properties": {"ruleType": "Basic", "priority": 200,
+            "httpListener": {"id": "[concat(resourceId('Microsoft.Network/applicationGateways', parameters('applicationGateways_agw_web_name')), '/httpListeners/lst-intranet')]"},
+            "backendAddressPool": {"id": "[concat(resourceId('Microsoft.Network/applicationGateways', parameters('applicationGateways_agw_web_name')), '/backendAddressPools/bep-intranet')]"},
+            "backendHttpSettings": {"id": "[concat(resourceId('Microsoft.Network/applicationGateways', parameters('applicationGateways_agw_web_name')), '/backendHttpSettingsCollection/be-http-80')]"}}}]
+      }
+    },
+    {"type": "Microsoft.Cdn/profiles", "apiVersion": "2024-02-01", "name": "[parameters('profiles_afd_global_name')]",
+     "sku": {"name": "Premium_AzureFrontDoor"}, "properties": {}},
+    {"type": "Microsoft.Cdn/profiles/afdendpoints", "apiVersion": "2024-02-01",
+     "name": "[concat(parameters('profiles_afd_global_name'), '/ep-contoso')]",
+     "properties": {"hostName": "ep-contoso-abc123.z01.azurefd.net", "enabledState": "Enabled"}},
+    {"type": "Microsoft.Cdn/profiles/customdomains", "apiVersion": "2024-02-01",
+     "name": "[concat(parameters('profiles_afd_global_name'), '/shop-contoso-com')]",
+     "properties": {"hostName": "shop.contoso.com"}},
+    {"type": "Microsoft.Cdn/profiles/origingroups", "apiVersion": "2024-02-01",
+     "name": "[concat(parameters('profiles_afd_global_name'), '/og-web')]", "properties": {}},
+    {"type": "Microsoft.Cdn/profiles/origingroups/origins", "apiVersion": "2024-02-01",
+     "name": "[concat(parameters('profiles_afd_global_name'), '/og-web/agw')]",
+     "properties": {"hostName": "20.50.60.70", "httpPort": 80, "httpsPort": 443, "originHostHeader": "www.contoso.com"}},
+    {"type": "Microsoft.Cdn/profiles/origingroups/origins", "apiVersion": "2024-02-01",
+     "name": "[concat(parameters('profiles_afd_global_name'), '/og-web/storage')]",
+     "properties": {"hostName": "contosostatic.z6.web.core.windows.net", "httpPort": 80, "httpsPort": 443}},
+    {"type": "Microsoft.Cdn/profiles/afdendpoints/routes", "apiVersion": "2024-02-01",
+     "name": "[concat(parameters('profiles_afd_global_name'), '/ep-contoso/route-shop')]",
+     "properties": {
+       "customDomains": [{"id": "[resourceId('Microsoft.Cdn/profiles/customdomains', parameters('profiles_afd_global_name'), 'shop-contoso-com')]"}],
+       "originGroup": {"id": "[resourceId('Microsoft.Cdn/profiles/origingroups', parameters('profiles_afd_global_name'), 'og-web')]"},
+       "supportedProtocols": ["Http", "Https"], "patternsToMatch": ["/*"], "forwardingProtocol": "HttpsOnly",
+       "httpsRedirect": "Enabled", "enabledState": "Enabled"}}
+  ]
+}
