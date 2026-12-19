@@ -367,7 +367,9 @@ function Import-NfvFlow {
         server sniffs the content.
         Objects (Import-Csv rows, hashtables, Export-NfvFlow output, objects you build) are sent in batches
         to POST /api/v1/flows/import. Property names are the canonical field names (src_ip, dst_ip,
-        dst_port, protocol, action, connections, bytes, ...); empty values are left out.
+        dst_port, protocol, action, connections, bytes, ...); empty values are left out. For the internet
+        egress view, dst_fqdn / url name the destination (dst_ip may then be empty) and fqdn_only = $true
+        marks proxy / URL log records that must not be counted as flows.
         Invalid records are skipped and reported in Errors; valid ones are imported.
         A record with its own `source` field (Export-NfvFlow output has one) is stored under that source,
         not under -Source. To re-import an export under another name, drop the field:
@@ -737,6 +739,288 @@ function Export-NfvRuleAnalysis {
     Export-NfvDocument -Cmdlet $PSCmdlet -Endpoint $endpoint -Path $Path -Force:$Force -Kind $Format
 }
 
+# --------------------------------------------------------------------------- internet egress (FQDN)
+
+function Get-NfvEgressDestination {
+    <#
+    .SYNOPSIS
+        Lists internet egress destinations: connections leaving your ranges, by destination name.
+    .DESCRIPTION
+        GET /api/v1/egress/destinations. One object per (source application, scope, destination,
+        protocol, port) with category, status (allowed / denied / unapproved), flags (new, ip_only,
+        nonstandard_port, blocked), counters and suggested_pattern. Pipe the output to Add-NfvEgressRule
+        to approve destinations. Needs the egress feature on the server (NETFLOWVIZ_EGRESS_ENABLED).
+    .PARAMETER Application
+        Source application; '-' = sources without an application.
+    .PARAMETER Scope
+        'internet' or the name of a managed range.
+    .PARAMETER Category
+        Destination category, for example file-sharing, microsoft-365 or uncategorized.
+    .PARAMETER Summary
+        Return the summary (totals, by_status, by_scope, by_category, applications, domains) instead of the items.
+    .EXAMPLE
+        Get-NfvEgressDestination -Status unapproved | Format-Table application, destination, category, port, connections
+    .EXAMPLE
+        Get-NfvEgressDestination -Application web-shop -Status unapproved | Add-NfvEgressRule
+    .EXAMPLE
+        (Get-NfvEgressDestination -Summary).by_category
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$Application,
+        [string]$Scope,
+        [string]$Category,
+        [ValidateSet('allowed', 'denied', 'unapproved')][string]$Status,
+        [ValidateSet('new', 'ip_only', 'nonstandard_port', 'blocked')][string]$Flag,
+        [string]$Search,
+        [string]$Source,
+        [ValidateRange(0, 365)][int]$DaysNew = 1,
+        [ValidateRange(1, 20000)][int]$Limit = 5000,
+        [switch]$Summary
+    )
+    $query = [ordered]@{ application = $Application; scope = $Scope; category = $Category; status = $Status
+        flag = $Flag; q = $Search; source = $Source; days_new = $DaysNew; limit = $Limit }
+    $result = Invoke-NfvJson -Endpoint 'egress/destinations' -Query $query
+    if ($Summary) { return $result.summary }
+    foreach ($item in $result.items) { $item }
+}
+
+function Get-NfvEgressRange {
+    <#
+    .SYNOPSIS
+        Lists the network ranges that decide what counts as egress (internal / managed).
+    .EXAMPLE
+        Get-NfvEgressRange | Format-Table name, cidr, kind
+    #>
+    [CmdletBinding()]
+    param()
+    Invoke-NfvJson -Endpoint 'egress/ranges'
+}
+
+function Add-NfvEgressRange {
+    <#
+    .SYNOPSIS
+        Adds network ranges (admin role). internal = our own address space (not egress); managed =
+        destinations that get the FQDN allowlist logic, with the range name as scope.
+    .EXAMPLE
+        Add-NfvEgressRange -Name corp-public -Cidr 85.10.20.0/24
+    .EXAMPLE
+        Add-NfvEgressRange -Name partner-x -Cidr 145.40.12.0/24 -Kind managed -Description 'payment partner'
+    .EXAMPLE
+        Import-Csv .\ranges.csv | Add-NfvEgressRange    # columns name, cidr, kind, description
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)][string]$Name,
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)][string]$Cidr,
+        [Parameter(ValueFromPipelineByPropertyName)][ValidateSet('internal', 'managed')][string]$Kind = 'internal',
+        [Parameter(ValueFromPipelineByPropertyName)][string]$Description
+    )
+    process {
+        if (-not $PSCmdlet.ShouldProcess("$Name ($Cidr)", "Add $Kind range")) { return }
+        $body = [ordered]@{ name = $Name; cidr = $Cidr; kind = $Kind }
+        if ($Description) { $body['description'] = $Description }
+        Invoke-NfvJson -Method POST -Endpoint 'egress/ranges' -Body $body
+    }
+}
+
+function Remove-NfvEgressRange {
+    <#
+    .SYNOPSIS
+        Deletes network ranges by id (admin role).
+    .EXAMPLE
+        Get-NfvEgressRange | Where-Object name -like 'old-*' | Remove-NfvEgressRange
+    #>
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
+    param([Parameter(Mandatory, ValueFromPipelineByPropertyName)][int]$Id)
+    process {
+        if ($PSCmdlet.ShouldProcess("range $Id", 'Delete')) { Invoke-NfvJson -Method DELETE -Endpoint "egress/ranges/$Id" }
+    }
+}
+
+function Get-NfvEgressRule {
+    <#
+    .SYNOPSIS
+        Lists the egress allowlist rules.
+    .EXAMPLE
+        Get-NfvEgressRule | Format-Table id, action, application, pattern, ports, scope
+    #>
+    [CmdletBinding()]
+    param()
+    Invoke-NfvJson -Endpoint 'egress/rules'
+}
+
+function Add-NfvEgressRule {
+    <#
+    .SYNOPSIS
+        Adds egress allowlist rules, one by one or from the pipeline (sent in one bulk request).
+    .DESCRIPTION
+        Pattern: host.example.com, *.example.com (subdomains), category:<name>, * or an IP / CIDR.
+        Ports: '443,8443' or empty for any. Scope: '' (any), 'internet' or a managed range name.
+        Objects from Get-NfvEgressDestination can be piped directly: their suggested_pattern, application,
+        port and scope are used. Exact duplicates of existing rules are skipped.
+    .EXAMPLE
+        Add-NfvEgressRule -Application web-shop -Pattern api.stripe.com -Ports 443
+    .EXAMPLE
+        Add-NfvEgressRule -Pattern category:file-sharing -Action deny -Description 'no unmanaged file sharing'
+    .EXAMPLE
+        Get-NfvEgressDestination -Category microsoft-365 -Status unapproved | Add-NfvEgressRule
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)][Alias('suggested_pattern')][string]$Pattern,
+        [Parameter(ValueFromPipelineByPropertyName)][string]$Application,
+        [Parameter(ValueFromPipelineByPropertyName)][Alias('port')][string]$Ports,
+        [Parameter(ValueFromPipelineByPropertyName)][string]$Scope,
+        [ValidateSet('allow', 'deny')][string]$Action = 'allow',
+        [string]$Description
+    )
+    begin { $rules = New-Object System.Collections.Generic.List[object] }
+    process {
+        $rule = [ordered]@{ pattern = $Pattern; action = $Action; ports = [string]$Ports }
+        if ($Application) { $rule['application'] = $Application }
+        if ($Scope -and $Scope -ne 'internet') { $rule['scope'] = $Scope }
+        if ($Description) { $rule['description'] = $Description }
+        $rules.Add($rule)
+    }
+    end {
+        if ($rules.Count -eq 0) { return }
+        if (-not $PSCmdlet.ShouldProcess("$($rules.Count) egress rule(s)", "Add ($Action)")) { return }
+        $result = Invoke-NfvJson -Method POST -Endpoint 'egress/rules/bulk' -Body @{ rules = $rules.ToArray() }
+        if ($result.skipped) { Write-Verbose "$($result.skipped) rule(s) already existed" }
+        foreach ($r in $result.rules) { $r }
+    }
+}
+
+function Remove-NfvEgressRule {
+    <#
+    .SYNOPSIS
+        Deletes egress allowlist rules by id (admin role).
+    .EXAMPLE
+        Get-NfvEgressRule | Where-Object pattern -eq 'pastebin.com' | Remove-NfvEgressRule
+    #>
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
+    param([Parameter(Mandatory, ValueFromPipelineByPropertyName)][int]$Id)
+    process {
+        if ($PSCmdlet.ShouldProcess("egress rule $Id", 'Delete')) { Invoke-NfvJson -Method DELETE -Endpoint "egress/rules/$Id" }
+    }
+}
+
+function Get-NfvEgressCategory {
+    <#
+    .SYNOPSIS
+        Lists your destination category entries, or the built-in catalogue with -Builtin.
+    .EXAMPLE
+        Get-NfvEgressCategory | Format-Table name, pattern, description
+    .EXAMPLE
+        Get-NfvEgressCategory -Builtin | Where-Object name -eq file-sharing
+    #>
+    [CmdletBinding()]
+    param([switch]$Builtin)
+    $cats = Invoke-NfvJson -Endpoint 'egress/categories'
+    if (-not $Builtin) { foreach ($c in $cats.custom) { $c }; return }
+    foreach ($p in $cats.builtin.PSObject.Properties) {
+        [pscustomobject]@{ PSTypeName = 'NetflowViz.EgressCategory'; name = $p.Name; patterns = @($p.Value) }
+    }
+}
+
+function Add-NfvEgressCategory {
+    <#
+    .SYNOPSIS
+        Adds destination category entries (they beat the built-in catalogue); pipeline input is sent in one request.
+    .DESCRIPTION
+        Pattern: example.com (domain and subdomains), *.example.com (subdomains only) or an IP / CIDR.
+        Entries that already exist are skipped.
+    .EXAMPLE
+        Add-NfvEgressCategory -Name business-partners -Pattern logistics-partner.example
+    .EXAMPLE
+        Import-Csv .\webfilter-blocklist.csv | Add-NfvEgressCategory    # columns name, pattern, description
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)][Alias('category')][string]$Name,
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)][string]$Pattern,
+        [Parameter(ValueFromPipelineByPropertyName)][string]$Description
+    )
+    begin { $entries = New-Object System.Collections.Generic.List[object] }
+    process {
+        $entry = [ordered]@{ name = $Name; pattern = $Pattern }
+        if ($Description) { $entry['description'] = $Description }
+        $entries.Add($entry)
+    }
+    end {
+        if ($entries.Count -eq 0) { return }
+        if (-not $PSCmdlet.ShouldProcess("$($entries.Count) category entries", 'Add')) { return }
+        Invoke-NfvJson -Method POST -Endpoint 'egress/categories/bulk' -Body @{ categories = $entries.ToArray() }
+    }
+}
+
+function Remove-NfvEgressCategory {
+    <#
+    .SYNOPSIS
+        Deletes your category entries by id (admin role).
+    .EXAMPLE
+        Get-NfvEgressCategory | Where-Object name -eq test | Remove-NfvEgressCategory
+    #>
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
+    param([Parameter(Mandatory, ValueFromPipelineByPropertyName)][int]$Id)
+    process {
+        if ($PSCmdlet.ShouldProcess("category entry $Id", 'Delete')) { Invoke-NfvJson -Method DELETE -Endpoint "egress/categories/$Id" }
+    }
+}
+
+function Import-NfvDnsLog {
+    <#
+    .SYNOPSIS
+        Imports DNS evidence (IP -> name) so egress flows that carry only an IP get a name.
+    .DESCRIPTION
+        POST /api/v1/egress/dns/import. CSV / JSON / NDJSON with a name column (fqdn, name, query) and an
+        IP column (ip, answer, address), or text lines 'name ip' and dnsmasq 'reply name is ip' logs.
+    .EXAMPLE
+        Import-NfvDnsLog .\dns-answers.csv
+    .EXAMPLE
+        Get-DnsServerResourceRecord -ZoneName corp.example -RRType A |
+            ForEach-Object { "$($_.HostName).corp.example $($_.RecordData.IPv4Address)" } | Set-Content dns.txt
+        Import-NfvDnsLog .\dns.txt
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([Parameter(Mandatory, Position = 0, ValueFromPipelineByPropertyName)][Alias('PSPath')][string[]]$Path)
+    process {
+        foreach ($file in (Resolve-NfvInputFile -Cmdlet $PSCmdlet -LiteralPath $Path)) {
+            if (-not $PSCmdlet.ShouldProcess($file, 'Import DNS names')) { continue }
+            $response = Invoke-NfvRequest -Method POST -Endpoint 'egress/dns/import' -InFile $file -ContentType 'text/plain'
+            $result = (Get-NfvResponseText $response) | ConvertFrom-Json
+            $result | Add-Member -NotePropertyName path -NotePropertyValue $file
+            $result
+        }
+    }
+}
+
+function Export-NfvEgressRule {
+    <#
+    .SYNOPSIS
+        Exports the egress allowlist as FQDN-based firewall / proxy configuration.
+    .DESCRIPTION
+        Formats: azure (Azure Firewall policy rule collection group), paloalto, fortigate, squid, csv, json.
+        category:<name> rules are expanded to the category's domains. With -Path the result is written to
+        the file; without it csv comes back as objects, json / azure as objects, the rest as text.
+    .EXAMPLE
+        Export-NfvEgressRule -Format azure -Path .\egress-rcg.json
+    .EXAMPLE
+        Export-NfvEgressRule -Format squid | Set-Content \\proxy01\squid\conf.d\allowlist.conf
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Position = 0)][ValidateSet('json', 'csv', 'azure', 'paloalto', 'fortigate', 'squid')][string]$Format = 'json',
+        [string]$Path,
+        [switch]$ExcludeDeny,
+        [switch]$Force
+    )
+    $query = [ordered]@{ format = $Format; include_deny = (-not $ExcludeDeny).ToString().ToLowerInvariant() }
+    $kind = if ($Format -in @('json', 'azure')) { 'json' } elseif ($Format -eq 'csv') { 'csv' } else { 'text' }
+    Export-NfvDocument -Cmdlet $PSCmdlet -Endpoint 'egress/export' -Query $query -Path $Path -Force:$Force -Kind $kind
+}
+
 function Export-NfvDocument {
     # Writes the response to -Path, or returns objects (json / csv) or text.
     param($Cmdlet, [string]$Endpoint, [System.Collections.IDictionary]$Query, [string]$Path, [switch]$Force, [string]$Kind)
@@ -760,5 +1044,8 @@ Export-ModuleMember -Function @(
     'Connect-NetflowViz', 'Disconnect-NetflowViz', 'Get-NfvConnection', 'Invoke-NfvApi',
     'Import-NfvFlow', 'Export-NfvFlow', 'Get-NfvImport',
     'Import-NfvServer', 'Export-NfvServer',
-    'Import-NfvRuleset', 'Export-NfvFirewallRule', 'Export-NfvMigrationPlan', 'Export-NfvRuleAnalysis'
+    'Import-NfvRuleset', 'Export-NfvFirewallRule', 'Export-NfvMigrationPlan', 'Export-NfvRuleAnalysis',
+    'Get-NfvEgressDestination', 'Get-NfvEgressRange', 'Add-NfvEgressRange', 'Remove-NfvEgressRange',
+    'Get-NfvEgressRule', 'Add-NfvEgressRule', 'Remove-NfvEgressRule', 'Get-NfvEgressCategory', 'Add-NfvEgressCategory',
+    'Remove-NfvEgressCategory', 'Import-NfvDnsLog', 'Export-NfvEgressRule'
 )

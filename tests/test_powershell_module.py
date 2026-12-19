@@ -189,3 +189,46 @@ Assert ($msg -match 'HTTP 401') "401 expected: $msg"
         tmp_path,
     )
     assert out.strip().endswith("ok")
+
+
+def test_egress_cmdlets(server_url, tmp_path, client):
+    r = client.post("/api/v1/flows/import", json={"source": "fw", "flows": [
+        {"src_ip": "10.0.0.5", "dst_ip": "140.82.112.6", "dst_port": 443, "dst_fqdn": "api.github.com",
+         "src_app": "ci", "timestamp": "2026-12-10T10:00:00Z"},
+        {"src_ip": "10.0.0.5", "dst_ip": "52.1.1.9", "dst_port": 443, "dst_fqdn": "www.dropbox.com",
+         "src_app": "ci", "timestamp": "2026-12-10T10:00:00Z"},
+        {"src_ip": "10.0.0.5", "dst_ip": "145.40.12.10", "dst_port": 22, "src_app": "ci",
+         "timestamp": "2026-12-10T10:00:00Z"},
+    ]})
+    assert r.status_code == 200
+    (tmp_path / "dns.txt").write_text("sftp.partner.example 145.40.12.10\n")
+    out = run_ps(
+        f"Connect-NetflowViz -Uri '{server_url}' | Out-Null\n"
+        "Add-NfvEgressRange -Name partner -Cidr 145.40.12.0/24 -Kind managed | Out-Null\n"
+        "'ranges=' + (Get-NfvEgressRange).Count\n"
+        "'dns=' + (Import-NfvDnsLog .\\dns.txt).pairs\n"
+        "[pscustomobject]@{ name = 'partners'; pattern = 'partner.example' } | Add-NfvEgressCategory | Out-Null\n"
+        "'custom=' + (Get-NfvEgressCategory | Select-Object -First 1).name\n"
+        "'builtin=' + [bool](Get-NfvEgressCategory -Builtin | Where-Object name -eq 'file-sharing')\n"
+        "$d = Get-NfvEgressDestination\n"
+        "'dest=' + (($d | Sort-Object destination | ForEach-Object { \"$($_.destination)/$($_.category)/$($_.scope)\" }) -join ',')\n"
+        "Get-NfvEgressDestination -Category code-repository | Add-NfvEgressRule | Out-Null\n"
+        "Add-NfvEgressRule -Pattern category:file-sharing -Action deny | Out-Null\n"
+        "Add-NfvEgressRule -Pattern category:partners -Application ci -Ports 22 -Scope partner | Out-Null\n"
+        "'status=' + ((Get-NfvEgressDestination | Sort-Object destination | ForEach-Object status) -join ',')\n"
+        "'unapproved=' + @(Get-NfvEgressDestination -Status unapproved).Count\n"
+        "'by_category=' + (Get-NfvEgressDestination -Summary).by_category.Count\n"
+        "'rules=' + (Get-NfvEgressRule).Count\n"
+        "Export-NfvEgressRule -Format azure -Path .\\rcg.json | Out-Null\n"
+        "'azure=' + ((Get-Content .\\rcg.json -Raw | ConvertFrom-Json).properties.ruleCollections.Count)\n"
+        "'squid=' + [bool]((Export-NfvEgressRule -Format squid) -match 'dstdomain .*\\.dropbox\\.com')\n"
+        "'csv=' + @(Export-NfvEgressRule -Format csv).Count\n"
+        "Get-NfvEgressRule | Where-Object action -eq deny | Remove-NfvEgressRule -Confirm:$false\n"
+        "'after=' + (Get-NfvEgressRule).Count\n",
+        tmp_path,
+    )
+    assert "ranges=1" in out and "dns=1" in out and "custom=partners" in out and "builtin=True" in out
+    assert ("dest=api.github.com/code-repository/internet,sftp.partner.example/partners/partner,"
+            "www.dropbox.com/file-sharing/internet") in out
+    assert "status=allowed,allowed,denied" in out and "unapproved=0" in out and "by_category=3" in out
+    assert "rules=3" in out and "azure=3" in out and "squid=True" in out and "csv=3" in out and "after=2" in out
