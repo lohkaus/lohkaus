@@ -30,6 +30,7 @@ Netflow Visualizer shows the network flows between applications in an existing e
 * **Internet egress by FQDN** ([API](docs/API.md#internet-egress-fqdn), UI "Internet egress", can be turned off with `NETFLOWVIZ_EGRESS_ENABLED=0`). Admins define the organisation's own address space (`internal` ranges; private addresses always count as internal) and `managed` ranges (partner, cloud or own public networks that should get the same treatment). Every connection leaving them is shown by destination **name**: from TLS SNI / HTTP Host / proxy / URL fields in the logs (`dst_fqdn`, `url`, also FQDN-only records without an IP), or from DNS evidence for flows that only have an IP. CDN addresses shared by many names are listed, never guessed. Every destination gets a **category** (a built-in list of well-known services such as Microsoft 365, OS updates, package registries, file sharing or paste sites, plus your own entries, which win) that you can filter on and use in allowlist rules (`category:file-sharing`). Each application's destinations are checked against an allowlist (`host`, `*.domain`, IP / CIDR, ports, scope, allow or deny) with new, unnamed, non-web-port and firewall-blocked destinations flagged; one click approves a destination. The allowlist exports as Azure Firewall application / network rules, Palo Alto URL categories and FQDN objects, FortiGate FQDN addresses or a Squid allowlist.
 
   ![Internet egress view](docs/screenshots/egress.png)
+* **PowerShell module** ([powershell/](powershell/README.md)) for Windows PowerShell 5.1 and PowerShell 7+: import flows and server lists from files or from any objects in the pipeline, import firewall rulesets, and export flows, the inventory, firewall rules, migration plans and rule analysis findings to files or as objects.
 * **Syslog exporters** ([exporters/](exporters/README.md)) are standard-library Python only. They parse Palo Alto, FortiGate, Cisco ASA/FTD, Check Point, Juniper SRX, VMware NSX distributed firewall (`dfwpktlogs`), Azure Firewall diagnostic logs, Squid proxy access logs, pfSense/OPNsense, iptables/nftables (also Cumulus Linux ACL `LOG` lines), CEF/LEEF and generic key=value logs. Destination host names (SNI / HTTP Host, FortiGate `hostname`, PAN-OS URL logs, Azure Firewall application rules, Squid, CEF `dhost` / `request`, key=value `sni` / `http_host` / `url`) are passed on as `dst_fqdn` for the egress view. Output is canonical files, or batches pushed to the API, with resume state for cron runs or a follow mode.
 
 ## Quick start
@@ -48,6 +49,16 @@ netflowviz import-servers servers.csv          # name, ip, server_type, environm
 # or over HTTP
 curl -F file=@flows.csv "http://localhost:8000/api/v1/flows/import/file?source=fw-dc1"
 curl -F file=@servers.csv http://localhost:8000/api/v1/servers/import
+```
+
+Or from PowerShell (Windows PowerShell 5.1 or PowerShell 7+, see [powershell/README.md](powershell/README.md)):
+
+```powershell
+Import-Module ./powershell/NetflowViz
+Connect-NetflowViz http://localhost:8000
+Import-NfvFlow -Path flows.csv -Source fw-dc1 -SourceKind paloalto
+Import-NfvServer -Path servers.csv
+Export-NfvFlow -Path backup.ndjson
 ```
 
 Export from syslog servers (see [exporters/README.md](exporters/README.md)):
@@ -226,6 +237,7 @@ Every response sets `Content-Security-Policy` (same-origin scripts only, no inli
 | `netflowviz/analysis/` | Subnet optimizer, AI refinement (Claude / OpenAI-compatible), firewall rule generation |
 | `netflowviz/static/` | Web UI (plain ES modules, Cytoscape.js bundled, no build step) |
 | `exporters/` | Standalone syslog exporters |
+| `powershell/` | `NetflowViz` PowerShell module for importing and exporting data |
 | `tests/` | pytest suite, including Playwright UI smoke tests in `tests/e2e/` |
 
 ## Development

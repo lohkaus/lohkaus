@@ -98,6 +98,8 @@ jobs:
           ! grep -q "build: \." dist/docker-compose.yml
           cp deploy/compose/.env.example dist/env.example
           (cd exporters && ./build_pyz.sh) && cp exporters/dist/syslog-exporter.pyz dist/
+          sed -i "s/ModuleVersion        = '[^']*'/ModuleVersion        = '${VERSION%%-*}'/" powershell/NetflowViz/NetflowViz.psd1
+          (cd powershell && zip -qr "../dist/NetflowViz-${VERSION}.zip" NetflowViz)
           (cd dist && sha256sum * > SHA256SUMS)
           cat > release-notes.md <<EOF2
           ## Netflow Visualizer ${VERSION}
@@ -118,6 +120,9 @@ jobs:
 
           ### Syslog exporter
           \`syslog-exporter.pyz\`: a single-file zipapp, Python 3.9+, standard library only. Run \`python3 syslog-exporter.pyz --help\`.
+
+          ### PowerShell module
+          \`NetflowViz-${VERSION}.zip\`: import and export data from Windows PowerShell 5.1 or PowerShell 7+. Unzip into a folder in \`\$env:PSModulePath\`, then \`Import-Module NetflowViz\`.
           EOF2
       - name: Publish GitHub release
         env:
