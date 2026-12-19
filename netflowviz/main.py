@@ -69,6 +69,8 @@ def create_app(database_url: str | None = None) -> FastAPI:
     app.include_router(migration_router)  # /api/v1/recommendations/{id}/migration-plan[.md|.csv]
     from .api.rule_analysis import router as rule_analysis_router
     app.include_router(rule_analysis_router)  # /api/v1/rulesets (existing ruleset analysis, issue #6)
+    from .api.plans import router as plans_router
+    app.include_router(plans_router)  # /api/v1/plans (user-driven re-subnetting)
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR, check_dir=False), name="static")
 

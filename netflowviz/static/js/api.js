@@ -83,6 +83,7 @@ export const api = {
   get: (p, query, o = {}) => request('GET', p, { ...o, query }),
   post: (p, json, query) => request('POST', p, { json, query }),
   patch: (p, json) => request('PATCH', p, { json }),
+  put: (p, json) => request('PUT', p, { json }),
   del: (p, query) => request('DELETE', p, { query }),
   upload: (p, file, query) => {
     const fd = new FormData();

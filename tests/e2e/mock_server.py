@@ -929,7 +929,103 @@ def create_app() -> FastAPI:
         return PlainTextResponse(_migration().render_csv(_plan(rid)), media_type="text/csv")
 
     _add_ruleset_routes(app, st, V)
+    _add_plan_routes(app, st, V)
     return app
+
+
+def _add_plan_routes(app: FastAPI, st: Store, V: str) -> None:
+    """/api/v1/plans: in-memory, using the real (pure) plan evaluator over the mock endpoint graph."""
+    from netflowviz.analysis import firewall
+    from netflowviz.analysis.plans import PlanError, compare, seed_plan
+
+    plans: list[dict[str, Any]] = []
+
+    def graph():
+        return st.graph(level="endpoint", action="allow")
+
+    def pols():
+        return [p for p in st.policies if p.get("enabled", True)]
+
+    def rec_result(rid):
+        r = next((x for x in st.recs if x["id"] == rid), None) if rid else None
+        return r
+
+    def _plan(pid):
+        p = next((x for x in plans if x["id"] == pid), None)
+        if p is None:
+            raise HTTPException(404, f"plan {pid} not found")
+        return p
+
+    def run(plan, rid):
+        r = rec_result(rid)
+        try:
+            out = compare(graph(), pols(), plan, r["result"] if r else None)
+        except PlanError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        out["recommendation"] = {"id": r["id"], "name": r["name"]} if r else None
+        for label in ("current", "recommendation"):
+            if out["layouts"].get(label):
+                out["layouts"][label].pop("firewall_rules", None)
+        return out
+
+    @app.get(V + "/plans")
+    def plan_list():
+        return [{"id": p["id"], "name": p["name"], "recommendation_id": p["recommendation_id"], "seed": p["seed"],
+                 "subnet_count": len(p["subnets"]), "assignment_count": len(p["assignments"]),
+                 "created_by": None, "updated_at": p["updated_at"]} for p in sorted(plans, key=lambda x: -x["id"])]
+
+    @app.post(V + "/plans", status_code=201)
+    async def plan_create(request: Request):
+        body = await request.json()
+        seed = body.get("seed") or "current"
+        r = rec_result(body.get("recommendation_id"))
+        if seed == "recommendation" and not r:
+            raise HTTPException(422, "seed 'recommendation' needs recommendation_id")
+        seeded = seed_plan(graph(), seed, r["result"] if r else None)
+        now = datetime.now(timezone.utc).isoformat()
+        p = {"id": max([x["id"] for x in plans] + [0]) + 1, "name": body.get("name") or "my plan", "description": None,
+             "base_cidr": body.get("base_cidr") or "10.0.0.0/16", "recommendation_id": body.get("recommendation_id"),
+             "seed": seed, "subnets": seeded["subnets"], "assignments": seeded["assignments"], "created_by": None,
+             "created_at": now, "updated_at": now}
+        plans.append(p)
+        return p
+
+    @app.post(V + "/plans/compare")
+    async def plan_compare_unsaved(request: Request):
+        body = await request.json()
+        plan = {"base_cidr": "10.0.0.0/16", "subnets": [], "assignments": {}, **(body.get("plan") or {})}
+        return run(plan, body.get("recommendation_id") or plan.get("recommendation_id"))
+
+    @app.get(V + "/plans/{pid}")
+    def plan_get(pid: int):
+        return _plan(pid)
+
+    @app.put(V + "/plans/{pid}")
+    async def plan_put(pid: int, request: Request):
+        p = _plan(pid)
+        body = await request.json()
+        merged = {**p, **{k: v for k, v in body.items() if k in ("name", "description", "base_cidr", "recommendation_id", "subnets", "assignments")}}
+        run(merged, None)  # validate
+        p.update(merged, updated_at=datetime.now(timezone.utc).isoformat())
+        return p
+
+    @app.delete(V + "/plans/{pid}", status_code=204)
+    def plan_delete(pid: int):
+        _plan(pid)
+        plans[:] = [x for x in plans if x["id"] != pid]
+        return Response(status_code=204)
+
+    @app.get(V + "/plans/{pid}/compare")
+    def plan_compare(pid: int, recommendation_id: int | None = None):
+        p = _plan(pid)
+        return run(p, recommendation_id or p["recommendation_id"])
+
+    @app.get(V + "/plans/{pid}/firewall-rules")
+    def plan_rules(pid: int, format: str = "json"):
+        rules = run(_plan(pid), None)["layouts"]["plan"]["firewall_rules"]
+        if format == "json":
+            return JSONResponse(rules)
+        return PlainTextResponse(firewall.render(rules, format))
 
 
 def _add_ruleset_routes(app: FastAPI, st: Store, V: str) -> None:

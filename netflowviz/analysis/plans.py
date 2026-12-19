@@ -1,0 +1,633 @@
+"""User-driven re-subnetting: evaluate subnet layouts and compare them (pure core, no DB access).
+
+A *subnet plan* is a layout the user designs by hand::
+
+    {"name": "...", "base_cidr": "10.0.0.0/16",
+     "subnets": [{"name": "web", "cidr": "10.20.0.0/24" | None, "zone": "dmz" | None, "description": ...}],
+     "assignments": {"app:<application>": "web", "ip:<address>": "web"}}
+
+Assignments are keyed like graph node ids. An ``ip:`` key wins over the ``app:`` key of the
+endpoint's application. Endpoints without an assignment keep their current subnet (so a plan
+can be a handful of moves on top of today's addressing, or a complete new design). Plan subnets
+without a CIDR get one from ``base_cidr`` that overlaps neither another plan subnet nor any
+current subnet.
+
+Every layout (current, a recommendation, a plan) is evaluated the same way on the
+*endpoint-level* flow graph, so the numbers are directly comparable: connections inside vs
+across subnets, the allow rules the layout needs (``firewall.build_rules``), subnet-to-subnet
+links for drawing, and the segmentation requirements the layout breaks.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import math
+from collections import Counter, defaultdict
+from typing import Any, Iterable
+
+from . import firewall
+from .optimizer import DEFAULT_ZONE, EXTERNAL_ZONE, RESERVED_ADDRESSES, Problem, _port, _proto
+
+LAYOUTS = ("current", "recommendation", "plan")
+UNLIMITED = 10**9
+MAX_PAIRS = 500
+MAX_LINK_SERVICES = 10
+
+
+class PlanError(ValueError):
+    """Invalid plan input."""
+
+
+# --------------------------------------------------------------------------- endpoint index
+
+
+def endpoint_index(graph: dict) -> dict[str, dict[str, Any]]:
+    """Internal (non-external) endpoints of an endpoint-level graph, keyed by IP."""
+    out: dict[str, dict[str, Any]] = {}
+    for n in graph.get("nodes", []):
+        if n.get("type") in ("external", "group"):
+            continue
+        ip = n.get("ip") or (n.get("ips") or [None])[0]
+        if not ip:
+            continue
+        app = n.get("application")
+        out[str(ip)] = {
+            "ip": str(ip),
+            "node": str(n["id"]),
+            "key": f"app:{app}" if app else f"ip:{ip}",
+            "application": app,
+            "label": str(n.get("label") or ip),
+            "zone": n.get("zone"),
+            "environment": n.get("environment"),
+            "subnet": n.get("subnet"),
+        }
+    return out
+
+
+def _host_name(ip: str) -> str:
+    return f"host-{ip}"
+
+
+def _host_cidr(ip: str) -> str:
+    addr = ipaddress.ip_address(ip)
+    return f"{addr}/{addr.max_prefixlen}"
+
+
+def _net(cidr: str | None) -> ipaddress._BaseNetwork | None:
+    if not cidr:
+        return None
+    try:
+        return ipaddress.ip_network(str(cidr), strict=False)
+    except ValueError:
+        return None
+
+
+# --------------------------------------------------------------------------- layouts
+
+
+class Layout:
+    """ip -> subnet name, subnet name -> CIDR, and how each subnet came about."""
+
+    def __init__(self, label: str):
+        self.label = label
+        self.subnet_of: dict[str, str] = {}
+        self.cidrs: dict[str, str | None] = {}
+        self.kind: dict[str, str] = {}  # current | proposed | planned | host
+        self.meta: dict[str, dict[str, Any]] = {}
+        self.warnings: list[str] = []
+
+    def put(self, ip: str, name: str, cidr: str | None, kind: str) -> None:
+        self.subnet_of[ip] = name
+        self.cidrs.setdefault(name, cidr)
+        self.kind.setdefault(name, kind)
+
+    def keep_current(self, ep: dict[str, Any]) -> None:
+        sn = ep.get("subnet")
+        if sn:
+            self.put(ep["ip"], str(sn), str(sn), "current")
+        else:
+            self.put(ep["ip"], _host_name(ep["ip"]), _host_cidr(ep["ip"]), "host")
+
+
+def current_layout(index: dict[str, dict[str, Any]]) -> Layout:
+    lay = Layout("current")
+    for ip in sorted(index):
+        lay.keep_current(index[ip])
+    missing = sum(1 for ep in index.values() if not ep.get("subnet"))
+    if missing:
+        lay.warnings.append(f"{missing} endpoint(s) have no current subnet; each counts as its own /32 host subnet")
+    return lay
+
+
+def recommendation_layout(index: dict[str, dict[str, Any]], result: dict[str, Any]) -> Layout:
+    """Layout of a recommendation ``result``: subnet endpoints first, then app/ip assignments."""
+    lay = Layout("recommendation")
+    by_ip: dict[str, str] = {}
+    cidr_of: dict[str, str | None] = {}
+    for s in result.get("subnets") or []:
+        cidr_of[s["name"]] = s.get("cidr")
+        lay.meta[s["name"]] = {"zone": s.get("zone"), "environment": s.get("environment")}
+        for ip in s.get("endpoints") or []:
+            by_ip.setdefault(str(ip), s["name"])
+    assignments = result.get("assignments") or {}
+    unplaced = 0
+    for ip in sorted(index):
+        ep = index[ip]
+        name = by_ip.get(ip) or assignments.get(ip) or (assignments.get(ep["application"]) if ep["application"] else None)
+        if name and name in cidr_of:
+            lay.put(ip, name, cidr_of[name], "proposed")
+        else:
+            unplaced += 1
+            lay.keep_current(ep)
+    if unplaced:
+        lay.warnings.append(
+            f"{unplaced} endpoint(s) are not in the recommendation (seen after it ran); they keep their current subnet"
+        )
+    return lay
+
+
+def _required_prefix(count: int, base: ipaddress._BaseNetwork, headroom: float, min_prefix: int) -> int:
+    maxlen = base.max_prefixlen
+    if base.version == 6:
+        return min(64, maxlen) if base.prefixlen <= 64 else maxlen
+    need = math.ceil(max(count, 1) * (1 + max(headroom, 0.0))) + RESERVED_ADDRESSES
+    bits = max(0, math.ceil(math.log2(need)))
+    return max(base.prefixlen, min(maxlen - bits, min(int(min_prefix), maxlen)))
+
+
+def _allocate(base: ipaddress._BaseNetwork, prefix: int, taken: list[ipaddress._BaseNetwork]):
+    """First aligned /prefix block in ``base`` that overlaps nothing in ``taken`` (or None)."""
+    size = 1 << (base.max_prefixlen - prefix)
+    start, end = int(base.network_address), int(base.broadcast_address)
+    same = [t for t in taken if t.version == base.version]
+    addr = start
+    while addr + size - 1 <= end:
+        cand = ipaddress.ip_network((addr, prefix))
+        hit = next((t for t in same if cand.overlaps(t)), None)
+        if hit is None:
+            return cand
+        # jump past the blocking network, re-aligned to the block size
+        nxt = int(hit.broadcast_address) + 1
+        addr = max(addr + size, (nxt + size - 1) // size * size)
+    return None
+
+
+def plan_layout(
+    index: dict[str, dict[str, Any]],
+    plan: dict[str, Any],
+    *,
+    headroom: float = 0.5,
+    min_prefix: int = 28,
+) -> Layout:
+    """Layout of a user plan (unassigned endpoints keep their current subnet)."""
+    lay = Layout("plan")
+    subnets = plan.get("subnets") or []
+    defined: dict[str, dict[str, Any]] = {}
+    for s in subnets:
+        name = str(s.get("name") or "").strip()
+        if not name:
+            raise PlanError("every plan subnet needs a name")
+        if name in defined:
+            raise PlanError(f"duplicate subnet name {name!r}")
+        if s.get("cidr") and _net(s["cidr"]) is None:
+            raise PlanError(f"subnet {name!r}: invalid CIDR {s['cidr']!r}")
+        defined[name] = s
+    assignments = {str(k): str(v) for k, v in (plan.get("assignments") or {}).items() if v}
+    unknown = sorted({v for v in assignments.values() if v not in defined})
+    if unknown:
+        raise PlanError(f"assignments reference undefined subnet(s): {', '.join(unknown[:5])}")
+
+    members: dict[str, list[str]] = defaultdict(list)
+    for ip in sorted(index):
+        ep = index[ip]
+        target = assignments.get(f"ip:{ip}") or assignments.get(ep["key"])
+        if target:
+            members[target].append(ip)
+        else:
+            lay.keep_current(ep)
+
+    # CIDRs: user-given first, then allocate the rest from base_cidr around everything in use
+    base = _net(plan.get("base_cidr") or "10.0.0.0/16")
+    if base is None:
+        raise PlanError(f"invalid base_cidr {plan.get('base_cidr')!r}")
+    taken: list[ipaddress._BaseNetwork] = []
+    for ep in index.values():
+        n = _net(ep.get("subnet"))
+        if n is not None and n not in taken:
+            taken.append(n)
+    cidrs: dict[str, str | None] = {}
+    for name, s in defined.items():
+        n = _net(s.get("cidr"))
+        if n is not None:
+            cidrs[name] = str(n)
+            taken.append(n)
+    todo = sorted(
+        (name for name in defined if name not in cidrs and members.get(name)),
+        key=lambda nm: (str(defined[nm].get("zone") or ""), -len(members[nm]), nm),
+    )
+    for name in todo:
+        prefix = _required_prefix(len(members[name]), base, headroom, min_prefix)
+        n = _allocate(base, prefix, taken)
+        if n is None:
+            cidrs[name] = None
+            lay.warnings.append(f"no free /{prefix} left in {base} for subnet {name!r}; set its CIDR by hand")
+        else:
+            cidrs[name] = str(n)
+            taken.append(n)
+
+    for name, s in defined.items():
+        lay.meta[name] = {"zone": s.get("zone"), "environment": s.get("environment"),
+                          "description": s.get("description"), "auto_cidr": not s.get("cidr")}
+        for ip in members.get(name, []):
+            lay.put(ip, name, cidrs.get(name), "planned")
+        if name not in lay.cidrs:  # defined but empty: still listed so the editor can show it
+            lay.cidrs[name] = cidrs.get(name)
+            lay.kind[name] = "planned"
+    return lay
+
+
+# --------------------------------------------------------------------------- evaluation
+
+
+def _policy_problem(policies: Iterable[Any]) -> Problem:
+    """Parsed policies only (the optimizer's parser), with no capacity limit unless a policy sets one."""
+    return Problem({"nodes": [], "edges": []}, list(policies or []), {"max_hosts_per_subnet": UNLIMITED})
+
+
+def _zone(ep: dict[str, Any] | None) -> str:
+    if ep is None:
+        return EXTERNAL_ZONE
+    return str(ep.get("zone") or DEFAULT_ZONE)
+
+
+def _violations(lay: Layout, index: dict[str, dict[str, Any]], prob: Problem) -> list[dict[str, Any]]:
+    members: dict[str, list[str]] = defaultdict(list)
+    for ip, sn in lay.subnet_of.items():
+        if lay.kind.get(sn) != "host":
+            members[sn].append(ip)
+    out: list[dict[str, Any]] = []
+    for sn in sorted(members):
+        ips = members[sn]
+        parts: dict[str, set[str]] = defaultdict(set)
+        apps: set[str] = set()
+        for ip in ips:
+            ep = index[ip]
+            env = str(ep["environment"]) if ep.get("environment") else None
+            parts[prob.partition_of(_zone(ep), env)].add(ep["application"] or ep["label"])
+            if ep["application"]:
+                apps.add(str(ep["application"]))
+        if len(parts) > 1:
+            desc = "; ".join(
+                f"{k.replace('*other*', 'other env').replace('*shared*', 'non-isolated zones').replace('|', ' / ')}: "
+                f"{', '.join(sorted(v)[:4])}"
+                for k, v in sorted(parts.items())
+            )
+            out.append({"policy": "segmentation", "kind": "mixed_partition", "subnet": sn,
+                        "detail": f"{sn} mixes segments that must be isolated ({desc})"})
+        for idx, group in prob.separate:
+            shared = sorted(apps & set(group))
+            if len(shared) >= 2:
+                out.append({"policy": prob.policy_names[idx], "kind": "separate", "subnet": sn,
+                            "detail": f"{', '.join(shared)} share {sn}"})
+        for app, pname in sorted(prob.isolate.items()):
+            if app in apps and len(apps) > 1:
+                out.append({"policy": pname, "kind": "isolate_application", "subnet": sn,
+                            "detail": f"{app} shares {sn} with {', '.join(sorted(apps - {app})[:4])}"})
+        if prob.capacity < UNLIMITED and len(ips) > prob.capacity:
+            out.append({"policy": "max_hosts", "kind": "max_hosts", "subnet": sn,
+                        "detail": f"{sn} has {len(ips)} endpoints, more than the limit of {prob.capacity}"})
+    app_subnets: dict[str, set[str]] = defaultdict(set)
+    for ip, sn in lay.subnet_of.items():
+        if index[ip]["application"]:
+            app_subnets[str(index[ip]["application"])].add(sn)
+    for idx, group in prob.together:
+        used = set().union(*(app_subnets.get(a, set()) for a in group))
+        if len(used) > 1:
+            out.append({"policy": prob.policy_names[idx], "kind": "together", "subnet": None,
+                        "detail": f"{', '.join(group)} must share one subnet but use {len(used)}: "
+                                  f"{', '.join(sorted(used)[:4])}{' ...' if len(used) > 4 else ''}"})
+    return out
+
+
+def _cidr_warnings(lay: Layout, counts: Counter) -> list[str]:
+    out: list[str] = []
+    nets = [(name, _net(c)) for name, c in sorted(lay.cidrs.items()) if c and lay.kind.get(name) != "host"]
+    nets = [(n, x) for n, x in nets if x is not None]
+    for i, (a, na) in enumerate(nets):
+        for b, nb in nets[i + 1:]:
+            if "planned" not in (lay.kind.get(a), lay.kind.get(b)):
+                continue  # overlaps between today's subnets are a fact of the data, not of the plan
+            if na.version == nb.version and na.overlaps(nb) and na != nb:
+                out.append(f"{a} ({na}) overlaps {b} ({nb})")
+        if lay.kind.get(a) == "planned" and counts.get(a):
+            usable = na.num_addresses - (RESERVED_ADDRESSES if na.version == 4 and na.prefixlen < 31 else 0)
+            if counts[a] > usable:
+                out.append(f"{a} ({na}) has {usable} usable addresses for {counts[a]} endpoints")
+    return out
+
+
+def evaluate(
+    graph: dict,
+    index: dict[str, dict[str, Any]],
+    lay: Layout,
+    prob: Problem,
+    pair_acc: dict[tuple[str, str], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Metrics, subnets, links, firewall rules and violations of one layout.
+
+    ``pair_acc`` (optional) collects per application-pair crossing traffic for :func:`compare`.
+    """
+    nodes = {str(n["id"]): n for n in graph.get("nodes", [])}
+    ip_of = {ep["node"]: ip for ip, ep in index.items()}
+    intra = inter = external = 0.0
+    sub_intra: dict[str, float] = defaultdict(float)
+    sub_boundary: dict[str, float] = defaultdict(float)
+    links: dict[tuple[str, str], dict[str, Any]] = {}
+    fw: dict[tuple[str, str], dict[str, Any]] = {}
+    for e in graph.get("edges", []):
+        s, t = str(e["source"]), str(e["target"])
+        si, ti = ip_of.get(s), ip_of.get(t)
+        if si is None and ti is None:
+            continue
+        c = float(e.get("connections") or 0)
+        actions = e.get("actions")
+        allowed = (not actions) or ("allow" in actions)
+        sep, tep = index.get(si) if si else None, index.get(ti) if ti else None
+        sa = lay.subnet_of[si] if si else firewall.EXTERNAL
+        sb = lay.subnet_of[ti] if ti else firewall.EXTERNAL
+        if si is None or ti is None:
+            external += c
+        elif sa == sb:
+            intra += c
+            sub_intra[sa] += c
+        else:
+            inter += c
+        if sa != sb:
+            for x in (sa, sb):
+                if x != firewall.EXTERNAL:
+                    sub_boundary[x] += c
+            la, lb = _app_label(sep, nodes.get(s), s), _app_label(tep, nodes.get(t), t)
+            link = links.setdefault((sa, sb), {"connections": 0.0, "services": Counter(), "pairs": Counter()})
+            link["connections"] += c
+            link["pairs"][f"{la}->{lb}"] += c
+            denied = any(a == _zone(sep) and b == _zone(tep) for _n, a, b in prob.deny)
+            if allowed and not denied:
+                rec = fw.setdefault((sa, sb), {"services": Counter(), "pairs": set(), "ext": set()})
+                rec["pairs"].add(f"{la}->{lb}")
+                for x, ep, nid in ((si, sep, s), (ti, tep, t)):
+                    if x is None:
+                        n = nodes.get(nid, {})
+                        rec["ext"].add(str(n.get("ip") or n.get("label") or nid))
+            for sv in e.get("services") or []:
+                key = (_proto(sv.get("protocol")), _port(sv.get("port")))
+                link["services"][key] += float(sv.get("connections") or 0)
+                if allowed and not denied:
+                    fw[(sa, sb)]["services"][key] += float(sv.get("connections") or 0)
+            if not e.get("services") and allowed and not denied:
+                fw[(sa, sb)]["services"][("any", None)] += c
+        if pair_acc is not None and si and ti:
+            ka, kb = sep["key"], tep["key"]
+            p = pair_acc.setdefault((ka, kb), {"connections": 0.0, "services": Counter(), "layouts": {}})
+            if lay.label == "current":
+                p["connections"] += c
+                for sv in e.get("services") or []:
+                    p["services"][(_proto(sv.get("protocol")), _port(sv.get("port")))] += float(sv.get("connections") or 0)
+            pl = p["layouts"].setdefault(lay.label, {"crossing": 0.0, "subnets": Counter()})
+            if sa != sb:
+                pl["crossing"] += c
+                pl["subnets"][f"{sa} → {sb}"] += c
+
+    flows = [
+        {
+            "src_subnet": sa, "dst_subnet": sb,
+            "services": [{"protocol": p, "port": port, "connections": cc} for (p, port), cc in sorted(
+                rec["services"].items(), key=lambda kv: (kv[0][0], -1 if kv[0][1] is None else kv[0][1]))],
+            "applications": sorted(rec["pairs"]),
+            "external_addresses": sorted(rec["ext"]),
+        }
+        for (sa, sb), rec in sorted(fw.items())
+    ]
+    cidrs = {k: v for k, v in lay.cidrs.items() if v}
+    rules = firewall.build_rules(flows, cidrs)
+
+    counts: Counter = Counter(lay.subnet_of.values())
+    subnets = []
+    for name in sorted(lay.cidrs, key=lambda n: ({"planned": 0, "proposed": 0, "current": 1, "host": 2}[lay.kind[n]], n)):
+        ips = [ip for ip, sn in lay.subnet_of.items() if sn == name]
+        meta = lay.meta.get(name, {})
+        zones = Counter(_zone(index[ip]) for ip in ips)
+        envs = Counter(str(index[ip]["environment"]) for ip in ips if index[ip].get("environment"))
+        apps = sorted({index[ip]["application"] or index[ip]["label"] for ip in ips})
+        subnets.append({
+            "name": name,
+            "cidr": lay.cidrs.get(name),
+            "kind": lay.kind[name],
+            "zone": meta.get("zone") or (zones.most_common(1)[0][0] if zones else None),
+            "zones": sorted(zones),
+            "environment": meta.get("environment") or (envs.most_common(1)[0][0] if envs else None),
+            "environments": sorted(envs),
+            "applications": apps,
+            "endpoint_count": len(ips),
+            "intra_connections": int(round(sub_intra.get(name, 0.0))),
+            "boundary_connections": int(round(sub_boundary.get(name, 0.0))),
+            **({"auto_cidr": True} if meta.get("auto_cidr") else {}),
+        })
+
+    out_links = []
+    for (sa, sb), link in sorted(links.items(), key=lambda kv: -kv[1]["connections"]):
+        out_links.append({
+            "source": sa, "target": sb,
+            "connections": int(round(link["connections"])),
+            "services": [{"protocol": p, "port": port, "connections": int(round(cc))}
+                         for (p, port), cc in link["services"].most_common(MAX_LINK_SERVICES)],
+            "applications": [k for k, _ in link["pairs"].most_common(10)],
+        })
+
+    violations = _violations(lay, index, prob)
+    total = intra + inter
+    used = [s for s in subnets if s["endpoint_count"]]
+    return {
+        "label": lay.label,
+        "metrics": {
+            "total_connections": int(round(total)),
+            "intra_subnet_connections": int(round(intra)),
+            "inter_subnet_connections": int(round(inter)),
+            "crossing_ratio": round(inter / total, 4) if total else 0.0,
+            "external_connections": int(round(external)),
+            "subnet_count": sum(1 for s in used if s["kind"] != "host"),
+            "host_subnets": sum(1 for s in used if s["kind"] == "host"),
+            "firewall_rule_count": sum(1 for r in rules if r["action"] == "allow"),
+            "subnet_pairs": sum(1 for (a, b) in fw if a != firewall.EXTERNAL and b != firewall.EXTERNAL),
+            "violation_count": len(violations),
+            "endpoints_moved": None,
+        },
+        "subnets": subnets,
+        "links": out_links,
+        "firewall_rules": rules,
+        "violations": violations,
+        "warnings": lay.warnings + _cidr_warnings(lay, counts),
+    }
+
+
+def _app_label(ep: dict[str, Any] | None, node: dict[str, Any] | None, nid: str) -> str:
+    if ep is not None:
+        return str(ep["application"] or ep["label"])
+    return str((node or {}).get("label") or nid)
+
+
+# --------------------------------------------------------------------------- compare / seed
+
+
+def compare(
+    graph: dict,
+    policies: Iterable[Any],
+    plan: dict[str, Any] | None,
+    recommendation: dict[str, Any] | None = None,
+    *,
+    headroom: float = 0.5,
+    min_prefix: int = 28,
+) -> dict[str, Any]:
+    """Evaluate current / recommendation / plan on one endpoint-level graph.
+
+    Returns ``{"layouts": {label: evaluation | None}, "nodes": [...], "pairs": [...]}``.
+    ``nodes`` lists the movable items (applications, unmapped endpoints) with their subnets in
+    every layout; ``pairs`` lists application pairs whose traffic crosses a subnet boundary in at
+    least one layout.
+    """
+    index = endpoint_index(graph)
+    prob = _policy_problem(policies)
+    layouts: dict[str, Layout] = {"current": current_layout(index)}
+    rec_result = (recommendation or {}).get("result") if recommendation and "result" in recommendation else recommendation
+    if rec_result:
+        layouts["recommendation"] = recommendation_layout(index, rec_result)
+    if plan is not None:
+        layouts["plan"] = plan_layout(index, plan, headroom=headroom, min_prefix=min_prefix)
+
+    pair_acc: dict[tuple[str, str], dict[str, Any]] = {}
+    evals: dict[str, dict[str, Any] | None] = {k: None for k in LAYOUTS}
+    for label, lay in layouts.items():
+        evals[label] = evaluate(graph, index, lay, prob, pair_acc)
+    cur = layouts["current"].subnet_of
+    for label, lay in layouts.items():
+        evals[label]["metrics"]["endpoints_moved"] = sum(1 for ip, sn in lay.subnet_of.items() if sn != cur.get(ip))
+
+    # movable items
+    traffic: Counter = Counter()
+    for (ka, kb), p in pair_acc.items():
+        traffic[ka] += p["connections"]
+        if kb != ka:
+            traffic[kb] += p["connections"]
+    items: dict[str, dict[str, Any]] = {}
+    assignments = (plan or {}).get("assignments") or {}
+    for ip in sorted(index):
+        ep = index[ip]
+        it = items.setdefault(ep["key"], {
+            "key": ep["key"], "label": ep["application"] or ep["label"], "application": ep["application"],
+            "zones": Counter(), "environments": Counter(), "endpoint_count": 0, "ips": [],
+            "connections": int(round(traffic.get(ep["key"], 0.0))),
+            "assigned": assignments.get(ep["key"]), "overrides": {},
+            **{label: Counter() for label in layouts},
+        })
+        it["endpoint_count"] += 1
+        it["ips"].append(ip)
+        it["zones"][_zone(ep)] += 1
+        if ep.get("environment"):
+            it["environments"][str(ep["environment"])] += 1
+        for label, lay in layouts.items():
+            it[label][lay.subnet_of[ip]] += 1
+        if assignments.get(f"ip:{ip}"):
+            it["overrides"][ip] = assignments[f"ip:{ip}"]
+    nodes = []
+    for it in sorted(items.values(), key=lambda x: (-x["connections"], x["label"])):
+        row = {k: v for k, v in it.items() if k not in ("zones", "environments", *layouts)}
+        row["zone"] = it["zones"].most_common(1)[0][0] if it["zones"] else None
+        row["environment"] = it["environments"].most_common(1)[0][0] if it["environments"] else None
+        row["ips"] = it["ips"][:50]
+        for label in LAYOUTS:
+            row[label] = [{"subnet": s, "endpoints": n} for s, n in it[label].most_common()] if label in layouts else None
+        nodes.append(row)
+
+    labels = {k: v["label"] for k, v in items.items()}
+    pairs = []
+    for (ka, kb), p in pair_acc.items():
+        if ka == kb and not any(pl["crossing"] for pl in p["layouts"].values()):
+            continue
+        lay_out = {}
+        for label in LAYOUTS:
+            pl = p["layouts"].get(label)
+            lay_out[label] = None if pl is None else {
+                "crossing": int(round(pl["crossing"])),
+                "subnets": [k for k, _ in pl["subnets"].most_common(3)],
+            }
+        if not any(v and v["crossing"] for v in lay_out.values()):
+            continue
+        pairs.append({
+            "source": labels.get(ka, ka), "target": labels.get(kb, kb), "source_key": ka, "target_key": kb,
+            "connections": int(round(p["connections"])),
+            "services": [firewall_service_label(pr, port) for (pr, port), _ in p["services"].most_common(3)],
+            **lay_out,
+        })
+    pairs.sort(key=lambda x: (-x["connections"], x["source"], x["target"]))
+    return {"layouts": evals, "nodes": nodes, "pairs": pairs[:MAX_PAIRS], "pair_count": len(pairs),
+            "endpoint_count": len(index), "notes": list(prob.notes)}
+
+
+def firewall_service_label(proto: str, port: int | None) -> str:
+    return proto if port is None else f"{proto}/{port}"
+
+
+def seed_plan(graph: dict, source: str = "current", recommendation: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Starting ``subnets`` + ``assignments`` for a new plan.
+
+    * ``current``: today's subnets are listed (named by CIDR), nothing assigned (= no change).
+    * ``recommendation``: the recommendation's subnets and CIDRs; each application is assigned to its
+      proposed subnet (applications the optimizer split are assigned per endpoint).
+    * ``empty``: no subnets, no assignments.
+    """
+    index = endpoint_index(graph)
+    if source == "empty":
+        return {"subnets": [], "assignments": {}}
+    if source == "current":
+        cur: Counter = Counter()
+        zones: dict[str, Counter] = defaultdict(Counter)
+        for ep in index.values():
+            if ep.get("subnet"):
+                cur[str(ep["subnet"])] += 1
+                zones[str(ep["subnet"])][_zone(ep)] += 1
+        subnets = [{"name": sn, "cidr": sn, "zone": zones[sn].most_common(1)[0][0]} for sn in sorted(cur)]
+        return {"subnets": subnets, "assignments": {}}
+    if source == "recommendation":
+        result = (recommendation or {}).get("result") if recommendation and "result" in recommendation else recommendation
+        if not result:
+            raise PlanError("seed 'recommendation' needs a completed recommendation")
+        lay = recommendation_layout(index, result)
+        subnets = [{"name": s["name"], "cidr": s.get("cidr"), "zone": s.get("zone"), "environment": s.get("environment")}
+                   for s in result.get("subnets") or []]
+        by_key: dict[str, set[str]] = defaultdict(set)
+        for ip, ep in index.items():
+            if lay.kind.get(lay.subnet_of[ip]) == "proposed":
+                by_key[ep["key"]].add(lay.subnet_of[ip])
+        assignments: dict[str, str] = {}
+        for ip, ep in sorted(index.items()):
+            sns = by_key.get(ep["key"])
+            if not sns or lay.kind.get(lay.subnet_of[ip]) != "proposed":
+                continue
+            if len(sns) == 1:
+                assignments[ep["key"]] = next(iter(sns))
+            else:
+                assignments[f"ip:{ip}"] = lay.subnet_of[ip]
+        return {"subnets": subnets, "assignments": assignments}
+    raise PlanError(f"unknown seed {source!r} (current, recommendation, empty)")
+
+
+__all__ = [
+    "LAYOUTS",
+    "PlanError",
+    "compare",
+    "current_layout",
+    "endpoint_index",
+    "evaluate",
+    "plan_layout",
+    "recommendation_layout",
+    "seed_plan",
+]

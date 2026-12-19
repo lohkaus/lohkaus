@@ -22,6 +22,7 @@ SHOTS = [
     ("flow-map-grouped", "map", None),
     ("border-crossings", "map", None),
     ("recommendation", "recommendations", "() => { const c = document.querySelector('#topo-cy') && document.querySelector('#topo-cy')._cy; return c && c.nodes().length > 5; }"),
+    ("resubnet", "recommendations/1", "() => ['current', 'recommendation', 'plan'].every((k) => { const e = document.querySelector('#plan-cy-' + k); return e && e._cy && e._cy.nodes().length > 5; })"),
 ]
 
 
@@ -70,10 +71,33 @@ def main() -> None:
                 pg.evaluate("() => document.querySelector('#cy')._cy.getElementById('app:orders').emit('tap')")
                 pg.wait_for_selector("#node-flows table")
                 pg.click("#fit")
+            elif name == "resubnet":
+                pg.click("#rec-plan")
+                pg.fill("dialog[open] input[name=name]", "my layout")
+                pg.click("dialog[open] button[type=submit]")
+                pg.wait_for_selector("#plan-cmp-table tbody tr")
+                pg.check('input[data-sel="app:redis-cache"]')
+                pg.check('input[data-sel="app:orders"]')
+                pg.click("#ed-new-subnet")
+                pg.fill("dialog[open] input[name=name]", "prod-orders-cache")
+                pg.click("dialog[open] button[type=submit]")
+                pg.wait_for_timeout(800)
+                pg.wait_for_function(ready)
             else:
                 pg.wait_for_function(ready)
             pg.wait_for_timeout(1500)
-            if name == "recommendation":
+            if name == "resubnet":
+                pg.evaluate("() => document.querySelectorAll('.toast').forEach((t) => t.remove())")
+                pg.evaluate("() => document.querySelector('#plan-compare').scrollIntoView({block: 'start'})")
+                pg.wait_for_timeout(300)
+                pg.screenshot(path=str(out / f"{name}{suffix}.png"))
+                pg.evaluate("() => document.querySelector('#plan-editor-card').scrollIntoView({block: 'start'})")
+                pg.wait_for_timeout(300)
+                pg.screenshot(path=str(out / f"{name}-editor{suffix}.png"))
+                pg.evaluate("() => document.querySelector('#fl-table').closest('.card').scrollIntoView({block: 'start'})")
+                pg.wait_for_timeout(300)
+                pg.screenshot(path=str(out / f"{name}-flows{suffix}.png"))
+            elif name == "recommendation":
                 pg.screenshot(path=str(out / f"{name}{suffix}.png"), full_page=False)
                 pg.evaluate("() => document.querySelector('.topo').closest('.card').scrollIntoView({block: 'start'})")
                 pg.wait_for_timeout(300)

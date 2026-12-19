@@ -236,6 +236,35 @@ Phased plan from the current addresses to a recommendation's subnets. It is stor
 - `GET /api/v1/recommendations/{id}/migration-plan.md`: Markdown export with an overview, assumptions, warnings, the wave table, and per-wave subnets, moves, temporary rules, pre-checks and rollback (`text/markdown`, attachment).
 - `GET /api/v1/recommendations/{id}/migration-plan.csv`: one row per action, columns `wave,wave_kind,action,object,details`. Actions are `create-subnet`, `activate-target-rule`, `add-temp-rule`, `add-supplementary-rule`, `move`, `remove-temp-rule` and `cleanup`.
 
+### Subnet plans (user-driven re-subnetting)
+A plan is a subnet layout you design yourself. It is compared with the current subnets and, optionally, a recommendation on the same **endpoint-level** flow graph (allowed flows), so the numbers are directly comparable. UI: "Re-subnet".
+
+Plan fields: `{"name", "description", "base_cidr", "recommendation_id", "seed", "subnets": [{"name", "cidr" | null, "zone", "environment", "description"}], "assignments": {"app:<application>" | "ip:<address>": "<subnet name>"}}`.
+* An `ip:` assignment wins over the `app:` assignment of the endpoint's application. Endpoints without an assignment **keep their current subnet** (named by its CIDR), so a plan can be a few moves on top of today's addressing or a full new design.
+* Subnets without `cidr` get the smallest aligned block for `ceil(endpoints * 1.5) + 5` addresses (never smaller than /28) from `base_cidr` that overlaps neither another plan subnet nor any current subnet.
+* Errors (422): duplicate or blank subnet names, invalid CIDR, assignments to undefined subnets, keys not starting with `app:` / `ip:`.
+
+Endpoints:
+- `GET /api/v1/plans` -> `[{"id", "name", "recommendation_id", "seed", "subnet_count", "assignment_count", "created_by", "updated_at"}]`
+- `POST /api/v1/plans` `{"name", "seed": "current" | "recommendation" | "empty", "recommendation_id", "base_cidr"?}` -> 201 plan. `current` lists today's subnets and assigns nothing; `recommendation` copies the recommendation's subnets / CIDRs and assigns every application to its proposed subnet (per endpoint for applications the optimizer split); `subnets` / `assignments` in the body override the seed.
+- `GET /api/v1/plans/{id}`, `PUT /api/v1/plans/{id}` (any subset of the plan fields), `DELETE /api/v1/plans/{id}` (admin)
+- `GET /api/v1/plans/{id}/compare[?recommendation_id=]` (defaults to the plan's `recommendation_id`)
+- `POST /api/v1/plans/compare` `{"plan": {...plan fields}, "recommendation_id"}` - same result for an unsaved plan (live preview; viewer role, not audited)
+- `GET /api/v1/plans/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa` - allow rules the plan needs (deny_flow traffic gets none) + default deny
+
+Compare result:
+```json
+{"layouts": {"current": L, "recommendation": L | null, "plan": L},
+ "recommendation": {"id", "name"} | null, "endpoint_count": 60,
+ "nodes": [{"key": "app:orders", "label", "application", "zone", "environment", "endpoint_count", "connections", "ips",
+            "assigned": "subnet" | null, "overrides": {"10.2.0.5": "subnet"},
+            "current": [{"subnet", "endpoints"}], "recommendation": [...] | null, "plan": [...]}],
+ "pairs": [{"source", "target", "source_key", "target_key", "connections", "services": ["tcp/5432"],
+            "current": {"crossing": 1200, "subnets": ["10.2.0.0/24 → 10.2.1.0/24"]}, "recommendation": {...} | null, "plan": {...}}],
+ "pair_count": 36, "notes": []}
+```
+Each layout `L`: `metrics` (`total_connections`, `intra_subnet_connections`, `inter_subnet_connections`, `crossing_ratio`, `external_connections`, `subnet_count`, `host_subnets` (endpoints without a subnet, counted as /32), `firewall_rule_count`, `subnet_pairs`, `violation_count`, `endpoints_moved` vs current), `subnets` (`name`, `cidr`, `kind`: current | proposed | planned | host, `zone`, `environment`, `applications`, `endpoint_count`, `intra_connections`, `boundary_connections`, `auto_cidr`), `links` (subnet-to-subnet traffic incl. `external`: `source`, `target`, `connections`, `services`, `applications`), `violations` (mixed isolated segments, `separate`, `isolate_application`, `together`, `max_hosts` policies) and `warnings` (CIDR overlaps of planned subnets, too-small CIDRs, endpoints the recommendation doesn't cover). `firewall_rules` is included for `plan` only. `pairs` (application pairs that cross a subnet in at least one layout) is capped at 500, busiest first.
+
 ### Rule analysis (existing rulesets)
 Import the firewall policy that runs today and compare it with the observed flows (code: `netflowviz/analysis/rulesets/`, `netflowviz/analysis/rule_analysis.py`).
 
@@ -302,6 +331,7 @@ Roles come from the claim `NETFLOWVIZ_OIDC_ROLES_CLAIM` (default `roles`; dotted
 |---|---|---|---|
 | `GET` anything under `/api/v1` (flows, graph, inventory, policies, recommendations, exports, ...) | yes | yes | yes |
 | `POST/PUT/PATCH` - imports (flows, servers), inventory edits (applications, endpoints, mappings), sources, policies, run recommendations / analyses / migration plans | - | yes | yes |
+| `POST /api/v1/plans/compare` (read-only preview of an unsaved plan) | yes | yes | yes |
 | `DELETE` anything | - | - | yes |
 | `POST /api/v1/recommendations/{id}/approve` | - | - | yes |
 | `/api/v1/tokens`, `/api/v1/audit`, `/api/v1/settings*` (any method) | - | - | yes |

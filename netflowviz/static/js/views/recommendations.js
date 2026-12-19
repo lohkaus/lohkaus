@@ -140,6 +140,7 @@ function renderDetail(box, rec) {
       <div class="card-head"><h2 style="font-size:17px">${rec.name || `Recommendation #${rec.id}`}</h2>
         <span class="badge ${failed ? 'bad' : 'good'}">${rec.status || 'completed'}</span><span class="spacer"></span>
         ${rec.approved_at ? html`<span class="badge good" id="rec-approved" title="${fmtDate(rec.approved_at)}">✓ approved by ${rec.approved_by}</span>` : failed ? '' : html`<button class="btn small admin-only" id="rec-approve">Approve</button>`}
+        ${failed ? '' : html`<a class="btn small write-only" id="rec-plan" href="#/plans?rec=${rec.id}" title="Start your own subnet plan from this recommendation and compare the traffic flows">Re-subnet from this</a>`}
         <button class="btn small danger admin-only" id="rec-del">Delete</button></div>
       <div class="small muted">${fmtDate(rec.created_at)} · base <span class="mono">${p.base_cidr || '?'}</span> · level ${p.level || 'application'}
         · max ${p.max_hosts_per_subnet ?? '–'} hosts · min /${p.min_prefix ?? '–'} · headroom ${p.headroom ?? '–'}${p.include_deny ? ' · incl. denied flows' : ''}${p.use_ai === false ? ' · AI off' : ''}</div>
