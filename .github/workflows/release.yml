@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v0.1.0 to publish:
+# Push a tag like v0.1.0, or run the workflow by hand with a tag name, to publish:
 #  - container images ghcr.io/<owner>/netflow-visualizer:{0.1.0,0.1,latest} (linux/amd64 + linux/arm64)
 #  - a GitHub release with docker-compose files pinned to that image, the Swarm stack and the syslog exporter .pyz
 on:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to (re)publish, e.g. v0.1.0
+        description: Tag to publish, e.g. v0.1.0. If it does not exist yet, it is created on the commit the workflow runs from.
         required: true
 
 permissions:
@@ -31,7 +31,17 @@ jobs:
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v5
         with:
-          ref: ${{ steps.tag.outputs.tag }}
+          fetch-depth: 0
+      - name: Check out the tag if it already exists
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            git checkout -q "$TAG"
+          else
+            echo "Tag $TAG does not exist yet; it will be created on $(git rev-parse HEAD)"
+          fi
+          echo "TARGET_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -118,5 +128,5 @@ jobs:
             gh release upload "$TAG" dist/* --clobber
             gh release edit "$TAG" --notes-file release-notes.md
           else
-            gh release create "$TAG" dist/* --title "$TAG" --notes-file release-notes.md
+            gh release create "$TAG" dist/* --target "$TARGET_SHA" --title "$TAG" --notes-file release-notes.md
           fi
