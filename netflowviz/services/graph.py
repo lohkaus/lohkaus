@@ -29,9 +29,25 @@ def build_graph(
     source: str | None = None,
     include_external: bool = True,
     crossing: str | None = None,
+    *,
+    environment: str | list[str] | None = None,
+    env_mode: str = "either",
+    zone: str | list[str] | None = None,
+    zone_mode: str = "either",
+    applications: str | list[str] | None = None,
+    app_mode: str = "either",
+    neighbors: bool = True,
+    group_by: str | None = None,
+    facets: bool = True,
 ) -> dict:
-    """Build the flow graph. ``crossing`` in {"zone", "environment", "any"} keeps only border-crossing
-    edges (and the nodes they touch); empty/None keeps everything."""
+    """Build the flow graph.
+
+    ``crossing`` in {"zone", "environment", "any"} keeps only border-crossing edges (and the nodes they
+    touch); empty/None keeps everything. Keyword-only filters (``environment``, ``zone``,
+    ``applications``) are applied per flow on the endpoints' effective values; ``group_by`` in
+    {"zone", "environment", "subnet"} aggregates nodes into group nodes (``application`` == level
+    application). ``facets`` adds ``available`` (environments / zones / applications in the unfiltered data).
+    """
     if level not in LEVELS:
         raise ValueError(f"level must be one of {LEVELS}")
     if action not in ACTIONS:
@@ -39,6 +55,14 @@ def build_graph(
     crossing = crossing or None
     if crossing is not None and crossing not in CROSSINGS:
         raise ValueError(f"crossing must be one of {CROSSINGS}")
+    group_by = group_by or None
+    if group_by == "none":
+        group_by = None
+    if group_by is not None and group_by not in GROUP_BY:
+        raise ValueError(f"group_by must be one of {GROUP_BY}")
+    if group_by == "application":
+        level = "application"
+    flt = FlowFilter(environment, env_mode, zone, zone_mode, applications, app_mode, neighbors)
 
     # --- endpoints & applications -------------------------------------------------
     endpoints, app_info = load_endpoint_index(db)
@@ -69,9 +93,16 @@ def build_graph(
     if source:
         stmt = stmt.join(Source, Source.id == Flow.source_id).where(Source.name == source)
 
+    facet_acc = FacetCounter() if facets else None
+    empty: dict[str, Any] = {}
     edges: dict[tuple[str, str], dict[str, Any]] = {}
     for src_ip, dst_ip, proto, port, act, conns, nbytes in db.execute(stmt):
         if not include_external and (is_external(src_ip) or is_external(dst_ip)):
+            continue
+        se, de = endpoints.get(src_ip, empty), endpoints.get(dst_ip, empty)
+        if facet_acc is not None:
+            facet_acc.add(se, de, conns or 0)
+        if flt.active and not flt.matches(se, de):
             continue
         s, t = node_key(src_ip), node_key(dst_ip)
         e = edges.get((s, t))
@@ -116,9 +147,11 @@ def build_graph(
         nodes[key] = node
         return node
 
-    out_edges = []
+    member_edges = []
     for (s, t), e in edges.items():
-        if e["connections"] < min_connections:
+        if group_by in GROUP_KINDS:
+            pass  # threshold applies to the aggregated group edges
+        elif e["connections"] < min_connections:
             continue
         services = [{"protocol": p, "port": port, "connections": c}
                     for (p, port), c in sorted(e["services"].items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1]))]
@@ -132,19 +165,232 @@ def build_graph(
             edge["crosses_zone"] = edge["crosses_environment"] = edge["border_unknown"] = False
         if crossing and not _matches_crossing(edge, crossing):
             continue
-        out_edges.append(edge)
-        for key in {s, t}:
-            node = ensure_node(key)
-            node["connections"] += e["connections"]
-            node["bytes"] += e["bytes"]
+        member_edges.append(edge)
 
-    out_edges.sort(key=lambda x: -x["connections"])
+    out = finalize_graph(level, nodes, member_edges, min_connections=min_connections,
+                         group_by=group_by if group_by in GROUP_KINDS else None)
+    out["group_by"] = group_by
+    out["filters"] = flt.describe()
+    if facet_acc is not None:
+        out["available"] = facet_acc.result(endpoints)
+    return out
+
+
+# --------------------------------------------------------------------------- filters / grouping
+# Pure helpers (no DB access): also used by the mock API in tests/e2e/mock_server.py.
+
+GROUP_KINDS = ("zone", "environment", "subnet")
+GROUP_BY = GROUP_KINDS + ("application",)
+MODES = ("either", "both")
+MAX_MEMBERS = 200
+
+
+def parse_list(value: str | list[str] | tuple[str, ...] | None) -> list[str]:
+    """``"a, b"`` / ``["a", "b,c"]`` -> ``["a", "b", "c"]`` (stripped, de-duplicated, order kept)."""
+    if not value:
+        return []
+    items = [value] if isinstance(value, str) else list(value)
+    out: list[str] = []
+    for item in items:
+        for part in str(item).split(","):
+            part = part.strip()
+            if part and part not in out:
+                out.append(part)
+    return out
+
+
+class FlowFilter:
+    """Per-flow filter on the endpoints' effective environment / zone / application.
+
+    Endpoint dicts need the keys ``environment``, ``zone`` and ``app`` (missing = unknown).
+    """
+
+    def __init__(self, environment=None, env_mode: str = "either", zone=None, zone_mode: str = "either",
+                 applications=None, app_mode: str = "either", neighbors: bool = True) -> None:
+        for name, mode in (("env_mode", env_mode), ("zone_mode", zone_mode), ("app_mode", app_mode)):
+            if mode not in MODES:
+                raise ValueError(f"{name} must be one of {MODES}")
+        self.environments = parse_list(environment)
+        self.zones = parse_list(zone)
+        self.applications = parse_list(applications)
+        self._env, self._zone, self._apps = set(self.environments), set(self.zones), set(self.applications)
+        self.env_both = env_mode == "both"
+        self.zone_both = zone_mode == "both"
+        self.neighbors = bool(neighbors)
+        # neighbors=false: only traffic among the selected applications (same as app_mode=both)
+        self.app_both = app_mode == "both" or not self.neighbors
+        self.env_mode, self.zone_mode, self.app_mode = env_mode, zone_mode, app_mode
+        self.active = bool(self._env or self._zone or self._apps)
+
+    @staticmethod
+    def _hit(values: set[str], a: Any, b: Any, both: bool) -> bool:
+        if both:
+            return a in values and b in values
+        return a in values or b in values
+
+    def matches(self, se: dict[str, Any], de: dict[str, Any]) -> bool:
+        if self._env and not self._hit(self._env, se.get("environment"), de.get("environment"), self.env_both):
+            return False
+        if self._zone and not self._hit(self._zone, se.get("zone"), de.get("zone"), self.zone_both):
+            return False
+        if self._apps and not self._hit(self._apps, se.get("app"), de.get("app"), self.app_both):
+            return False
+        return True
+
+    def describe(self) -> dict[str, Any]:
+        return {"environment": self.environments, "env_mode": self.env_mode, "zone": self.zones,
+                "zone_mode": self.zone_mode, "applications": self.applications, "app_mode": self.app_mode,
+                "neighbors": self.neighbors}
+
+
+class FacetCounter:
+    """Collect environments / zones / applications (+ connections) seen in the unfiltered flows."""
+
+    KEYS = (("environments", "environment"), ("zones", "zone"), ("applications", "app"))
+
+    def __init__(self) -> None:
+        self.conns: dict[str, Counter] = {k: Counter() for k, _ in self.KEYS}
+
+    def add(self, se: dict[str, Any], de: dict[str, Any], conns: int) -> None:
+        for facet, attr in self.KEYS:
+            for v in {se.get(attr), de.get(attr)}:
+                if v:
+                    self.conns[facet][v] += conns
+
+    def result(self, endpoints: dict[str, dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+        out: dict[str, list[dict[str, Any]]] = {}
+        for facet, attr in self.KEYS:
+            eps = Counter(ep.get(attr) for ep in endpoints.values() if ep.get(attr))
+            names = sorted(set(eps) | set(self.conns[facet]))
+            out[facet] = [{"name": n, "endpoints": eps.get(n, 0), "connections": self.conns[facet].get(n, 0)}
+                          for n in names]
+        return out
+
+
+def finalize_graph(level: str, nodes: dict[str, dict[str, Any]], edges: list[dict[str, Any]], *,
+                   min_connections: int = 0, group_by: str | None = None) -> dict[str, Any]:
+    """Optionally aggregate into groups, apply ``min_connections`` and compute node totals.
+
+    ``nodes``: id -> node dict; ``edges``: member-level edges (crossing flags already set).
+    """
+    if group_by:
+        if group_by not in GROUP_KINDS:
+            raise ValueError(f"group_by must be one of {GROUP_KINDS}")
+        node_list, edges = aggregate_groups(nodes, edges, group_by)
+        nodes = {n["id"]: n for n in node_list}
+    for n in nodes.values():
+        n["connections"] = 0
+        n["bytes"] = 0
+    out_edges = [e for e in edges if e["connections"] >= min_connections]
+    for e in out_edges:
+        for key in {e["source"], e["target"]}:
+            nodes[key]["connections"] += e["connections"]
+            nodes[key]["bytes"] += e["bytes"]
+    out_edges.sort(key=lambda x: (-x["connections"], x["id"]))
     used = {e["source"] for e in out_edges} | {e["target"] for e in out_edges}
+    for n in nodes.values():  # a group with only internal traffic is still worth showing
+        if n.get("type") == "group" and n.get("internal_connections", 0) >= max(min_connections, 1):
+            used.add(n["id"])
     return {
         "level": level,
         "nodes": sorted((n for k, n in nodes.items() if k in used), key=lambda n: (n["type"], n["id"])),
         "edges": out_edges,
     }
+
+
+def _single(values: set[Any]) -> Any:
+    return next(iter(values)) if len(values) == 1 else None
+
+
+def aggregate_groups(nodes: dict[str, dict[str, Any]], edges: list[dict[str, Any]],
+                     kind: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Collapse member nodes into ``grp:<kind>:<value>`` nodes; members without a value stay individual.
+
+    Traffic inside a group becomes ``internal_connections`` / ``internal_bytes`` on the group node.
+    """
+    used = {e["source"] for e in edges} | {e["target"] for e in edges}
+    gid_of: dict[str, str] = {}
+    members: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for nid in sorted(used):
+        n = nodes[nid]
+        value = n.get(kind) if n.get("type") != "external" else None
+        if value:
+            gid = f"grp:{kind}:{value}"
+            gid_of[nid] = gid
+            members[gid].append(n)
+        else:
+            gid_of[nid] = nid
+    traffic: Counter = Counter()
+    internal: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    acc: dict[tuple[str, str], dict[str, Any]] = {}
+    for e in edges:
+        traffic[e["source"]] += e["connections"]
+        if e["target"] != e["source"]:
+            traffic[e["target"]] += e["connections"]
+        s, t = gid_of[e["source"]], gid_of[e["target"]]
+        if s == t and s.startswith("grp:"):
+            internal[s][0] += e["connections"]
+            internal[s][1] += e["bytes"]
+            continue
+        a = acc.get((s, t))
+        if a is None:
+            a = acc[(s, t)] = {"connections": 0, "bytes": 0, "flow_count": 0, "actions": set(), "services": Counter(),
+                               "crosses_zone": False, "crosses_environment": False, "border_unknown": False,
+                               "src_zone": set(), "dst_zone": set(), "src_environment": set(),
+                               "dst_environment": set(), "member_edges": 0}
+        a["connections"] += e["connections"]
+        a["bytes"] += e["bytes"]
+        a["flow_count"] += e.get("flow_count", 0)
+        a["actions"].update(e.get("actions") or [])
+        for sv in e.get("services") or []:
+            a["services"][(sv["protocol"], sv["port"])] += sv.get("connections") or 0
+        for flag in ("crosses_zone", "crosses_environment", "border_unknown"):
+            a[flag] = a[flag] or bool(e.get(flag))
+        for k in ("src_zone", "dst_zone", "src_environment", "dst_environment"):
+            a[k].add(e.get(k))
+        a["member_edges"] += 1
+    out_edges = []
+    for (s, t), a in acc.items():
+        services = sorted(a["services"].items(), key=lambda kv: (-kv[1], str(kv[0][0]), kv[0][1] if kv[0][1] is not None else -1))
+        edge = {"id": f"{s}->{t}", "source": s, "target": t, "connections": a["connections"], "bytes": a["bytes"],
+                "flow_count": a["flow_count"], "actions": sorted(a["actions"]),
+                "services": [{"protocol": p, "port": port, "connections": c} for (p, port), c in services[:MAX_SERVICES]],
+                **{k: _single(a[k]) for k in ("src_zone", "dst_zone", "src_environment", "dst_environment")},
+                "crosses_zone": a["crosses_zone"], "crosses_environment": a["crosses_environment"],
+                "border_unknown": a["border_unknown"] and not (a["crosses_zone"] or a["crosses_environment"]),
+                "member_edges": a["member_edges"]}
+        if s == t:
+            edge["crosses_zone"] = edge["crosses_environment"] = edge["border_unknown"] = False
+        out_edges.append(edge)
+    out_nodes = [dict(nodes[nid]) for nid in sorted(used) if gid_of[nid] == nid]
+    for gid, mem in members.items():
+        value = gid.split(":", 2)[2]
+        mem_sorted = sorted(mem, key=lambda m: (-traffic[m["id"]], m["id"]))
+        ips = sorted({ip for m in mem for ip in (m.get("ips") or [])})
+        node: dict[str, Any] = {
+            "id": gid, "label": value, "type": "group", "group_by": kind, "application": None, "ip": None,
+            "member_count": len(mem), "endpoint_count": sum(m.get("endpoint_count") or 0 for m in mem),
+            "internal_connections": internal[gid][0], "internal_bytes": internal[gid][1],
+            "connections": 0, "bytes": 0, "ips": ips[:MAX_MEMBERS], "ips_truncated": len(ips) > MAX_MEMBERS,
+            "members": [{"id": m["id"], "label": m.get("label"), "type": m.get("type"),
+                         "application": m.get("application"), "zone": m.get("zone"),
+                         "environment": m.get("environment"), "subnet": m.get("subnet"),
+                         "endpoint_count": m.get("endpoint_count"), "connections": traffic[m["id"]]}
+                        for m in mem_sorted[:MAX_MEMBERS]],
+            "members_truncated": len(mem) > MAX_MEMBERS,
+        }
+        for attr, plural in (("zone", "zones"), ("environment", "environments"), ("subnet", "subnets")):
+            if attr == kind:
+                node[attr] = value
+                continue
+            top, distinct = _dominant([m.get(attr) for m in mem])
+            node[attr] = top
+            if len(distinct) > 1:
+                node[plural] = distinct
+        top, _ = _dominant([m.get("server_type") for m in mem])
+        node["server_type"] = top
+        out_nodes.append(node)
+    return out_nodes, out_edges
 
 
 # --------------------------------------------------------------------------- helpers

@@ -15,11 +15,53 @@ class Settings:
     )
     # Optional API key required on write endpoints (header: X-API-Key). Empty = no auth.
     api_key: str = field(default_factory=lambda: os.environ.get("NETFLOWVIZ_API_KEY", ""))
-    # Claude model used for AI-assisted subnet recommendations.
-    ai_model: str = field(default_factory=lambda: os.environ.get("NETFLOWVIZ_AI_MODEL", "claude-opus-5-5"))
+    # AI backend: "anthropic" (Claude, default) or "openai" (any OpenAI-compatible Chat Completions
+    # endpoint: OpenAI, Azure OpenAI, vLLM, Ollama, LM Studio, LocalAI, llama.cpp server, LiteLLM, ...).
+    ai_provider: str = field(
+        default_factory=lambda: (os.environ.get("NETFLOWVIZ_AI_PROVIDER", "anthropic").strip().lower() or "anthropic")
+    )
+    # Model used for AI-assisted subnet recommendations. Default: claude-opus-5-5 for anthropic; for
+    # openai it falls back to OPENAI_MODEL and is otherwise empty (AI then reports it must be set).
+    ai_model: str = field(default=None)  # type: ignore[assignment]
+    # Base URL of the API, e.g. http://localhost:11434/v1 (Ollama) or http://vllm:8000/v1. Empty = SDK default.
+    ai_base_url: str = field(default_factory=lambda: os.environ.get("NETFLOWVIZ_AI_BASE_URL", "").strip())
+    # API key. Falls back to OPENAI_API_KEY (openai) or the SDK's own lookup (anthropic: ANTHROPIC_API_KEY,
+    # ANTHROPIC_AUTH_TOKEN, `ant auth login` profile).
+    ai_api_key: str = field(default=None, repr=False)  # type: ignore[assignment]
+    # Request timeout in seconds (local models can be slow).
+    ai_timeout: float = field(default_factory=lambda: _float_env("NETFLOWVIZ_AI_TIMEOUT", 300.0))
+    # openai only: "schema" (response_format json_schema, strict), "json_object" or "none" (prompt only).
+    ai_json_mode: str = field(
+        default_factory=lambda: os.environ.get("NETFLOWVIZ_AI_JSON_MODE", "schema").strip().lower() or "schema"
+    )
     # Set to "0" to disable AI calls globally even when credentials exist.
     ai_enabled: bool = field(default_factory=lambda: os.environ.get("NETFLOWVIZ_AI_ENABLED", "1") != "0")
 
+    def __post_init__(self) -> None:
+        openai = self.ai_provider == "openai"
+        if self.ai_model is None:
+            model = os.environ.get("NETFLOWVIZ_AI_MODEL", "").strip()
+            if not model:
+                model = os.environ.get("OPENAI_MODEL", "").strip() if openai else DEFAULT_ANTHROPIC_MODEL
+            object.__setattr__(self, "ai_model", model)
+        if self.ai_api_key is None:
+            key = os.environ.get("NETFLOWVIZ_AI_API_KEY", "").strip()
+            if not key and openai:
+                key = os.environ.get("OPENAI_API_KEY", "").strip()
+            object.__setattr__(self, "ai_api_key", key)
+
+
+DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5"
+AI_PROVIDERS = ("anthropic", "openai")
+AI_JSON_MODES = ("schema", "json_object", "none")
+
+
+def _float_env(name: str, default: float) -> float:
+    try:
+        value = float(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+    return value if value > 0 else default
 
 def get_settings() -> Settings:
     return Settings()

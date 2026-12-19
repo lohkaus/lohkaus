@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from ..services.graph import build_graph, crossing_summary
@@ -23,10 +23,26 @@ def graph(
     crossing: Literal["", "zone", "environment", "any"] = Query(
         "", description="only edges crossing a zone / environment / either border (and their nodes)"
     ),
+    environment: str | None = Query(None, description="comma-separated effective environments"),
+    env_mode: Literal["either", "both"] = Query("either", description="either / both flow ends in `environment`"),
+    zone: str | None = Query(None, description="comma-separated effective zones"),
+    zone_mode: Literal["either", "both"] = Query("either"),
+    applications: str | None = Query(None, description="comma-separated application names"),
+    app_mode: Literal["either", "both"] = Query("either"),
+    neighbors: bool = Query(True, description="false = only traffic among the selected applications"),
+    group_by: Literal["", "none", "zone", "environment", "subnet", "application"] = Query(
+        "", description="aggregate nodes into zone / environment / subnet groups"
+    ),
     db: Session = DB,
 ) -> dict:
-    return build_graph(db, level=level, action=action, min_connections=min_connections, source=source,
-                       include_external=include_external, crossing=crossing or None)
+    try:
+        return build_graph(db, level=level, action=action, min_connections=min_connections, source=source,
+                           include_external=include_external, crossing=crossing or None,
+                           environment=environment, env_mode=env_mode, zone=zone, zone_mode=zone_mode,
+                           applications=applications, app_mode=app_mode, neighbors=neighbors,
+                           group_by=group_by or None)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/crossings")

@@ -1,4 +1,4 @@
-"""Recommendation endpoints: subnet optimizer (+ optional Claude refinement) and firewall rules."""
+"""Recommendation endpoints: subnet optimizer (+ optional AI refinement) and firewall rules."""
 
 from __future__ import annotations
 
@@ -32,6 +32,10 @@ class RecommendationRequest(BaseModel):
     min_connections: int = Field(0, ge=0)
     source: str | None = None
     resolution: float = Field(1.0, gt=0, le=10, description="Higher = more, smaller subnets")
+    ai_model: str | None = Field(
+        None, max_length=200, pattern=r"^[A-Za-z0-9._:/@+-]+$",
+        description="Override NETFLOWVIZ_AI_MODEL for this run (provider, base URL and key are server-side only)",
+    )
 
 
 class RecommendationOut(BaseModel):

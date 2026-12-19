@@ -89,7 +89,7 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
 - `POST /api/v1/mappings/apply?overwrite=false` -> `{"updated": n}`
 
 ### Graph (for visualization)
-- `GET /api/v1/graph?level=application|endpoint&action=allow|deny|all&min_connections=0&source=&include_external=true&crossing=`
+- `GET /api/v1/graph?level=application|endpoint&action=allow|deny|all&min_connections=0&source=&include_external=true&crossing=&environment=&env_mode=either&zone=&zone_mode=either&applications=&app_mode=either&neighbors=true&group_by=`
   ```json
   {
     "level": "application",
@@ -108,6 +108,32 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
   Edge border flags compare the two nodes' values: `crosses_zone` / `crosses_environment` are true only when both sides are known and differ; `border_unknown` is true when any of the four values is null (self-loops: always false).
   `crossing=zone|environment|any` (default empty = all edges) returns only edges crossing that border (and the nodes they touch).
   At application level, endpoints without an app become nodes `ip:<addr>` with `type` `unmapped` (or `external`). Self-loops (intra-app traffic) are included as edges with `source == target`.
+
+  **Filters** (applied per flow on the endpoints' *effective* environment / zone / application, combined with AND):
+  - `environment=prod,test` — comma-separated. `env_mode=either` (default): at least one flow end is in the set; `both`: both ends are (an unknown value never matches).
+  - `zone=dmz,app` with `zone_mode=either|both` — same semantics.
+  - `applications=web,api` with `app_mode=either|both` and `neighbors=true|false`. Default (`either`, `neighbors=true`): the selected applications plus their direct peers (flows with a selected app on either side). `neighbors=false` (or `app_mode=both`): only traffic among the selected applications.
+
+  **Aggregation** `group_by=zone|environment|subnet|application` (empty / `none` = off; `application` is the same as `level=application`, no group nodes). The member granularity is `level` (applications or endpoints). Members with a value for the key are collapsed into group nodes; members without a value (unmapped / external / unknown) stay individual nodes with their own edges to the groups:
+  ```json
+  {"id": "grp:zone:web", "label": "web", "type": "group", "group_by": "zone",
+   "zone": "web", "environment": "prod", "subnet": "10.10.0.0/23", "server_type": "web",
+   "member_count": 4, "endpoint_count": 15, "internal_connections": 470, "internal_bytes": 123456,
+   "connections": 812, "bytes": 99999, "application": null, "ip": null,
+   "ips": ["10.10.0.5"], "ips_truncated": false,
+   "members": [{"id": "app:web-shop", "label": "web-shop", "type": "application", "application": "web-shop",
+                "zone": "web", "environment": "prod", "subnet": "10.10.0.0/23", "endpoint_count": 4, "connections": 400}],
+   "members_truncated": false}
+  ```
+  The grouping attribute equals the group value; the other attributes are the most common member value (plus `zones` / `environments` / `subnets` lists when members differ). `members` (sorted by traffic) and `ips` are capped at 200 entries. Traffic inside a group is reported as `internal_connections` / `internal_bytes`, never as a self-loop edge. Group edges sum `connections`, `bytes`, `flow_count` of their member edges, union `actions`, merge `services` (top 20), carry `member_edges` (count), `crosses_zone` / `crosses_environment` = true if any member edge crosses, `border_unknown` = some member edge has an unknown side and none crosses, and `src_zone` / `dst_zone` / `src_environment` / `dst_environment` when all member edges agree (else null). `min_connections` applies to the aggregated edges; groups without a remaining edge are kept when their `internal_connections` reach `min_connections` (min 1).
+
+  **Response extras**: `group_by` (echo or null), `filters` (`{"environment": [...], "env_mode": "either", "zone": [...], "zone_mode": ..., "applications": [...], "app_mode": ..., "neighbors": true}`) and `available` — facets for pickers, computed from the flows in the `action` / `source` / `include_external` scope *before* the environment / zone / application filters, plus the inventory:
+  ```json
+  {"available": {"environments": [{"name": "prod", "endpoints": 91, "connections": 4959}],
+                 "zones": [{"name": "dmz", "endpoints": 3, "connections": 1672}],
+                 "applications": [{"name": "web-shop", "endpoints": 4, "connections": 812}]}}
+  ```
+  (`endpoints` = endpoints with that effective value; `connections` = connections of flows touching it, sorted by name.) Invalid `group_by` / modes return 422.
 
 ### Border crossings
 - `GET /api/v1/crossings?type=zone|environment|any&action=allow|deny|unknown|all&source=&limit=200` (defaults `any`, `allow`)
@@ -131,8 +157,9 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
   ```json
   {"name": "proposal 1", "base_cidr": "10.0.0.0/16", "level": "application",
    "max_hosts_per_subnet": 250, "min_prefix": 28, "headroom": 0.5,
-   "use_ai": true, "include_deny": false, "min_connections": 0}
+   "use_ai": true, "include_deny": false, "min_connections": 0, "ai_model": null}
   ```
+  `ai_model` (optional) overrides `NETFLOWVIZ_AI_MODEL` for this run. The AI provider, base URL and API key are server-side configuration only.
   -> Recommendation (201) `{id, name, status, params, result, error, created_at}`. Result:
   ```json
   {
@@ -146,12 +173,22 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
     "firewall_rules": [{"id": 1, "name": "dmz-web_to_app-db_tcp_5432", "src_subnet": "dmz-web", "src_cidr": "10.0.0.0/26",
                         "dst_subnet": "app-db", "dst_cidr": "10.0.1.0/27", "protocol": "tcp", "port": 5432,
                         "action": "allow", "connections": 100, "applications": ["web->db"], "comment": "..."}],
-    "ai": {"used": true, "model": "claude-opus-5-5", "summary": "...", "changes": ["..."], "error": null}
+    "ai": {"used": true, "provider": "anthropic", "model": "claude-opus-5-5", "summary": "...", "changes": ["..."], "error": null}
   }
   ```
+  `ai.provider` is `anthropic` or `openai` (OpenAI-compatible endpoint); `provider`/`model` are null when AI was not requested or is disabled. When `used` is false, `error` says why (missing credentials or model, unreachable endpoint, unparseable answer, ...) and the deterministic result is returned. For `openai`, `changes` may start with notes such as `endpoint does not support response_format 'schema'; fell back to 'json_object'`.
   Subnet `environment` = dominant environment of its members (null if unknown); `environments` is added when a subnet holds several. `notes` may report applications whose endpoints span isolated environments (use `level=endpoint` to separate them).
 - `GET /api/v1/recommendations` (list, without full result: `{id, name, status, created_at, metrics}`), `GET /api/v1/recommendations/{id}`, `DELETE /api/v1/recommendations/{id}`
 - `GET /api/v1/recommendations/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa` -> rules in that syntax (text/plain except json/csv).
+
+### AI backend status
+- `GET /api/v1/ai/status` -> which AI backend recommendations use. Never returns secrets; `base_url` is reduced to `scheme://host[:port]`.
+  ```json
+  {"enabled": true, "provider": "openai", "model": "llama3.1:70b", "base_url": "http://localhost:11434",
+   "credentials_configured": false, "json_mode": "schema", "timeout": 300.0, "sdk_installed": true,
+   "ready": true, "problems": []}
+  ```
+  `ready` is false when `problems` lists something blocking (AI disabled, SDK missing, model unset, no OpenAI key without a self-hosted base URL). For `anthropic`, `credentials_configured` only checks env vars; an `ant auth login` profile may still work.
 
 ### UI
 - `GET /` serves the single-page UI from `netflowviz/static/index.html`; static assets under `/static/`.

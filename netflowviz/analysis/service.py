@@ -1,4 +1,4 @@
-"""Glue: graph -> optimizer -> (optional) Claude refinement -> firewall rules -> stored Recommendation."""
+"""Glue: graph -> optimizer -> (optional) AI refinement -> firewall rules -> stored Recommendation."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ DEFAULT_PARAMS: dict[str, Any] = {
     "include_deny": False,
     "min_connections": 0,
     "source": None,
+    "ai_model": None,
 }
 
 
@@ -44,7 +45,10 @@ def compute_result(
     """Pure pipeline (no DB): optimizer -> AI -> firewall. Raises OptimizerError on bad input."""
     problem = Problem(graph, policies, params)
     layout = problem.solve()
-    outcome = ai.refine(problem, layout, use_ai=bool(params.get("use_ai", True)), client=ai_client)
+    outcome = ai.refine(
+        problem, layout, use_ai=bool(params.get("use_ai", True)), client=ai_client,
+        model=params.get("ai_model") or None,
+    )
     result = problem.finalize(outcome.layout, outcome.names, outcome.rationales)
     result["ai"] = outcome.block
     result["graph_summary"] = {

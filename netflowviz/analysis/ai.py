@@ -1,10 +1,22 @@
-"""Optional Claude refinement of the algorithmic subnet proposal.
+"""Optional AI refinement of the algorithmic subnet proposal.
+
+Two interchangeable backends (``NETFLOWVIZ_AI_PROVIDER``):
+
+* ``anthropic`` (default) - Claude via the Anthropic SDK with structured outputs.
+* ``openai`` - any OpenAI-compatible Chat Completions endpoint (OpenAI, Azure OpenAI, vLLM, Ollama,
+  LM Studio, LocalAI, llama.cpp server, LiteLLM, ...) via the ``openai`` SDK and ``NETFLOWVIZ_AI_BASE_URL``.
+  JSON is requested with ``response_format`` json_schema (strict); when the server rejects that, the
+  request is retried with ``json_object`` and then with prompt-only JSON (``NETFLOWVIZ_AI_JSON_MODE``
+  picks the starting mode). Prompt-only answers are parsed leniently (code fences, surrounding text).
+
+Only the transport differs: prompt, response schema, pydantic validation, constraint checking and the
+acceptance tolerance below are shared.
 
 Flow:
-1. Send Claude a compact summary: units (zone, size, current subnet), the top
+1. Send the model a compact summary: units (zone, size, current subnet), the top
    edges by connections, enabled policies, the algorithmic proposal and its
    metrics.
-2. Claude answers with structured JSON (``output_config.format`` json_schema):
+2. The model answers with structured JSON (Anthropic: ``output_config.format`` json_schema):
    unit moves (a move to an unknown subnet name creates a new subnet, so merges
    and splits are expressed as moves), better subnet names, a rationale per
    subnet and an overall summary.
@@ -15,7 +27,7 @@ Flow:
    algorithmic layout is kept, but names/rationales are still used.
 
 AI never fails a recommendation: any error yields ``ai.used = false`` and the
-reason in ``ai.error``. The Claude client is injectable (tests pass a fake).
+reason in ``ai.error``. The SDK client is injectable (tests pass a fake).
 """
 
 from __future__ import annotations
@@ -23,12 +35,13 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from ..config import get_settings
+from ..config import AI_JSON_MODES, AI_PROVIDERS, Settings, get_settings
 from .optimizer import Layout, Problem, _slug
 
 log = logging.getLogger(__name__)
@@ -130,8 +143,22 @@ class AIUnavailable(Exception):
     pass
 
 
-def _block(used: bool, model: str | None, summary: str = "", changes=None, error: str | None = None) -> dict:
-    return {"used": used, "model": model, "summary": summary, "changes": list(changes or []), "error": error}
+def _block(
+    used: bool,
+    model: str | None,
+    summary: str = "",
+    changes=None,
+    error: str | None = None,
+    provider: str | None = None,
+) -> dict:
+    return {
+        "used": used,
+        "provider": provider,
+        "model": model,
+        "summary": summary,
+        "changes": list(changes or []),
+        "error": error,
+    }
 
 
 # --------------------------------------------------------------------------- prompt
@@ -208,33 +235,123 @@ def build_summary(problem: Problem, layout: Layout, names: dict[int, str]) -> di
     }
 
 
-def _make_client():
+def user_prompt(summary: dict[str, Any]) -> str:
+    return (
+        "Here is the current environment and the optimizer's subnet proposal as JSON. "
+        "Suggest improvements following your instructions and return the JSON response.\n\n"
+        + json.dumps(summary, separators=(",", ":"), sort_keys=True)
+    )
+
+
+def parse_proposal(text: str, who: str, lenient: bool = False) -> Proposal:
+    """Validate the model's JSON answer. ``lenient`` also accepts fenced / embedded JSON."""
+    try:
+        data = extract_json(text) if lenient else json.loads(text)
+        return Proposal.model_validate(data)
+    except (json.JSONDecodeError, ValidationError, ValueError) as exc:
+        raise AIUnavailable(f"could not parse {who} response: {exc}") from exc
+
+
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_FENCE_RE = re.compile(r"```(?:json|JSON)?\s*\n?(.*?)```", re.DOTALL)
+
+
+def extract_json(text: str) -> dict[str, Any]:
+    """First JSON object in ``text``: plain, inside ```json fences, or embedded in prose.
+
+    Reasoning models served by vLLM/Ollama may prefix ``<think>...</think>``; that is dropped.
+    """
+    text = _THINK_RE.sub("", text or "").strip()
+    candidates = [text] + [m.group(1).strip() for m in _FENCE_RE.finditer(text)]
+    for cand in candidates:
+        try:
+            data = json.loads(cand)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict):
+            return data
+    decoder = json.JSONDecoder()
+    for i, ch in enumerate(text):
+        if ch != "{":
+            continue
+        try:
+            data, _ = decoder.raw_decode(text, i)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict):
+            return data
+    raise ValueError("no JSON object found in the model output")
+
+
+# ---------------------------------------------------------------- clients
+
+
+def _make_client(settings: Settings | None = None, provider: str | None = None):
+    settings = settings or get_settings()
+    provider = provider or settings.ai_provider
+    if provider == "openai":
+        return _make_openai_client(settings)
+    return _make_anthropic_client(settings)
+
+
+def _make_anthropic_client(settings: Settings):
     try:
         import anthropic  # noqa: F401
     except ImportError as exc:  # pragma: no cover - depends on environment
         raise AIUnavailable("anthropic SDK not installed (pip install 'netflowviz[ai]')") from exc
     import anthropic
 
-    # Credentials resolve from ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / an `ant auth login` profile.
-    return anthropic.Anthropic(max_retries=2 if _has_env_credentials() else 0, timeout=300.0)
+    # Credentials resolve from NETFLOWVIZ_AI_API_KEY, else ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN /
+    # an `ant auth login` profile.
+    kwargs: dict[str, Any] = {}
+    if settings.ai_api_key:
+        kwargs["api_key"] = settings.ai_api_key
+    if settings.ai_base_url:
+        kwargs["base_url"] = settings.ai_base_url
+    return anthropic.Anthropic(
+        max_retries=2 if _has_env_credentials(settings) else 0, timeout=settings.ai_timeout, **kwargs
+    )
 
 
-def _has_env_credentials() -> bool:
+def _has_env_credentials(settings: Settings | None = None) -> bool:
+    if settings is not None and settings.ai_api_key:
+        return True
     return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
+
+
+NO_KEY_PLACEHOLDER = "not-needed"
+
+
+def _make_openai_client(settings: Settings):
+    try:
+        import openai
+    except ImportError as exc:  # pragma: no cover - depends on environment
+        raise AIUnavailable("openai SDK not installed (pip install 'netflowviz[openai]')") from exc
+    key = settings.ai_api_key
+    if not key and not settings.ai_base_url:
+        raise AIUnavailable(
+            "AI not used: no OpenAI API key configured. Set NETFLOWVIZ_AI_API_KEY (or OPENAI_API_KEY), "
+            "or point NETFLOWVIZ_AI_BASE_URL at a self-hosted OpenAI-compatible server."
+        )
+    # Self-hosted servers usually ignore the key, but the SDK requires one.
+    return openai.OpenAI(
+        api_key=key or NO_KEY_PLACEHOLDER,
+        base_url=settings.ai_base_url or None,
+        timeout=settings.ai_timeout,
+        max_retries=2,
+    )
+
+
+# ---------------------------------------------------------------- transports
 
 
 def call_claude(client: Any, model: str, summary: dict[str, Any]) -> Proposal:
     """One structured-output request; raises AIUnavailable on refusal/truncation/bad output."""
-    prompt = (
-        "Here is the current environment and the optimizer's subnet proposal as JSON. "
-        "Suggest improvements following your instructions and return the JSON response.\n\n"
-        + json.dumps(summary, separators=(",", ":"), sort_keys=True)
-    )
     with client.messages.stream(
         model=model,
         max_tokens=MAX_TOKENS,
         system=SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": prompt}],
+        messages=[{"role": "user", "content": user_prompt(summary)}],
         output_config={
             "effort": "high",
             "format": {"type": "json_schema", "schema": RESPONSE_SCHEMA},
@@ -251,14 +368,111 @@ def call_claude(client: Any, model: str, summary: dict[str, Any]) -> Proposal:
     text = next((b.text for b in message.content if getattr(b, "type", None) == "text"), None)
     if not text:
         raise AIUnavailable("Claude returned no text content")
-    try:
-        return Proposal.model_validate(json.loads(text))
-    except (json.JSONDecodeError, ValidationError) as exc:
-        raise AIUnavailable(f"could not parse Claude response: {exc}") from exc
+    return parse_proposal(text, "Claude")
 
 
-def _api_error_message(exc: Exception) -> str | None:
+SCHEMA_INSTRUCTIONS = (
+    "\n\nRespond with a single JSON object only (no prose, no code fences) that matches this JSON schema:\n"
+    + json.dumps(RESPONSE_SCHEMA, separators=(",", ":"))
+)
+
+_NEXT_MODE = {"schema": "json_object", "json_object": "none"}
+_UNSUPPORTED_HINTS = (
+    "response_format", "json_schema", "json_object", "structured", "schema", "not supported",
+    "unsupported", "unknown field", "extra inputs", "unrecognized", "invalid type",
+)
+
+
+def _response_format(mode: str) -> dict[str, Any] | None:
+    if mode == "schema":
+        return {
+            "type": "json_schema",
+            "json_schema": {"name": "subnet_refinement", "schema": RESPONSE_SCHEMA, "strict": True},
+        }
+    if mode == "json_object":
+        return {"type": "json_object"}
+    return None
+
+
+def _format_unsupported(exc: Exception) -> bool:
+    """True if a 400/422 looks like the server does not support the requested response_format."""
+    status = getattr(exc, "status_code", None)
+    if status not in (400, 422):
+        return False
+    text = f"{getattr(exc, 'message', '')} {getattr(exc, 'body', '')} {exc}".lower()
+    return any(h in text for h in _UNSUPPORTED_HINTS)
+
+
+def call_openai(
+    client: Any,
+    model: str,
+    summary: dict[str, Any],
+    json_mode: str = "schema",
+    notes: list[str] | None = None,
+) -> Proposal:
+    """Chat Completions request against an OpenAI-compatible endpoint.
+
+    Falls back schema -> json_object -> none when the server rejects ``response_format``; each
+    fallback is recorded in ``notes``. Raises AIUnavailable on refusal/truncation/bad output.
+    """
+    if json_mode not in AI_JSON_MODES:
+        raise AIUnavailable(f"invalid NETFLOWVIZ_AI_JSON_MODE {json_mode!r} (use one of {', '.join(AI_JSON_MODES)})")
+    prompt = user_prompt(summary)
+    mode = json_mode
+    while True:
+        system = SYSTEM_PROMPT if mode == "schema" else SYSTEM_PROMPT + SCHEMA_INSTRUCTIONS
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+        }
+        fmt = _response_format(mode)
+        if fmt is not None:
+            kwargs["response_format"] = fmt
+        try:
+            completion = client.chat.completions.create(**kwargs)
+            break
+        except Exception as exc:  # noqa: BLE001 - re-raised unless it is a format rejection
+            nxt = _NEXT_MODE.get(mode)
+            if nxt is None or not _format_unsupported(exc):
+                raise
+            log.info("AI endpoint rejected response_format %s (%s); retrying with %s", mode, exc, nxt)
+            if notes is not None:
+                notes.append(f"endpoint does not support response_format {mode!r}; fell back to {nxt!r}")
+            mode = nxt
+
+    choices = getattr(completion, "choices", None) or []
+    if not choices:
+        raise AIUnavailable("AI endpoint returned no choices")
+    choice = choices[0]
+    message = getattr(choice, "message", None)
+    refusal = getattr(message, "refusal", None)
+    finish = getattr(choice, "finish_reason", None)
+    if refusal:
+        raise AIUnavailable(f"the model declined the request: {refusal}")
+    if finish == "content_filter":
+        raise AIUnavailable("the model declined the request (content filter)")
+    if finish == "length":
+        raise AIUnavailable("AI response was truncated (finish_reason=length); use a model with a larger context")
+    text = getattr(message, "content", None)
+    if isinstance(text, list):  # some servers return content parts
+        text = "".join(p.get("text", "") if isinstance(p, dict) else getattr(p, "text", "") for p in text)
+    if not text:
+        raise AIUnavailable("AI endpoint returned no text content")
+    return parse_proposal(text, "AI", lenient=True)
+
+
+# ---------------------------------------------------------------- errors
+
+
+def _api_error_message(exc: Exception, settings: Settings | None = None) -> str | None:
     """Map SDK errors to a short reason; None if not an SDK error."""
+    msg = _anthropic_error_message(exc)
+    if msg is None:
+        msg = _openai_error_message(exc, settings or get_settings())
+    return msg
+
+
+def _anthropic_error_message(exc: Exception) -> str | None:
     try:
         import anthropic
     except ImportError:  # pragma: no cover
@@ -282,6 +496,57 @@ def _api_error_message(exc: Exception) -> str | None:
         if "api_key" in msg.lower() or "auth" in msg.lower() or "credential" in msg.lower():
             return "no Anthropic credentials configured (set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN)"
         return f"Anthropic SDK error: {msg}"
+    return None
+
+
+def endpoint_label(settings: Settings) -> str:
+    """Base URL reduced to scheme://host[:port] (never credentials or paths)."""
+    return public_base_url(settings.ai_base_url) or "the OpenAI API"
+
+
+def public_base_url(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    if not url:
+        return ""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        port = parts.port
+    except ValueError:
+        return ""
+    if not host:
+        return ""
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{parts.scheme or 'http'}://{host}{f':{port}' if port else ''}"
+
+
+def _openai_error_message(exc: Exception, settings: Settings) -> str | None:
+    try:
+        import openai
+    except ImportError:  # pragma: no cover
+        return None
+    where = endpoint_label(settings)
+    detail = getattr(exc, "message", None) or str(exc)
+    if isinstance(exc, openai.AuthenticationError):
+        return f"API key rejected by {where} (set NETFLOWVIZ_AI_API_KEY or OPENAI_API_KEY)"
+    if isinstance(exc, openai.PermissionDeniedError):
+        return f"API key lacks permission for this model at {where}"
+    if isinstance(exc, openai.NotFoundError):
+        return f"model or endpoint not found at {where} - check NETFLOWVIZ_AI_MODEL and NETFLOWVIZ_AI_BASE_URL"
+    if isinstance(exc, openai.RateLimitError):
+        return f"{where} rate limited the request; try again later"
+    if isinstance(exc, (openai.BadRequestError, openai.UnprocessableEntityError)):
+        return f"{where} rejected the request: {detail}"
+    if isinstance(exc, openai.APIStatusError):
+        return f"AI endpoint error {exc.status_code} from {where}: {detail}"
+    if isinstance(exc, openai.APITimeoutError):
+        return f"AI request to {where} timed out after {settings.ai_timeout:g}s (raise NETFLOWVIZ_AI_TIMEOUT)"
+    if isinstance(exc, openai.APIConnectionError):
+        return f"could not reach the AI endpoint at {where} (check NETFLOWVIZ_AI_BASE_URL)"
+    if isinstance(exc, openai.OpenAIError):
+        return f"OpenAI SDK error: {detail}"
     return None
 
 
@@ -397,33 +662,56 @@ def refine(
     client: Any = None,
     model: str | None = None,
     tolerance: float = DEFAULT_TOLERANCE,
+    provider: str | None = None,
 ) -> AIOutcome:
-    """Ask Claude to refine ``layout``. Never raises."""
+    """Ask the configured AI backend to refine ``layout``. Never raises."""
     settings = get_settings()
+    provider = (provider or settings.ai_provider or "anthropic").lower()
     model = model or settings.ai_model
+
+    def fail(error: str, with_model: bool = True) -> AIOutcome:
+        return AIOutcome(
+            layout,
+            block=_block(False, model if with_model else None, error=error,
+                         provider=provider if with_model else None),
+        )
+
     if not use_ai:
-        return AIOutcome(layout, block=_block(False, None, error="AI refinement not requested (use_ai=false)"))
+        return fail("AI refinement not requested (use_ai=false)", with_model=False)
     if client is None and not settings.ai_enabled:
-        return AIOutcome(layout, block=_block(False, None, error="AI disabled (NETFLOWVIZ_AI_ENABLED=0)"))
+        return fail("AI disabled (NETFLOWVIZ_AI_ENABLED=0)", with_model=False)
+    if provider not in AI_PROVIDERS:
+        return fail(f"unknown AI provider {provider!r} (NETFLOWVIZ_AI_PROVIDER must be one of "
+                    f"{', '.join(AI_PROVIDERS)})")
+    if not model:
+        return fail("AI not used: no model configured for the openai provider. Set NETFLOWVIZ_AI_MODEL "
+                    "to a model served by the endpoint (e.g. gpt-4o, llama3.1:70b, Qwen/Qwen2.5-72B-Instruct).")
     if not problem.units:
-        return AIOutcome(layout, block=_block(False, model, error="nothing to refine (no placeable units)"))
+        return fail("nothing to refine (no placeable units)")
     try:
         if client is None:
-            client = _make_client()
+            client = _make_client(settings, provider)
         names = problem.name_groups(layout)
-        proposal = call_claude(client, model, build_summary(problem, layout, names))
+        summary = build_summary(problem, layout, names)
+        notes: list[str] = []
+        if provider == "openai":
+            proposal = call_openai(client, model, summary, settings.ai_json_mode, notes)
+        else:
+            proposal = call_claude(client, model, summary)
         new, out_names, rationales, changes, _accepted = apply_proposal(
             problem, layout, names, proposal, tolerance
         )
-        return AIOutcome(new, out_names, rationales, _block(True, model, proposal.summary, changes))
+        return AIOutcome(
+            new, out_names, rationales, _block(True, model, proposal.summary, notes + changes, provider=provider)
+        )
     except AIUnavailable as exc:
-        return AIOutcome(layout, block=_block(False, model, error=str(exc)))
+        return fail(str(exc))
     except Exception as exc:  # noqa: BLE001 - AI must never fail the recommendation
-        msg = _api_error_message(exc)
-        if msg is None and "authentication method" in str(exc):
+        msg = _api_error_message(exc, settings)
+        if msg is None and provider == "anthropic" and "authentication method" in str(exc):
             msg = ("AI not used: no Claude credentials configured. Set ANTHROPIC_API_KEY "
                    "(or run `ant auth login`) on the server to enable AI review.")
         if msg is None:
             log.exception("AI refinement failed")
             msg = f"AI refinement failed: {type(exc).__name__}: {exc}"
-        return AIOutcome(layout, block=_block(False, model, error=msg))
+        return fail(msg)
