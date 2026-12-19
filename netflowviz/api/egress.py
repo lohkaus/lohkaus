@@ -18,9 +18,9 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from ..analysis import egress, egress_rules
+from ..analysis import egress, egress_categories, egress_rules
 from ..auth import current_principal
-from ..models import DnsRecord, EgressRule, NetworkRange
+from ..models import DnsRecord, EgressCategory, EgressRule, NetworkRange
 from ..services.formats import FormatError, detect_format, iso, parse_records
 from ..services.fqdn import clean_fqdn, clean_pattern, parse_ports
 from ..services.ingest import as_utc, normalise_ip, upsert_dns
@@ -119,13 +119,100 @@ def destinations(
     scope: str | None = Query(None, description="internet or a managed range name"),
     status: Literal["allowed", "denied", "unapproved"] | None = None,
     flag: Literal["new", "ip_only", "nonstandard_port", "blocked"] | None = None,
+    category: str | None = Query(None, max_length=64, description="destination category, e.g. file-sharing or uncategorized"),
     q: str | None = Query(None, max_length=200, description="substring of destination, application or DNS name"),
     days_new: int = Query(1, ge=0, le=365, description="first seen within this many days = new"),
     limit: int = Query(2000, ge=1, le=20000),
     db: Session = DB,
 ) -> dict[str, Any]:
     return egress.analyze(db, source=source, application=application, scope=scope, status=status, flag=flag,
-                          q=q, days_new=days_new, limit=limit)
+                          q=q, days_new=days_new, category=category, limit=limit)
+
+
+# --------------------------------------------------------------------------- categories
+class CategoryBody(BaseModel):
+    name: str | None = Field(None, max_length=64)
+    pattern: str | None = Field(None, max_length=255)
+    description: str | None = Field(None, max_length=2000)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str | None) -> str | None:
+        return egress_categories.clean_name(v) if v is not None else v
+
+    @field_validator("pattern")
+    @classmethod
+    def _pattern(cls, v: str | None) -> str | None:
+        return egress_categories.clean_category_pattern(v) if v is not None else v
+
+
+class CategoryCreate(CategoryBody):
+    name: str = Field(..., max_length=64)
+    pattern: str = Field(..., max_length=255)
+
+
+class BulkCategories(BaseModel):
+    categories: list[CategoryCreate] = Field(..., min_length=1, max_length=10000)
+
+
+@router.get("/categories")
+def list_categories(db: Session = DB) -> dict[str, Any]:
+    """Custom entries (editable), the built-in catalogue, and every category name in use."""
+    custom = egress.custom_categories(db)
+    return {"custom": custom, "builtin": egress_categories.BUILTIN,
+            "names": sorted(set(egress_categories.BUILTIN) | {c["name"] for c in custom}),
+            "uncategorized": egress_categories.UNCATEGORIZED}
+
+
+def _add_category(db: Session, body: CategoryCreate, actor: str | None, existing: set[tuple]) -> EgressCategory | None:
+    if (body.name, body.pattern) in existing:
+        return None
+    existing.add((body.name, body.pattern))
+    c = EgressCategory(name=body.name, pattern=body.pattern, description=body.description, created_by=actor)
+    db.add(c)
+    return c
+
+
+@router.post("/categories", status_code=201)
+def create_category(body: CategoryCreate, request: Request, db: Session = DB) -> dict[str, Any]:
+    existing = {(c.name, c.pattern) for c in db.scalars(select(EgressCategory))}
+    c = _add_category(db, body, _actor(request), existing)
+    if c is None:
+        raise HTTPException(status_code=409, detail=f"{body.pattern} is already in category {body.name}")
+    db.commit()
+    return next(x for x in egress.custom_categories(db) if x["id"] == c.id)
+
+
+@router.post("/categories/bulk", status_code=201)
+def create_categories(body: BulkCategories, request: Request, db: Session = DB) -> dict[str, Any]:
+    """Add many entries (e.g. a list exported from a web filter). Duplicates are skipped."""
+    existing = {(c.name, c.pattern) for c in db.scalars(select(EgressCategory))}
+    actor = _actor(request)
+    created = [c for c in (_add_category(db, b, actor, existing) for b in body.categories) if c is not None]
+    db.commit()
+    return {"created": len(created), "skipped": len(body.categories) - len(created)}
+
+
+@router.patch("/categories/{category_id}")
+def update_category(category_id: int, body: CategoryBody, db: Session = DB) -> dict[str, Any]:
+    c = db.get(EgressCategory, category_id)
+    if c is None:
+        raise not_found("category entry", category_id)
+    for k, v in body.model_dump(exclude_unset=True).items():
+        if v is not None or k == "description":
+            setattr(c, k, v)
+    db.commit()
+    return next(x for x in egress.custom_categories(db) if x["id"] == c.id)
+
+
+@router.delete("/categories/{category_id}", status_code=204)
+def delete_category(category_id: int, db: Session = DB) -> Response:
+    c = db.get(EgressCategory, category_id)
+    if c is None:
+        raise not_found("category entry", category_id)
+    db.delete(c)
+    db.commit()
+    return Response(status_code=204)
 
 
 # --------------------------------------------------------------------------- allowlist rules

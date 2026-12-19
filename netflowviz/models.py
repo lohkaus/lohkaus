@@ -406,3 +406,19 @@ class EgressRule(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EgressCategory(Base):
+    """Admin-defined destination category entry (beats the built-in catalogue, see
+    analysis/egress_categories.py). ``pattern``: ``example.com`` (domain + subdomains),
+    ``*.example.com``, or an IP / CIDR."""
+
+    __tablename__ = "egress_categories"
+    __table_args__ = (UniqueConstraint("name", "pattern", name="uq_egress_category"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), index=True)
+    pattern: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

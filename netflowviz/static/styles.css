@@ -477,3 +477,7 @@ body.role-viewer #nav a[data-view="import"] { display: none; }
 /* Internet egress view */
 .eg-code { margin: 0; max-height: 60vh; overflow: auto; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; font-family: var(--mono); font-size: 12px; white-space: pre; }
 #eg-dest-table td { vertical-align: top; }
+.eg-cats .chip { display: inline-flex; align-items: center; gap: 4px; }
+.eg-cats .chip.active .faint { color: inherit; opacity: .8; }
+.eg-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); display: inline-block; }
+.badge.eg-cat { font-size: 11px; }

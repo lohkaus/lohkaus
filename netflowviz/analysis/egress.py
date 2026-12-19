@@ -25,6 +25,11 @@ Allowlist (``EgressRule``)
     allow. Status: ``allowed`` | ``denied`` | ``unapproved``.
 
 Flags
+    ``category``: from admin-defined categories, else the built-in catalogue
+    (``analysis/egress_categories.py``), else ``uncategorized``. Allowlist patterns
+    ``category:<name>`` match every destination of that category.
+
+Flags
     ``new`` (first seen within ``days_new`` days of the newest egress traffic, when the data goes
     back further than that), ``ip_only`` (no
     name), ``nonstandard_port`` (not 80/443), ``blocked`` (the firewall denied some of it).
@@ -41,9 +46,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..dbcompat import chunks
-from ..models import Application, CidrMapping, DnsRecord, EgressRule, Endpoint, FqdnFlow, Flow, NetworkRange, Source
+from ..models import Application, CidrMapping, DnsRecord, EgressCategory, EgressRule, Endpoint, FqdnFlow, Flow, NetworkRange, Source
 from ..services.formats import iso
-from ..services.fqdn import base_domain, parse_ports, pattern_kind, pattern_matches
+from ..services.fqdn import CATEGORY_PREFIX, base_domain, parse_ports, pattern_kind, pattern_matches
+from .egress_categories import Categorizer, expand
 
 INTERNET = "internet"
 WEB_PORTS = {80, 443}
@@ -125,7 +131,7 @@ class Allowlist:
             self.rules.append({**d, "_ports": ports})
 
     def evaluate(self, application: str | None, scope: str, fqdn: str | None, ip: str | None,
-                 port: int | None) -> tuple[str, int | None]:
+                 port: int | None, category: str | None = None) -> tuple[str, int | None]:
         best: tuple[int, int, dict] | None = None
         for r in self.rules:
             if r.get("application") and r["application"] != application:
@@ -134,7 +140,7 @@ class Allowlist:
                 continue
             if r["_ports"] and port not in r["_ports"]:
                 continue
-            if not pattern_matches(r["pattern"], fqdn, ip):
+            if not pattern_matches(r["pattern"], fqdn, ip, category):
                 continue
             rank = (1 if r.get("application") else 0, 1 if r["action"] == "deny" else 0)
             if best is None or rank > best[:2]:
@@ -146,6 +152,12 @@ class Allowlist:
 
 
 # --------------------------------------------------------------------------- analysis
+def custom_categories(db: Session) -> list[dict]:
+    return [{"id": c.id, "name": c.name, "pattern": c.pattern, "description": c.description,
+             "created_by": c.created_by, "created_at": iso(c.created_at)}
+            for c in db.scalars(select(EgressCategory).order_by(EgressCategory.name, EgressCategory.pattern))]
+
+
 def _app_by_ip(db: Session) -> dict[str, str]:
     rows = db.execute(select(Endpoint.ip, Application.name).join(Application, Endpoint.application_id == Application.id))
     return {ip: name for ip, name in rows}
@@ -214,8 +226,9 @@ def collect(db: Session, source: str | None = None, matcher: RangeMatcher | None
 
 def analyze(db: Session, *, source: str | None = None, application: str | None = None, scope: str | None = None,
             status: str | None = None, flag: str | None = None, q: str | None = None, days_new: int = 1,
-            limit: int = 2000) -> dict[str, Any]:
+            category: str | None = None, limit: int = 2000) -> dict[str, Any]:
     matcher = load_matcher(db)
+    categorizer = Categorizer(custom_categories(db))
     allow = Allowlist(db.scalars(select(EgressRule)))
     apps = _app_by_ip(db)
     obs = collect(db, source=source, matcher=matcher)
@@ -262,8 +275,9 @@ def analyze(db: Session, *, source: str | None = None, application: str | None =
 
     rows: list[dict] = []
     for g in groups.values():
-        st, rule_id = allow.evaluate(g["application"], g["scope"], g["fqdn"],
-                                     next(iter(sorted(g["_dst"])), None) if not g["fqdn"] else None, g["port"])
+        first_ip = next(iter(sorted(g["_dst"])), None) if not g["fqdn"] else None
+        cat, cat_origin = categorizer.categorize(g["fqdn"], first_ip)
+        st, rule_id = allow.evaluate(g["application"], g["scope"], g["fqdn"], first_ip, g["port"], cat)
         flags = []
         if new_since is not None and g["first_seen"] is not None and g["first_seen"] >= new_since:
             flags.append("new")
@@ -278,6 +292,7 @@ def analyze(db: Session, *, source: str | None = None, application: str | None =
         rows.append({
             "application": g["application"], "scope": g["scope"], "destination": g["destination"],
             "fqdn": g["fqdn"], "domain": base_domain(g["fqdn"]) if g["fqdn"] else None,
+            "category": cat, "category_source": cat_origin,
             "protocol": g["protocol"], "port": g["port"], "connections": g["connections"], "bytes": g["bytes"],
             "allowed_connections": g["allowed_connections"], "denied_connections": g["denied_connections"],
             "first_seen": iso(g["first_seen"]), "last_seen": iso(g["last_seen"]),
@@ -289,6 +304,7 @@ def analyze(db: Session, *, source: str | None = None, application: str | None =
         })
 
     summary = _summary(rows, matcher, reference, days_new)
+    summary["categories"] = categorizer.all_names()
     needle = (q or "").strip().lower()
     filtered = [
         r for r in rows
@@ -296,7 +312,9 @@ def analyze(db: Session, *, source: str | None = None, application: str | None =
         and (not scope or r["scope"] == scope)
         and (not status or r["status"] == status)
         and (not flag or flag in r["flags"])
+        and (not category or r["category"] == category)
         and (not needle or needle in (r["destination"] or "").lower() or needle in (r["application"] or "").lower()
+             or needle in r["category"]
              or any(needle in n for n in r["dns_names"]))
     ]
     order = {"denied": 1, "unapproved": 0, "allowed": 2}
@@ -307,11 +325,17 @@ def analyze(db: Session, *, source: str | None = None, application: str | None =
 def _summary(rows: list[dict], matcher: RangeMatcher, reference: datetime | None, days_new: int) -> dict[str, Any]:
     by_status = {s: 0 for s in STATUSES}
     by_scope: dict[str, int] = defaultdict(int)
+    by_category: dict[str, dict] = {}
     domains: dict[str, dict] = {}
     apps: dict[str, dict] = {}
     for r in rows:
         by_status[r["status"]] += 1
         by_scope[r["scope"]] += r["connections"]
+        c = by_category.setdefault(r["category"], {"category": r["category"], "destinations": 0, "connections": 0,
+                                                   "unapproved": 0})
+        c["destinations"] += 1
+        c["connections"] += r["connections"]
+        c["unapproved"] += r["status"] == "unapproved"
         if r["domain"]:
             d = domains.setdefault(r["domain"], {"domain": r["domain"], "connections": 0, "names": set(),
                                                  "applications": set(), "unapproved": 0})
@@ -331,6 +355,7 @@ def _summary(rows: list[dict], matcher: RangeMatcher, reference: datetime | None
         "bytes": sum(r["bytes"] for r in rows),
         "by_status": by_status,
         "by_scope": dict(sorted(by_scope.items(), key=lambda x: -x[1])),
+        "by_category": sorted(by_category.values(), key=lambda c: (-c["connections"], c["category"])),
         "new": sum("new" in r["flags"] for r in rows),
         "ip_only": sum("ip_only" in r["flags"] for r in rows),
         "named": sum(1 for r in rows if r["fqdn"]),
@@ -369,8 +394,12 @@ def app_sources(db: Session) -> dict[str, list[str]]:
 
 
 def export_rules(db: Session, include_deny: bool = True) -> list[dict]:
-    """Allowlist rules ready for rendering: grouped per (action, application, scope, ports, kind)."""
+    """Allowlist rules ready for rendering: grouped per (action, application, scope, ports, kind).
+
+    ``category:<name>`` patterns are expanded to the category's custom and built-in patterns.
+    """
     sources = app_sources(db)
+    custom = custom_categories(db)
     grouped: dict[tuple, dict] = {}
     for r in db.scalars(select(EgressRule).order_by(EgressRule.id)):
         if r.action == "deny" and not include_deny:
@@ -379,16 +408,20 @@ def export_rules(db: Session, include_deny: bool = True) -> list[dict]:
             ports = parse_ports(r.ports)
         except ValueError:
             continue
-        kind = pattern_kind(r.pattern)
-        key = (r.action, r.application or "", r.scope or "", tuple(ports), "ip" if kind == "ip" else "name")
-        g = grouped.setdefault(key, {
-            "action": r.action, "application": r.application or None, "scope": r.scope or None,
-            "ports": ports, "kind": key[-1], "destinations": [], "rule_ids": [],
-            "sources": sources.get(r.application, []) if r.application else [],
-        })
-        if r.pattern not in g["destinations"]:
-            g["destinations"].append(r.pattern)
-        g["rule_ids"].append(r.id)
+        patterns = expand(r.pattern[len(CATEGORY_PREFIX):], custom) if pattern_kind(r.pattern) == "category" \
+            else [r.pattern]
+        for pattern in patterns:
+            kind = "ip" if pattern_kind(pattern) == "ip" else "name"
+            key = (r.action, r.application or "", r.scope or "", tuple(ports), kind)
+            g = grouped.setdefault(key, {
+                "action": r.action, "application": r.application or None, "scope": r.scope or None,
+                "ports": ports, "kind": kind, "destinations": [], "rule_ids": [],
+                "sources": sources.get(r.application, []) if r.application else [],
+            })
+            if pattern not in g["destinations"]:
+                g["destinations"].append(pattern)
+            if r.id not in g["rule_ids"]:
+                g["rule_ids"].append(r.id)
     # deny first (a deny for an app must precede broader allows), then app-specific, then global
     return sorted(grouped.values(), key=lambda g: (g["action"] != "deny", g["application"] is None,
                                                    g["application"] or "", g["scope"] or "", g["ports"]))

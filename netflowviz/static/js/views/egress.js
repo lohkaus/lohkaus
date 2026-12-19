@@ -3,7 +3,7 @@
 import { api, getApplications, hasRole } from '../api.js';
 import { html, setHTML, fmtNum, fmtBytes, fmtDate, loading, emptyState, toast, toastError, openModal, confirmDialog, formData, download, copyText, debounce } from '../util.js';
 
-const TABS = [['destinations', 'Destinations'], ['rules', 'Allowlist'], ['ranges', 'Network ranges'], ['dns', 'DNS names'], ['export', 'Export rules']];
+const TABS = [['destinations', 'Destinations'], ['categories', 'Categories'], ['rules', 'Allowlist'], ['ranges', 'Network ranges'], ['dns', 'DNS names'], ['export', 'Export rules']];
 const STATUS = { allowed: ['allowed', 'good'], denied: ['denied by allowlist', 'bad'], unapproved: ['not approved', 'warn'] };
 const FLAGS = { new: ['new', 'accent'], ip_only: ['no name', 'warn'], nonstandard_port: ['non-web port', ''], blocked: ['firewall blocked', 'bad'] };
 const FORMATS = [['azure', 'Azure Firewall policy (application + network rules)'], ['paloalto', 'Palo Alto PAN-OS (URL categories, FQDN objects)'],
@@ -11,7 +11,7 @@ const FORMATS = [['azure', 'Azure Firewall policy (application + network rules)'
 const MAX_ROWS = 500;
 
 let root = null;
-const st = { tab: 'destinations', data: null, filters: { application: '', scope: '', status: '', flag: '', q: '', days_new: 1 }, selected: new Set(), rules: [], ranges: [], exportFmt: 'azure' };
+const st = { tab: 'destinations', data: null, filters: { application: '', scope: '', category: '', status: '', flag: '', q: '', days_new: 1 }, selected: new Set(), rules: [], ranges: [], exportFmt: 'azure' };
 
 export function update(args) {
   if (!root) return false;
@@ -43,11 +43,13 @@ async function renderTab() {
   if (!root) return;
   root.querySelectorAll('#eg-tabs [data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === st.tab));
   const body = root.querySelector('#eg-body');
+  body.onclick = null;  // tab handlers attach to this shared container
   setHTML(body, loading());
   try {
     if (!st.data) await loadDestinations();
     renderTiles();
     if (st.tab === 'destinations') renderDestinations(body);
+    else if (st.tab === 'categories') await renderCategories(body);
     else if (st.tab === 'rules') await renderRules(body);
     else if (st.tab === 'ranges') await renderRanges(body);
     else if (st.tab === 'dns') await renderDns(body);
@@ -78,7 +80,16 @@ function renderTiles() {
 }
 
 /* ---------------- destinations ---------------- */
+function catBadge(r) {
+  if (r.category === 'uncategorized') return html`<span class="badge eg-cat faint" title="No category matches. Add one on the Categories tab.">uncategorized</span>`;
+  return html`<span class="badge eg-cat ${r.category_source === 'custom' ? 'accent' : ''}" title="${r.category_source === 'custom' ? 'your category' : 'built-in category'}">${r.category}</span>`;
+}
+
 function destCell(r) {
+  return html`${destName(r)}<div style="margin-top:3px">${catBadge(r)}</div>`;
+}
+
+function destName(r) {
   if (r.fqdn) {
     const how = r.resolved_by === 'dns' ? html` <span class="badge" title="Named from DNS evidence">dns</span>` : '';
     return html`<b>${r.fqdn}</b>${how}${r.dst_ip_count ? html`<div class="faint small">${r.dst_ips.slice(0, 3).join(', ')}${r.dst_ip_count > 3 ? ` +${r.dst_ip_count - 3}` : ''}</div>` : ''}`;
@@ -95,10 +106,14 @@ function renderDestinations(body) {
     <div class="toolbar" style="padding:12px 14px" id="eg-filters">
       <label class="field">Application<select name="application">${opt('', 'all', f.application)}${apps.map((a) => opt(a ?? '-', a ?? '(no application)', f.application))}</select></label>
       <label class="field">Destination scope<select name="scope">${opt('', 'all', f.scope)}${d.summary.scopes.map((s) => opt(s, s, f.scope))}</select></label>
+      <label class="field">Category<select name="category">${opt('', 'all', f.category)}${[...d.summary.categories, 'uncategorized'].map((c) => opt(c, c, f.category))}</select></label>
       <label class="field">Status<select name="status">${opt('', 'all', f.status)}${Object.entries(STATUS).map(([k, [l]]) => opt(k, l, f.status))}</select></label>
       <label class="field">Flag<select name="flag">${opt('', 'any', f.flag)}${Object.entries(FLAGS).map(([k, [l]]) => opt(k, l, f.flag))}</select></label>
       <label class="field">New = first seen in last<select name="days_new">${[1, 2, 7, 30].map((n) => opt(n, `${n} day${n > 1 ? 's' : ''}`, f.days_new))}</select></label>
       <label class="field" style="flex:1;min-width:180px">Search<input type="search" name="q" value="${f.q}" placeholder="domain, IP or application"></label>
+    </div>
+    <div class="chips eg-cats" id="eg-cat-chips" style="padding:0 14px 12px" aria-label="Destinations by category">
+      ${d.summary.by_category.map((c) => html`<button type="button" class="chip ${f.category === c.category ? 'active' : ''}" data-cat="${c.category}" title="${c.destinations} destinations, ${c.unapproved} not approved">${c.category} <span class="faint">${fmtNum(c.connections)}</span>${c.unapproved ? html` <span class="eg-dot" aria-label="${c.unapproved} not approved"></span>` : ''}</button>`)}
     </div>
     <div class="toolbar write-only" style="padding:0 14px 12px">
       <button class="btn small primary" type="button" id="eg-approve-sel" disabled>✓ Approve selected</button>
@@ -113,6 +128,14 @@ function renderDestinations(body) {
     try { await loadDestinations(); renderTiles(); renderTable(body); } catch (e) { toastError(e); }
   };
   fbox.querySelectorAll('select').forEach((s) => (s.onchange = apply));
+  body.querySelector('#eg-cat-chips').onclick = (e) => {
+    const b = e.target.closest('[data-cat]');
+    if (!b) return;
+    st.filters.category = st.filters.category === b.dataset.cat ? '' : b.dataset.cat;
+    st.selected.clear();
+    st.data = null;
+    renderTab();
+  };
   fbox.querySelector('input[name=q]').oninput = debounce(apply, 300);
   body.querySelector('#eg-approve-sel').onclick = () => approveRows(d.items.filter((r) => st.selected.has(key(r))));
   body.querySelector('#eg-approve-all').onclick = async () => {
@@ -200,17 +223,100 @@ async function approveRows(rows) {
   } catch (e) { toastError(e); }
 }
 
+/* ---------------- categories ---------------- */
+function categoryForm(entry, names) {
+  const c = entry || {};
+  openModal(entry ? 'Edit category entry' : 'Add to a category', html`
+    <div class="form-grid">
+      <label class="field">Category *<input type="text" name="name" required list="eg-cat-names" value="${c.name || ''}" placeholder="e.g. business-partners"><datalist id="eg-cat-names">${names.map((n) => html`<option value="${n}">`)}</datalist></label>
+      <label class="field">Pattern *<input type="text" name="pattern" required value="${c.pattern || ''}" placeholder="example.com, *.example.com or 203.0.113.0/24"></label>
+      <div class="span-2 hint"><code>example.com</code> covers the domain and every subdomain, <code>*.example.com</code> only subdomains; an IP / CIDR categorises destinations without a name. Your entries beat the built-in list.</div>
+      <label class="field span-2">Description<input type="text" name="description" value="${c.description || ''}"></label>
+    </div>`, {
+    onSubmit: async (form) => {
+      const v = formData(form);
+      if (entry) await api.patch(`/egress/categories/${entry.id}`, v); else await api.post('/egress/categories', v);
+      toast(entry ? 'Entry updated' : 'Entry added', 'success');
+      st.data = null;
+      renderTab();
+    },
+  });
+}
+
+function bulkCategoryForm() {
+  openModal('Import category entries', html`
+    <p class="muted small">One entry per line: <code>category,pattern[,description]</code>, for example a block list exported from a web filter.</p>
+    <label class="field"><textarea name="lines" rows="10" class="code-like" placeholder="file-sharing,dropbox.com&#10;business-partners,*.partner.example,logistics partner&#10;vpn-partners,145.40.12.0/24"></textarea></label>`, {
+    submitLabel: 'Import',
+    onSubmit: async (form) => {
+      const categories = form.elements.lines.value.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => {
+        const [name, pattern, ...rest] = l.split(',').map((x) => x.trim());
+        return { name, pattern, description: rest.join(',') || null };
+      });
+      if (!categories.length) throw new Error('Nothing to import');
+      const res = await api.post('/egress/categories/bulk', { categories });
+      toast(`${res.created} entries added${res.skipped ? `, ${res.skipped} already existed` : ''}`, 'success');
+      st.data = null;
+      renderTab();
+    },
+  });
+}
+
+async function renderCategories(body) {
+  const cats = await api.get('/egress/categories');
+  const stats = new Map(st.data.summary.by_category.map((c) => [c.category, c]));
+  const custom = cats.custom;
+  setHTML(body, html`<div class="stack">
+    <div class="card flush">
+      <div class="card-head" style="padding:12px 14px 0"><p class="muted small" style="margin:0;flex:1">Every destination gets a category: from your entries first, then the built-in list, else <b>uncategorized</b>.
+        Filter the Destinations tab by category, or allow / deny a whole category with an allowlist rule <code>category:&lt;name&gt;</code>.</p>
+        <button class="btn write-only" type="button" id="eg-cat-bulk">⇧ Import list</button>
+        <button class="btn primary write-only" type="button" id="eg-cat-new">+ Add entry</button></div>
+      <div id="eg-cat-custom">${custom.length ? html`<div class="table-wrap"><table class="tbl"><thead><tr><th>Category</th><th>Pattern</th><th>Description</th><th>Added by</th><th></th></tr></thead>
+        <tbody>${custom.map((c) => html`<tr><td><span class="badge accent">${c.name}</span></td><td><code>${c.pattern}</code></td><td class="small muted">${c.description || ''}</td>
+          <td class="small faint">${c.created_by || ''}</td>
+          <td class="nowrap right"><button class="btn small write-only" data-edit="${c.id}">Edit</button> <button class="btn small danger" data-del="${c.id}">Delete</button></td></tr>`)}</tbody></table></div>`
+        : emptyState('No entries of your own yet', 'Add partner domains, internal SaaS or anything the built-in list does not know.')}</div>
+    </div>
+    <div class="card flush">
+      <div class="card-head" style="padding:12px 14px 0"><h2>Categories in use</h2></div>
+      <div class="table-wrap"><table class="tbl"><thead><tr><th>Category</th><th class="right">Destinations</th><th class="right">Not approved</th><th class="right">Connections</th><th>Built-in domains</th><th></th></tr></thead>
+        <tbody>${[...cats.names, cats.uncategorized].map((n) => {
+          const s = stats.get(n);
+          const builtin = cats.builtin[n] || [];
+          return html`<tr class="${s ? '' : 'faint'}"><td><b>${n}</b>${custom.some((c) => c.name === n) ? html` <span class="badge accent">custom</span>` : ''}</td>
+            <td class="right">${fmtNum(s ? s.destinations : 0)}</td><td class="right">${s && s.unapproved ? html`<span class="badge warn">${fmtNum(s.unapproved)}</span>` : '0'}</td>
+            <td class="right">${fmtNum(s ? s.connections : 0)}</td>
+            <td class="small muted" title="${builtin.join(', ')}">${builtin.slice(0, 6).join(', ')}${builtin.length > 6 ? ` +${builtin.length - 6}` : ''}</td>
+            <td class="right nowrap">${s ? html`<a class="btn small" href="#/egress" data-show="${n}">Show</a>` : ''}</td></tr>`;
+        })}</tbody></table></div>
+    </div></div>`);
+  body.querySelector('#eg-cat-new').onclick = () => categoryForm(null, cats.names);
+  body.querySelector('#eg-cat-bulk').onclick = bulkCategoryForm;
+  body.onclick = async (e) => {
+    const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]'), show = e.target.closest('[data-show]');
+    if (ed) categoryForm(custom.find((c) => String(c.id) === ed.dataset.edit), cats.names);
+    if (show) { st.filters.category = show.dataset.show; st.data = null; }
+    if (del) {
+      const c = custom.find((x) => String(x.id) === del.dataset.del);
+      if (!c || !(await confirmDialog(`Remove ${c.pattern} from ${c.name}?`))) return;
+      try { await api.del(`/egress/categories/${c.id}`); toast('Entry removed', 'success'); st.data = null; renderTab(); } catch (err) { toastError(err); }
+    }
+  };
+}
+
 /* ---------------- allowlist rules ---------------- */
 async function ruleForm(rule, fromRow) {
   let apps = [];
   try { apps = (await getApplications()).map((a) => a.name).sort(); } catch { /* free text */ }
   const r = rule || (fromRow ? ruleFromRow(fromRow) : { action: 'allow', ports: '443', pattern: '', application: null, scope: '' });
   const domain = fromRow && fromRow.domain;
+  const cat = fromRow && fromRow.category !== 'uncategorized' ? fromRow.category : null;
   const scopes = st.data ? st.data.summary.scopes.filter((s) => s !== 'internet') : [];
   openModal(rule ? 'Edit allowlist rule' : 'New allowlist rule', html`
     <div class="form-grid">
-      <label class="field span-2">Destination pattern *<input type="text" name="pattern" required value="${r.pattern || ''}" placeholder="api.example.com, *.example.com, * or 203.0.113.0/24">
-        <span class="hint">Exact name, <code>*.domain</code> for any subdomain (not the domain itself), <code>*</code> for anything, or an IP / CIDR for destinations without a name.${domain ? html` Whole domain: <a href="#" id="eg-use-domain">*.${domain}</a>` : ''}</span></label>
+      <label class="field span-2">Destination pattern *<input type="text" name="pattern" required value="${r.pattern || ''}" placeholder="api.example.com, *.example.com, category:file-sharing, * or 203.0.113.0/24">
+        <span class="hint">Exact name, <code>*.domain</code> for any subdomain (not the domain itself), <code>category:&lt;name&gt;</code> for every destination in a category, <code>*</code> for anything, or an IP / CIDR for destinations without a name.${domain ? html` Whole domain: <a href="#" data-use="*.${domain}">*.${domain}</a>.` : ''}${cat ? html` Whole category: <a href="#" data-use="category:${cat}">category:${cat}</a>.` : ''}</span></label>
       <label class="field">Application<input type="text" name="application" list="eg-apps" value="${r.application || ''}" placeholder="empty = every source"><datalist id="eg-apps">${apps.map((a) => html`<option value="${a}">`)}</datalist></label>
       <label class="field">Ports<input type="text" name="ports" value="${r.ports || ''}" placeholder="443, 8443 (empty = any)"></label>
       <label class="field">Scope<select name="scope"><option value="">any egress destination</option><option value="internet" ${r.scope === 'internet' ? 'selected' : ''}>internet only</option>${scopes.map((s) => html`<option ${r.scope === s ? 'selected' : ''}>${s}</option>`)}</select></label>
@@ -227,8 +333,9 @@ async function ruleForm(rule, fromRow) {
       renderTab();
     },
   });
-  const link = document.getElementById('eg-use-domain');
-  if (link) link.onclick = (e) => { e.preventDefault(); document.querySelector('#modal input[name=pattern]').value = `*.${domain}`; };
+  document.querySelectorAll('#modal [data-use]').forEach((a) => {
+    a.onclick = (e) => { e.preventDefault(); document.querySelector('#modal input[name=pattern]').value = a.dataset.use; };
+  });
 }
 
 async function renderRules(body) {

@@ -351,7 +351,14 @@ EGRESS: list[tuple[str, str, int, float, str, bool]] = [
     ("data-warehouse", "s3.eu-west-1.amazonaws.com", 443, 4, "allow", False),
     ("payment-service", "sftp.partner-pay.example", 22, 2, "allow", False),
 ]
-EGRESS_PROXY_IP = "10.30.0.40"
+SAMPLE_CATEGORIES = [
+    {"name": "business-partners", "pattern": "payment-processor.example", "description": "contracted partners"},
+    {"name": "business-partners", "pattern": "shipping-partner.example", "description": "contracted partners"},
+    {"name": "business-partners", "pattern": "partner-pay.example", "description": "contracted partners"},
+    {"name": "file-sharing", "pattern": "fileshare-free.example.net", "description": "free file hosting"},
+    {"name": "p2p", "pattern": "torrent-tracker.example.org", "description": "BitTorrent trackers"},
+    {"name": "vendor-updates", "pattern": "oldvendor.example", "description": "legacy vendor update server"},
+]
 SAMPLE_RANGES = [
     {"name": "payment-partner", "cidr": PARTNER_CIDR, "kind": "managed",
      "description": "payment processor network: FQDN allowlist applies"},
@@ -460,12 +467,16 @@ def load_sample(
     servers = import_servers(db, generate_server_list(seed=seed))
     egress = None
     if with_egress:
-        from .models import NetworkRange
+        from .models import EgressCategory, NetworkRange
 
         known = {(r.cidr, r.kind) for r in db.scalars(select(NetworkRange))}
         for r in SAMPLE_RANGES:
             if (r["cidr"], r["kind"]) not in known:
                 db.add(NetworkRange(**r, created_by="sample"))
+        known_cats = {(c.name, c.pattern) for c in db.scalars(select(EgressCategory))}
+        for c in SAMPLE_CATEGORIES:
+            if (c["name"], c["pattern"]) not in known_cats:
+                db.add(EgressCategory(**c, created_by="sample"))
         db.commit()
         egress = ingest_records(db, generate_egress_records(seed=seed), source="sample-proxy",
                                 source_kind="sample", fmt="sample").model_dump()

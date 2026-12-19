@@ -77,11 +77,21 @@ def port_from_url(value: object) -> int | None:
     return {"https": 443, "http": 80}.get((parts.scheme or "").lower())
 
 
+CATEGORY_PREFIX = "category:"
+_CATEGORY_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+
+
 def clean_pattern(value: object) -> str:
-    """Validate an allowlist pattern: FQDN, ``*.domain``, ``*`` or an IP / CIDR. Raises ValueError."""
+    """Validate an allowlist pattern: FQDN, ``*.domain``, ``*``, ``category:<name>`` or an IP / CIDR.
+    Raises ValueError."""
     text = str(value or "").strip().lower().rstrip(".")
     if text in ("*", "any"):
         return "*"
+    if text.startswith(CATEGORY_PREFIX):
+        name = text[len(CATEGORY_PREFIX):].strip().replace(" ", "-")
+        if not _CATEGORY_NAME.match(name):
+            raise ValueError(f"invalid category name in {value!r}")
+        return CATEGORY_PREFIX + name
     if text.startswith("*."):
         base = clean_fqdn(text[2:])
         if not base:
@@ -98,18 +108,22 @@ def clean_pattern(value: object) -> str:
 
 
 def pattern_kind(pattern: str) -> str:
-    """``any`` | ``wildcard`` | ``fqdn`` | ``ip``."""
+    """``any`` | ``category`` | ``wildcard`` | ``fqdn`` | ``ip``."""
     if pattern == "*":
         return "any"
+    if pattern.startswith(CATEGORY_PREFIX):
+        return "category"
     if pattern.startswith("*."):
         return "wildcard"
     return "fqdn" if clean_fqdn(pattern) == pattern else "ip"
 
 
-def pattern_matches(pattern: str, fqdn: str | None, ip: str | None) -> bool:
+def pattern_matches(pattern: str, fqdn: str | None, ip: str | None, category: str | None = None) -> bool:
     kind = pattern_kind(pattern)
     if kind == "any":
         return True
+    if kind == "category":
+        return category is not None and pattern[len(CATEGORY_PREFIX):] == category
     if kind == "wildcard":
         return bool(fqdn) and fqdn.endswith(pattern[1:])
     if kind == "fqdn":

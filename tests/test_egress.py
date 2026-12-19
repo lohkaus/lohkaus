@@ -268,3 +268,79 @@ def test_feature_flag_off_hides_api(tmp_path, monkeypatch):
 
 def test_feature_flag_on_by_default(client):
     assert client.get("/api/v1/auth/me").json()["features"] == {"egress": True}
+
+
+# --------------------------------------------------------------------------- categories
+def test_categorizer_builtin_custom_and_specificity():
+    from netflowviz.analysis.egress_categories import Categorizer, clean_category_pattern, clean_name, expand
+
+    c = Categorizer([{"name": "partners", "pattern": "github.com"}, {"name": "vpn", "pattern": "145.40.0.0/16"},
+                     {"name": "sub-only", "pattern": "*.corp.example"}])
+    assert c.categorize("outlook.office365.com") == ("microsoft-365", "builtin")
+    assert c.categorize("api.github.com") == ("partners", "custom")  # custom beats built-in
+    assert c.categorize("time.cloudflare.com")[0] == "time-sync"  # more specific than cloudflare.com (cdn)
+    assert c.categorize("cloudflare.com")[0] == "cdn"
+    assert c.categorize("corp.example") == ("uncategorized", None)  # *. = subdomains only
+    assert c.categorize("a.corp.example")[0] == "sub-only"
+    assert c.categorize(None, "145.40.1.1") == ("vpn", "custom")
+    assert c.categorize("notgithub.com")[0] == "uncategorized"
+    assert clean_name("Business Partners") == "business-partners"
+    with pytest.raises(ValueError):
+        clean_name("uncategorized")
+    with pytest.raises(ValueError):
+        clean_category_pattern("not valid!")
+    assert expand("paste-sites", [])[:2] == ["pastebin.com", "*.pastebin.com"]
+    assert expand("mine", [{"name": "mine", "pattern": "a.example"}]) == ["a.example", "*.a.example"]
+
+
+def test_category_filter_rules_and_export(client):
+    _imp(client, [
+        {"src_ip": "10.0.0.5", "dst_ip": "140.82.112.6", "dst_port": 443, "dst_fqdn": "api.github.com",
+         "src_app": "ci", "timestamp": T},
+        {"src_ip": "10.0.0.5", "dst_ip": "52.1.1.9", "dst_port": 443, "dst_fqdn": "www.dropbox.com",
+         "src_app": "ci", "timestamp": T},
+        {"src_ip": "10.0.0.5", "dst_ip": "52.1.1.10", "dst_port": 443, "dst_fqdn": "api.logistics.example",
+         "src_app": "ci", "timestamp": T},
+    ])
+    d = _dest(client)
+    assert {r["destination"]: r["category"] for r in d["items"]} == {
+        "api.github.com": "code-repository", "www.dropbox.com": "file-sharing",
+        "api.logistics.example": "uncategorized"}
+    assert "file-sharing" in d["summary"]["categories"]
+
+    r = client.post("/api/v1/egress/categories", json={"name": "Partners", "pattern": "logistics.example"})
+    assert r.status_code == 201 and r.json()["name"] == "partners"
+    assert client.post("/api/v1/egress/categories", json={"name": "partners", "pattern": "logistics.example"}).status_code == 409
+    assert client.post("/api/v1/egress/categories", json={"name": "x", "pattern": "bad pattern"}).status_code == 422
+    bulk = client.post("/api/v1/egress/categories/bulk", json={"categories": [
+        {"name": "partners", "pattern": "logistics.example"}, {"name": "partners", "pattern": "*.freight.example"}]})
+    assert bulk.json() == {"created": 1, "skipped": 1}
+    cats = client.get("/api/v1/egress/categories").json()
+    assert "partners" in cats["names"] and "microsoft-365" in cats["builtin"] and len(cats["custom"]) == 2
+
+    d = _dest(client, category="partners")
+    assert [r["destination"] for r in d["items"]] == ["api.logistics.example"]
+    assert _row(d, "api.logistics.example")["category_source"] == "custom"
+    assert [c["category"] for c in d["summary"]["by_category"]] == sorted(
+        ["partners", "file-sharing", "code-repository"])  # equal connections -> by name
+    assert [r["destination"] for r in _dest(client, q="file-shar")["items"]] == ["www.dropbox.com"]
+
+    client.post("/api/v1/egress/rules/bulk", json={"rules": [
+        {"pattern": "category:file-sharing", "action": "deny"},
+        {"application": "ci", "pattern": "Category:Partners", "ports": "443"},
+    ]})
+    assert client.post("/api/v1/egress/rules", json={"pattern": "category:bad name!"}).status_code == 422
+    d = _dest(client)
+    assert _row(d, "www.dropbox.com")["status"] == "denied"
+    assert _row(d, "api.logistics.example")["status"] == "allowed"
+    assert _row(d, "api.github.com")["status"] == "unapproved"
+
+    squid = client.get("/api/v1/egress/export", params={"format": "squid"}).text
+    assert ".dropbox.com" in squid and ".logistics.example" in squid and ".freight.example" in squid
+    az = json.loads(client.get("/api/v1/egress/export", params={"format": "azure"}).text)
+    fqdns = [f for c in az["properties"]["ruleCollections"] for r in c["rules"] for f in r.get("targetFqdns", [])]
+    assert "*.dropbox.com" in fqdns and "logistics.example" in fqdns
+
+    cid = cats["custom"][0]["id"]
+    assert client.patch(f"/api/v1/egress/categories/{cid}", json={"description": "x"}).json()["description"] == "x"
+    assert client.delete(f"/api/v1/egress/categories/{cid}").status_code == 204
