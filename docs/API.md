@@ -240,7 +240,7 @@ Phased plan from the current addresses to a recommendation's subnets. It is stor
 A plan is a subnet layout you design yourself. It is compared with the current subnets and, optionally, a recommendation on the same **endpoint-level** flow graph (allowed flows), so the numbers are directly comparable. UI: "Re-subnet".
 
 Plan fields: `{"name", "description", "base_cidr", "recommendation_id", "seed", "subnets": [{"name", "cidr" | null, "zone", "environment", "description"}], "assignments": {"app:<application>" | "ip:<address>": "<subnet name>"}}`.
-* An `ip:` assignment wins over the `app:` assignment of the endpoint's application. Endpoints without an assignment **keep their current subnet** (named by its CIDR), so a plan can be a few moves on top of today's addressing or a full new design.
+* An `ip:` assignment (a single server) wins over the `app:` assignment of the endpoint's application; the application's other servers follow the `app:` assignment. A plan subnet whose CIDR equals a current subnet is that subnet renamed: endpoints that stay put are counted in it, and `endpoints_moved` compares networks, not names. Endpoints without an assignment **keep their current subnet** (named by its CIDR), so a plan can be a few moves on top of today's addressing or a full new design.
 * Subnets without `cidr` get the smallest aligned block for `ceil(endpoints * 1.5) + 5` addresses (never smaller than /28) from `base_cidr` that overlaps neither another plan subnet nor any current subnet.
 * Errors (422): duplicate or blank subnet names, invalid CIDR, assignments to undefined subnets, keys not starting with `app:` / `ip:`.
 
@@ -258,6 +258,7 @@ Compare result:
  "recommendation": {"id", "name"} | null, "endpoint_count": 60,
  "nodes": [{"key": "app:orders", "label", "application", "zone", "environment", "endpoint_count", "connections", "ips",
             "assigned": "subnet" | null, "overrides": {"10.2.0.5": "subnet"},
+            "endpoints": [{"ip", "key": "ip:10.2.0.5", "label", "server_type", "zone", "environment", "assigned", "current", "recommendation", "plan"}],
             "current": [{"subnet", "endpoints"}], "recommendation": [...] | null, "plan": [...]}],
  "pairs": [{"source", "target", "source_key", "target_key", "connections", "services": ["tcp/5432"],
             "current": {"crossing": 1200, "subnets": ["10.2.0.0/24 → 10.2.1.0/24"]}, "recommendation": {...} | null, "plan": {...}}],

@@ -7,7 +7,9 @@ A *subnet plan* is a layout the user designs by hand::
      "assignments": {"app:<application>": "web", "ip:<address>": "web"}}
 
 Assignments are keyed like graph node ids. An ``ip:`` key wins over the ``app:`` key of the
-endpoint's application. Endpoints without an assignment keep their current subnet (so a plan
+endpoint's application, so single servers can be moved while the rest of their application
+follows the ``app:`` assignment (or stays where it is). A plan subnet whose CIDR equals a current
+subnet is that subnet under a new name: endpoints that stay put are counted in it. Endpoints without an assignment keep their current subnet (so a plan
 can be a handful of moves on top of today's addressing, or a complete new design). Plan subnets
 without a CIDR get one from ``base_cidr`` that overlaps neither another plan subnet nor any
 current subnet.
@@ -32,6 +34,7 @@ LAYOUTS = ("current", "recommendation", "plan")
 UNLIMITED = 10**9
 MAX_PAIRS = 500
 MAX_LINK_SERVICES = 10
+MAX_ENDPOINT_ROWS = 500
 
 
 class PlanError(ValueError):
@@ -60,6 +63,7 @@ def endpoint_index(graph: dict) -> dict[str, dict[str, Any]]:
             "zone": n.get("zone"),
             "environment": n.get("environment"),
             "subnet": n.get("subnet"),
+            "server_type": n.get("server_type"),
         }
     return out
 
@@ -197,10 +201,20 @@ def plan_layout(
     if unknown:
         raise PlanError(f"assignments reference undefined subnet(s): {', '.join(unknown[:5])}")
 
+    # a plan subnet with the same CIDR as a current subnet *is* that subnet (renamed): endpoints
+    # that stay put land in it, so moving a server next to its peers counts as moving into their subnet
+    same_as: dict[ipaddress._BaseNetwork, str] = {}
+    for name, s in defined.items():
+        n = _net(s.get("cidr"))
+        if n is not None:
+            same_as.setdefault(n, name)
     members: dict[str, list[str]] = defaultdict(list)
     for ip in sorted(index):
         ep = index[ip]
         target = assignments.get(f"ip:{ip}") or assignments.get(ep["key"])
+        if not target:
+            cur = _net(ep.get("subnet"))
+            target = same_as.get(cur) if cur is not None else None
         if target:
             members[target].append(ip)
         else:
@@ -507,9 +521,14 @@ def compare(
     evals: dict[str, dict[str, Any] | None] = {k: None for k in LAYOUTS}
     for label, lay in layouts.items():
         evals[label] = evaluate(graph, index, lay, prob, pair_acc)
-    cur = layouts["current"].subnet_of
+    cur = layouts["current"]
+
+    def _moved(lay: Layout, ip: str) -> bool:  # re-addressed = different network, not just a new name
+        a, b = _net(lay.cidrs.get(lay.subnet_of[ip])), _net(cur.cidrs.get(cur.subnet_of[ip]))
+        return lay.subnet_of[ip] != cur.subnet_of[ip] if a is None or b is None else a != b
+
     for label, lay in layouts.items():
-        evals[label]["metrics"]["endpoints_moved"] = sum(1 for ip, sn in lay.subnet_of.items() if sn != cur.get(ip))
+        evals[label]["metrics"]["endpoints_moved"] = sum(1 for ip in lay.subnet_of if _moved(lay, ip))
 
     # movable items
     traffic: Counter = Counter()
@@ -525,7 +544,7 @@ def compare(
             "key": ep["key"], "label": ep["application"] or ep["label"], "application": ep["application"],
             "zones": Counter(), "environments": Counter(), "endpoint_count": 0, "ips": [],
             "connections": int(round(traffic.get(ep["key"], 0.0))),
-            "assigned": assignments.get(ep["key"]), "overrides": {},
+            "assigned": assignments.get(ep["key"]), "overrides": {}, "endpoints": [],
             **{label: Counter() for label in layouts},
         })
         it["endpoint_count"] += 1
@@ -537,6 +556,14 @@ def compare(
             it[label][lay.subnet_of[ip]] += 1
         if assignments.get(f"ip:{ip}"):
             it["overrides"][ip] = assignments[f"ip:{ip}"]
+        if ep["application"] and len(it["endpoints"]) < MAX_ENDPOINT_ROWS:
+            # per-server rows so single servers can be moved (an ip: assignment overrides the app's)
+            it["endpoints"].append({
+                "ip": ip, "key": f"ip:{ip}", "label": ep["label"], "server_type": ep.get("server_type"),
+                "zone": ep.get("zone"), "environment": ep.get("environment"),
+                "assigned": assignments.get(f"ip:{ip}"),
+                **{label: lay.subnet_of[ip] for label, lay in layouts.items()},
+            })
     nodes = []
     for it in sorted(items.values(), key=lambda x: (-x["connections"], x["label"])):
         row = {k: v for k, v in it.items() if k not in ("zones", "environments", *layouts)}

@@ -79,6 +79,22 @@ def test_ip_override_and_auto_cidr_avoids_current_subnets():
         assert not a.overlaps(ipaddress.ip_network(taken))
     row = next(n for n in res["nodes"] if n["key"] == "app:web")
     assert row["overrides"] == {"10.1.0.11": "b"}
+    # per-server rows: the moved server has its own assignment, the other follows the application
+    eps = {e["ip"]: e for e in row["endpoints"]}
+    assert eps["10.1.0.11"]["assigned"] == "b" and eps["10.1.0.11"]["plan"] == "b"
+    assert eps["10.1.0.10"]["assigned"] is None and eps["10.1.0.10"]["plan"] == "a"
+    assert eps["10.1.0.10"]["current"] == "10.1.0.0/24"
+    assert row["plan"] == [{"subnet": "a", "endpoints": 1}, {"subnet": "b", "endpoints": 1}]
+
+
+def test_move_single_server_without_its_application():
+    plan = {"subnets": [{"name": "api-side", "cidr": "10.2.0.0/24"}], "assignments": {"ip:10.1.0.10": "api-side"}}
+    res = plans.compare(graph(), [], plan)
+    m = res["layouts"]["plan"]["metrics"]
+    assert m["endpoints_moved"] == 1
+    assert m["intra_subnet_connections"] == 500  # web-1 -> api now stays inside 10.2.0.0/24 ("api-side")
+    pair = next(x for x in res["pairs"] if x["source"] == "web" and x["target"] == "api")
+    assert pair["current"]["crossing"] == 600 and pair["plan"]["crossing"] == 100
 
 
 def test_plan_violations_and_warnings():

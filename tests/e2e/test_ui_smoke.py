@@ -461,6 +461,14 @@ def test_resubnet_plan(page):
     page.check("#fl-changed")
     assert page.locator("#fl-table tbody tr").count() > 0
     assert page.locator("#fl-table tbody tr").filter(has_text="orders").filter(has_text="redis-cache").count() >= 1
+    # move one server of an application on its own
+    page.click('button[data-expand="app:catalog"]')
+    server = page.locator("#ed-table tr.server-row").first
+    key = server.get_attribute("data-key")
+    assert key.startswith("ip:")
+    page.select_option(f'select[data-assign="{key}"]', "prod-orders-cache")
+    page.wait_for_selector('#ed-table tr[data-key="app:catalog"] >> text=1 server moved separately')
+    page.wait_for_function(f"""() => {{ const r = document.querySelector('#ed-table tr[data-key="{key}"]'); return r && r.classList.contains('moved'); }}""")
     # single application back to its current subnet via the row select
     page.select_option('select[data-assign="app:catalog"]', "")
     page.click("#plan-save")

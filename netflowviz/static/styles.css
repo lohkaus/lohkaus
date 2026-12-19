@@ -467,3 +467,9 @@ body.role-viewer #nav a[data-view="import"] { display: none; }
 #sn-table tr.kept td { color: var(--text-2); }
 @media (max-width: 1100px) { .plan-topos { grid-template-columns: 1fr; } .plan-topo { border-left: 0; border-top: 1px solid var(--border); } }
 .plan-bar { margin-bottom: 16px; padding: 12px 16px; }
+#ed-table .expander { padding: 0 6px; min-width: 22px; margin-right: 4px; line-height: 18px; }
+#ed-table .expander-pad { display: inline-block; width: 26px; }
+#ed-table tr.server-row td { background: var(--surface-2); font-size: 12.5px; padding-top: 4px; padding-bottom: 4px; }
+#ed-table tr.server-row .server-name { padding-left: 34px; white-space: nowrap; }
+#ed-table tr.server-row .tree { color: var(--text-3); margin-right: 6px; }
+#ed-table tr.server-row.moved td:first-child + td { box-shadow: inset 3px 0 0 var(--accent); }

@@ -16,7 +16,7 @@ let dirty = false;
 let seq = 0;
 let recs = [];
 const cys = {};
-const ui = { q: '', zone: '', show: 'all', selected: new Set(), onlyChanged: false };
+const ui = { q: '', zone: '', show: 'all', selected: new Set(), expanded: new Set(), onlyChanged: false };
 
 export function update(args) {
   if (!root) return false;
@@ -148,11 +148,11 @@ function renderShell(box, p) {
       <div class="plan-topos" id="plan-topos">${LAYOUTS.map(([k, l]) => html`<div class="plan-topo" data-layout="${k}"><div class="plan-topo-head"><b>${l}</b><span class="muted small" data-sub></span><span class="spacer"></span><button class="btn small ghost" data-png="${k}" title="Download PNG">⇩</button></div><div class="cy" id="plan-cy-${k}"></div><div class="graph-overlay" data-overlay></div></div>`)}</div>
     </div>
     <div class="card flush" id="plan-editor-card">
-      <div class="card-head" style="padding:14px 16px 6px"><h2>Assign applications to subnets</h2><span class="spacer"></span>
+      <div class="card-head" style="padding:14px 16px 6px"><h2>Assign applications and servers to subnets</h2><span class="muted small">▸ expands an application to move single servers; the others follow the application</span><span class="spacer"></span>
         <button class="btn small write-only" id="plan-copy-rec" title="Assign every application to its recommended subnet">Copy recommendation</button>
         <button class="btn small write-only" id="plan-reset" title="Remove every assignment: everything back in its current subnet">Reset to current</button></div>
       <div class="toolbar" style="padding:0 16px 10px">
-        <label class="field">Search<input type="search" id="ed-q" placeholder="application or IP" style="width:180px"></label>
+        <label class="field">Search<input type="search" id="ed-q" placeholder="application, server or IP" style="width:180px"></label>
         <label class="field">Zone<select id="ed-zone"><option value="">all</option></select></label>
         <label class="field">Show<select id="ed-show"><option value="all">all</option><option value="assigned">assigned in plan</option><option value="moved">moved vs current</option><option value="unassigned">not assigned</option></select></label>
         <span class="spacer" style="flex:1"></span>
@@ -221,9 +221,7 @@ function renderShell(box, p) {
 }
 
 function assign(key, subnet) {
-  // a whole-application move also clears per-endpoint overrides of that application
-  const row = (cmp && cmp.nodes || []).find((n) => n.key === key);
-  if (row) for (const ip of Object.keys(row.overrides || {})) delete state.assignments[`ip:${ip}`];
+  // servers moved on their own (ip: keys) keep their own subnet when their application moves
   if (subnet) state.assignments[key] = subnet; else delete state.assignments[key];
 }
 
@@ -281,6 +279,7 @@ function copyRecommendation() {
   for (const n of cmp.nodes) {
     const r = (n.recommendation || []).filter((x) => have.has(x.subnet) && rec.subnets.some((s) => s.name === x.subnet && s.kind === 'proposed'));
     if (r.length === 1 && r[0].endpoints === n.endpoint_count) assign(n.key, r[0].subnet);
+    else if (r.length > 1) for (const e of n.endpoints || []) if (have.has(e.recommendation)) state.assignments[e.key] = e.recommendation;
   }
   toast('Copied the recommended subnet of every application', 'success');
   markDirty();
@@ -288,12 +287,12 @@ function copyRecommendation() {
 
 function newSubnetDialog(keys) {
   const zones = Array.from(new Set((cmp ? cmp.nodes : []).map((n) => n.zone).filter(Boolean))).sort();
-  const firstZone = keys.length && cmp ? (cmp.nodes.find((n) => n.key === keys[0]) || {}).zone : '';
+  const firstZone = keys.length ? (findItem(keys[0]) || {}).zone : '';
   openModal('New subnet', html`<div class="form-grid">
     <label class="field span-2">Name *<input type="text" name="name" required placeholder="e.g. prod-web"></label>
     <label class="field">CIDR<input type="text" name="cidr" placeholder="auto from ${state.base_cidr}"></label>
     <label class="field">Zone<input type="text" name="zone" list="zone-list" value="${firstZone || ''}"><datalist id="zone-list">${zones.map((z) => html`<option value="${z}">`)}</datalist></label>
-    ${keys.length ? html`<p class="small muted span-2">${keys.length} selected application(s) will be moved into it.</p>` : ''}</div>`, {
+    ${keys.length ? html`<p class="small muted span-2">${keys.length} selected application(s) / server(s) will be moved into it.</p>` : ''}</div>`, {
     submitLabel: 'Add',
     onSubmit: (form) => {
       const name = form.elements.name.value.trim();
@@ -416,6 +415,20 @@ function sameSubnets(a, b) {
   return a.map((x) => `${x.subnet}:${x.endpoints}`).sort().join('|') === b.map((x) => `${x.subnet}:${x.endpoints}`).sort().join('|');
 }
 
+function serverHits(n) {
+  if (!ui.q) return [];
+  return (n.endpoints || []).filter((e) => e.ip.includes(ui.q) || String(e.label).toLowerCase().includes(ui.q));
+}
+
+function findItem(key) {
+  for (const n of (cmp && cmp.nodes) || []) {
+    if (n.key === key) return n;
+    const e = (n.endpoints || []).find((x) => x.key === key);
+    if (e) return e;
+  }
+  return null;
+}
+
 function renderEditor() {
   const wrap = root && root.querySelector('#ed-wrap');
   if (!wrap || !cmp) return;
@@ -429,7 +442,7 @@ function renderEditor() {
   setHTML(root.querySelector('#ed-bulk'), html`<option value="">keep current subnet</option>${names.map((n) => html`<option value="${n}">${n}</option>`)}`);
   const rows = cmp.nodes.filter((n) => {
     if (ui.zone && n.zone !== ui.zone) return false;
-    if (ui.q && !(n.label.toLowerCase().includes(ui.q) || (n.ips || []).some((ip) => ip.includes(ui.q)))) return false;
+    if (ui.q && !(n.label.toLowerCase().includes(ui.q) || serverHits(n).length)) return false;
     const assigned = state.assignments[n.key];
     if (ui.show === 'assigned' && !assigned) return false;
     if (ui.show === 'unassigned' && assigned) return false;
@@ -438,19 +451,33 @@ function renderEditor() {
   });
   const scroll = wrap.scrollTop;
   const shown = rows.slice(0, MAX_ROWS);
-  setHTML(wrap, rows.length ? html`<table class="tbl" id="ed-table"><thead><tr><th class="write-only"><input type="checkbox" id="ed-all" aria-label="Select all shown"></th><th>Application</th><th>Zone</th><th>Env</th><th class="num">Endpoints</th><th class="num">Traffic</th><th>Current subnet</th><th>Recommended</th><th>Your plan</th></tr></thead>
+  setHTML(wrap, rows.length ? html`<table class="tbl" id="ed-table"><thead><tr><th class="write-only"><input type="checkbox" id="ed-all" aria-label="Select all shown"></th><th>Application / server</th><th>Zone</th><th>Env</th><th class="num">Endpoints</th><th class="num">Traffic</th><th>Current subnet</th><th>Recommended</th><th>Your plan</th></tr></thead>
     <tbody>${shown.map((n) => {
       const assigned = state.assignments[n.key] || '';
       const moved = !sameSubnets(n.current, n.plan);
-      const overrides = Object.keys(n.overrides || {}).length;
-      return html`<tr data-key="${n.key}" class="${moved ? 'moved' : ''}">
+      const servers = n.endpoints || [];
+      const overrides = servers.filter((e) => state.assignments[e.key]).length;
+      const open = ui.expanded.has(n.key) || (ui.q && !n.label.toLowerCase().includes(ui.q) && serverHits(n).length > 0);
+      const appRow = html`<tr data-key="${n.key}" class="${moved ? 'moved' : ''}">
         <td class="write-only"><input type="checkbox" data-sel="${n.key}" ${ui.selected.has(n.key) ? 'checked' : ''} aria-label="Select ${n.label}"></td>
-        <td><b>${n.label}</b>${n.application ? '' : html` <span class="badge" title="endpoint without an application">unmapped</span>`}</td>
+        <td class="nowrap">${servers.length ? html`<button class="btn small ghost expander" data-expand="${n.key}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? 'Hide' : 'Show'} the servers of ${n.label}">${open ? '▾' : '▸'}</button>` : html`<span class="expander-pad"></span>`}<b>${n.label}</b>${n.application ? '' : html` <span class="badge" title="endpoint without an application">unmapped</span>`}</td>
         <td>${n.zone ? html`<span class="badge accent">${n.zone}</span>` : ''}</td><td class="small">${n.environment || ''}</td>
-        <td class="num">${fmtNum(n.endpoint_count)}</td><td class="num">${fmtCompact(n.connections)}</td>
+        <td class="num">${servers.length ? html`<a href="javascript:void 0" data-expand-link="${n.key}" title="Move single servers">${fmtNum(n.endpoint_count)} server${n.endpoint_count > 1 ? 's' : ''}</a>` : fmtNum(n.endpoint_count)}</td><td class="num">${fmtCompact(n.connections)}</td>
         <td class="nowrap">${placement(n.current)}</td><td class="nowrap">${n.recommendation ? placement(n.recommendation) : html`<span class="faint">–</span>`}</td>
-        <td><select data-assign="${n.key}" aria-label="Subnet for ${n.label}" class="${assigned ? 'assigned' : ''}"><option value="">keep current</option>${names.map((s) => html`<option value="${s}" ${s === assigned ? 'selected' : ''}>${s}</option>`)}</select>
-          ${overrides ? html` <span class="badge warn" title="${Object.entries(n.overrides).map(([ip, s]) => `${ip} → ${s}`).join('\n')}">${overrides} endpoint override${overrides > 1 ? 's' : ''}</span>` : ''}</td></tr>`;
+        <td><select data-assign="${n.key}" aria-label="Subnet for ${n.label}" class="${assigned ? 'assigned' : ''}"><option value="">keep current</option>${names.map((sn) => html`<option value="${sn}" ${sn === assigned ? 'selected' : ''}>${sn}</option>`)}</select>
+          ${overrides ? html` <span class="badge warn" title="${servers.filter((e) => state.assignments[e.key]).map((e) => `${e.label} → ${state.assignments[e.key]}`).join('\n')}">${overrides} server${overrides > 1 ? 's' : ''} moved separately</span>` : ''}</td></tr>`;
+      if (!open) return appRow;
+      const follow = `↑ with app (${assigned || 'keep current'})`;
+      return html`${appRow}${servers.map((e) => {
+        const own = state.assignments[e.key] || '';
+        return html`<tr class="server-row ${e.plan !== e.current ? 'moved' : ''}" data-key="${e.key}">
+          <td class="write-only"><input type="checkbox" data-sel="${e.key}" ${ui.selected.has(e.key) ? 'checked' : ''} aria-label="Select ${e.label}"></td>
+          <td class="server-name"><span class="tree">└</span>${e.label}${e.label !== e.ip ? html` <span class="mono small muted">${e.ip}</span>` : ''}${e.server_type ? html` <span class="badge">${e.server_type}</span>` : ''}</td>
+          <td>${e.zone && e.zone !== n.zone ? html`<span class="badge accent">${e.zone}</span>` : ''}</td><td class="small">${e.environment && e.environment !== n.environment ? e.environment : ''}</td>
+          <td class="num faint">1</td><td></td>
+          <td class="mono small nowrap">${e.current}</td><td class="mono small nowrap">${e.recommendation || html`<span class="faint">–</span>`}</td>
+          <td><select data-assign="${e.key}" aria-label="Subnet for server ${e.label}" class="${own ? 'assigned' : ''}"><option value="">${follow}</option>${names.map((sn) => html`<option value="${sn}" ${sn === own ? 'selected' : ''}>${sn}</option>`)}</select></td></tr>`;
+      })}`;
     })}</tbody></table>${rows.length > MAX_ROWS ? html`<div class="small muted" style="padding:8px 16px">Showing ${MAX_ROWS} of ${fmtNum(rows.length)}; narrow the search to see the rest.</div>` : ''}`
     : emptyState('Nothing matches', 'Change the search or filters.'));
   wrap.scrollTop = scroll;
@@ -460,6 +487,9 @@ function renderEditor() {
     if (cb.checked) ui.selected.add(cb.dataset.sel); else ui.selected.delete(cb.dataset.sel);
     root.querySelector('#ed-count').textContent = String(ui.selected.size);
   }));
+  const toggle = (key) => { if (ui.expanded.has(key)) ui.expanded.delete(key); else ui.expanded.add(key); renderEditor(); };
+  wrap.querySelectorAll('[data-expand]').forEach((b) => (b.onclick = () => toggle(b.dataset.expand)));
+  wrap.querySelectorAll('[data-expand-link]').forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); ui.expanded.add(a.dataset.expandLink); renderEditor(); }));
   const all = wrap.querySelector('#ed-all');
   if (all) all.onchange = () => {
     for (const n of shown) { if (all.checked) ui.selected.add(n.key); else ui.selected.delete(n.key); }
