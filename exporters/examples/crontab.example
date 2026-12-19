@@ -1,0 +1,7 @@
+# /etc/cron.d/netflowviz-exporter  - every 5 minutes, resume from the state file, push to the API.
+# flock prevents overlapping runs when a run takes longer than the interval.
+NETFLOWVIZ_API_KEY=change-me
+*/5 * * * * netflowviz flock -n /var/lib/netflowviz/exporter.lock /usr/bin/python3 /opt/netflowviz/syslog-exporter.pyz '/var/log/firewalls/*.log' --state /var/lib/netflowviz/exporter.state --source fw-dc1 --api-url http://netflowviz.example.internal:8000 --assume-tz local -q >> /var/log/netflowviz-exporter.log 2>&1
+
+# Or write hourly files for manual upload (POST /api/v1/flows/import/file):
+# 0 * * * * netflowviz /usr/bin/python3 /opt/netflowviz/syslog-exporter.pyz '/var/log/firewalls/*.log' --state /var/lib/netflowviz/files.state -o '/srv/netflowviz/flows-%Y%m%d-%H%M.ndjson' -q

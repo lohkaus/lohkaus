@@ -1,0 +1,288 @@
+"""Database schema.
+
+The data model is source-agnostic: any system (firewall syslog, NetFlow/IPFIX
+collector, cloud flow logs, CMDB exports...) is normalised into the canonical
+flow record (see ``schemas.FlowRecord``) before it lands in ``flows``.
+
+Flows are stored *aggregated*: one row per
+(source, src_ip, dst_ip, protocol, dst_port, action). Re-importing the same
+traffic increments counters and widens the first/last seen window.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Source(Base):
+    """A system that flows were exported from (a firewall, a collector, ...)."""
+
+    __tablename__ = "sources"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    # Free-form type label, e.g. paloalto, fortigate, asa, checkpoint, iptables, netflow, aws-vpc, manual
+    kind: Mapped[str] = mapped_column(String(64), default="generic")
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Application(Base):
+    """A logical application / workload that owns one or more endpoints."""
+
+    __tablename__ = "applications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    owner: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    environment: Mapped[str | None] = mapped_column(String(64), nullable=True)  # prod, test, dev...
+    criticality: Mapped[str | None] = mapped_column(String(64), nullable=True)  # low/medium/high/critical
+    # Security zone / segmentation class the app must live in, e.g. dmz, pci, internal, mgmt.
+    zone: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    tags: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    endpoints: Mapped[list[Endpoint]] = relationship(back_populates="application")
+
+
+class Endpoint(Base):
+    """A single IP address seen in flows (host, VIP, container, ...)."""
+
+    __tablename__ = "endpoints"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ip: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    application_id: Mapped[int | None] = mapped_column(
+        ForeignKey("applications.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # Subnet the endpoint lives in today (CIDR), if known. Used as the "current state" baseline.
+    current_subnet: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # True when the endpoint is outside the environment being designed (internet, partner, ...).
+    external: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Server inventory attributes (from a server list import or manual edit). ``environment`` and
+    # ``zone`` override the application's values when set (see ``effective_zone`` / ``effective_environment``).
+    server_type: Mapped[str | None] = mapped_column(String(64), nullable=True)  # web, db, app, lb, vm, k8s-node...
+    environment: Mapped[str | None] = mapped_column(String(64), nullable=True)  # prod, test, dev...
+    zone: Mapped[str | None] = mapped_column(String(64), nullable=True)  # security zone
+    tags: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    application: Mapped[Application | None] = relationship(back_populates="endpoints")
+
+    @property
+    def effective_zone(self) -> str | None:
+        return self.zone or (self.application.zone if self.application is not None else None)
+
+    @property
+    def effective_environment(self) -> str | None:
+        return self.environment or (self.application.environment if self.application is not None else None)
+
+
+class CidrMapping(Base):
+    """Rule that maps an address range to an application and/or current subnet.
+
+    Applied automatically on import and on demand to endpoints with no app.
+    The most specific (longest prefix) match wins; ties broken by ``priority`` (higher wins).
+    """
+
+    __tablename__ = "cidr_mappings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    cidr: Mapped[str] = mapped_column(String(64), index=True)
+    application_id: Mapped[int | None] = mapped_column(
+        ForeignKey("applications.id", ondelete="CASCADE"), nullable=True
+    )
+    # When true, matching endpoints get current_subnet = cidr.
+    is_subnet: Mapped[bool] = mapped_column(Boolean, default=False)
+    external: Mapped[bool] = mapped_column(Boolean, default=False)
+    priority: Mapped[int] = mapped_column(Integer, default=0)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    application: Mapped[Application | None] = relationship()
+
+
+class ImportBatch(Base):
+    """Audit record of one import call."""
+
+    __tablename__ = "import_batches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("sources.id", ondelete="SET NULL"), nullable=True)
+    format: Mapped[str] = mapped_column(String(32), default="json")
+    received: Mapped[int] = mapped_column(Integer, default=0)
+    imported: Mapped[int] = mapped_column(Integer, default=0)
+    failed: Mapped[int] = mapped_column(Integer, default=0)
+    errors: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Flow(Base):
+    """Aggregated traffic between two IPs on one service (protocol/port)."""
+
+    __tablename__ = "flows"
+    __table_args__ = (
+        UniqueConstraint("source_id", "src_ip", "dst_ip", "protocol", "dst_port", "action", name="uq_flow_key"),
+        Index("ix_flow_pair", "src_ip", "dst_ip"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), nullable=True, index=True)
+    src_ip: Mapped[str] = mapped_column(String(64), index=True)
+    dst_ip: Mapped[str] = mapped_column(String(64), index=True)
+    # Lowercase protocol name: tcp, udp, icmp, icmpv6, gre, esp, ... or the IANA number as text.
+    protocol: Mapped[str] = mapped_column(String(16), default="tcp")
+    # Destination port; -1 when not applicable (ICMP etc.). Not nullable so the unique key works on every DB.
+    dst_port: Mapped[int] = mapped_column(Integer, default=-1)
+    # allow | deny | unknown
+    action: Mapped[str] = mapped_column(String(16), default="allow")
+    connections: Mapped[int] = mapped_column(BigInteger, default=0)
+    bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    packets: Mapped[int] = mapped_column(BigInteger, default=0)
+    first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Last observed metadata from the source system (informational).
+    device: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    rule: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    src_zone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    dst_zone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    application_hint: Mapped[str | None] = mapped_column(String(128), nullable=True)  # e.g. PAN-OS App-ID "ssl"
+
+
+class SegmentationPolicy(Base):
+    """A segmentation requirement the recommended design must satisfy.
+
+    ``kind`` and the expected ``params``:
+
+    * ``zone_isolation``  {"zones": ["pci", "dmz"]} - apps in each listed zone get
+      dedicated subnets that never contain apps from another zone. (An empty list = all zones.)
+    * ``separate``        {"applications": ["a", "b", ...]} - none of these apps may share a subnet.
+    * ``together``        {"applications": ["a", "b", ...]} - these apps must share one subnet.
+    * ``max_hosts``       {"max_hosts": 200} - upper bound of endpoints per subnet.
+    * ``deny_flow``       {"src_zone": "dmz", "dst_zone": "pci"} - traffic that must never be
+      allowed between zones; matching observed flows are reported as violations and get no allow rule.
+    * ``isolate_application`` {"application": "x"} - app gets a subnet of its own.
+    * ``environment_isolation`` {"environments": ["prod", "test"]} - subnets never mix environments:
+      nodes of each listed environment (empty list = all environments) only share a subnet with
+      nodes of the same environment. Subnet names get the environment as prefix (``prod-dmz-web``).
+    """
+
+    __tablename__ = "segmentation_policies"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(64), index=True)
+    params: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Recommendation(Base):
+    """One run of the subnet optimizer (optionally refined by AI)."""
+
+    __tablename__ = "recommendations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(32), default="completed")  # completed | failed
+    params: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    result: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Approval (POST /api/v1/recommendations/{id}/approve). Added by ``db.migrate`` on old databases.
+    approved_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ApiToken(Base):
+    """API token for exporters / scripts (``X-API-Key: nfv_...`` or ``Authorization: Bearer nfv_...``).
+
+    Only the SHA-256 of the token is stored. ``source_scope`` limits a token to importing flows
+    into that one source.
+    """
+
+    __tablename__ = "api_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    prefix: Mapped[str] = mapped_column(String(16), default="")  # first chars, to recognise a token in lists
+    role: Mapped[str] = mapped_column(String(16), default="analyst")  # viewer | analyst | admin
+    source_scope: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class AuditLog(Base):
+    """Who changed what: imports, policy / inventory changes, approvals, tokens, logins."""
+
+    __tablename__ = "audit_log"
+    __table_args__ = (Index("ix_audit_at", "at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    actor: Mapped[str | None] = mapped_column(String(200), nullable=True, index=True)
+    role: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    action: Mapped[str] = mapped_column(String(64), index=True)  # e.g. flows.import, policy.create
+    target: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class Ruleset(Base):
+    """An imported existing firewall ruleset (normalised rules, see analysis/rulesets)."""
+
+    __tablename__ = "rulesets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    vendor: Mapped[str] = mapped_column(String(32))  # paloalto | fortigate | asa | iptables | nftables
+    device: Mapped[str | None] = mapped_column(String(200), nullable=True)  # matches Flow.device
+    source: Mapped[str | None] = mapped_column(String(200), nullable=True)  # default flow source filter
+    filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    rule_count: Mapped[int] = mapped_column(Integer, default=0)
+    rules: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    warnings: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    meta: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RulesetAnalysis(Base):
+    """One run of the rule analysis of a ruleset against observed flows."""
+
+    __tablename__ = "ruleset_analyses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ruleset_id: Mapped[int] = mapped_column(ForeignKey("rulesets.id", ondelete="CASCADE"), index=True)
+    params: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    result: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

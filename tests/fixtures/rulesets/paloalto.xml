@@ -1,0 +1,103 @@
+<?xml version="1.0"?>
+<!-- SYNTHETIC PAN-OS XML export (subset) for tests - not a real device. Matches `netflowviz sample`. -->
+<config version="10.2.0">
+  <shared>
+    <address>
+      <entry name="NET-INFRA"><ip-netmask>10.30.0.0/24</ip-netmask></entry>
+    </address>
+  </shared>
+  <devices>
+    <entry name="localhost.localdomain">
+      <vsys>
+        <entry name="vsys1">
+          <address>
+            <entry name="PAYMENT-SVC-01"><ip-netmask>10.10.0.36</ip-netmask></entry>
+            <entry name="PAYMENT-SVC-02"><ip-netmask>10.10.0.38</ip-netmask></entry>
+            <entry name="PAYMENT-SVC-03"><ip-netmask>10.10.0.41</ip-netmask></entry>
+            <entry name="CARD-VAULT"><ip-range>10.10.0.42-10.10.0.43</ip-range></entry>
+            <entry name="PARTNER-PSP"><ip-netmask>145.40.12.0/24</ip-netmask></entry>
+            <entry name="psp-api"><fqdn>api.psp.example</fqdn></entry>
+          </address>
+          <address-group>
+            <entry name="PAYMENT-SVC"><static><member>PAYMENT-SVC-01</member><member>PAYMENT-SVC-02</member><member>PAYMENT-SVC-03</member></static></entry>
+            <entry name="PCI-ALL"><static><member>PAYMENT-SVC</member><member>CARD-VAULT</member><member>10.10.4.22</member><member>10.20.0.27</member></static></entry>
+          </address-group>
+          <service>
+            <entry name="tcp-5432"><protocol><tcp><port>5432</port></tcp></protocol></entry>
+            <entry name="tcp-ssh-rdp"><protocol><tcp><port>22,3389</port></tcp></protocol></entry>
+            <entry name="udp-infra"><protocol><udp><port>53,123,514,162</port></udp></protocol></entry>
+            <entry name="tcp-ldaps"><protocol><tcp><port>636</port></tcp></protocol></entry>
+          </service>
+          <service-group>
+            <entry name="PCI-INFRA"><members><member>udp-infra</member><member>tcp-ldaps</member></members></entry>
+          </service-group>
+          <rulebase>
+            <security>
+              <rules>
+                <entry name="allow-web-to-pci">
+                  <from><member>web</member></from><to><member>pci</member></to>
+                  <source><member>10.10.0.17</member><member>10.10.0.18</member><member>10.10.0.19</member></source>
+                  <destination><member>PAYMENT-SVC</member></destination>
+                  <application><member>ssl</member></application>
+                  <service><member>application-default</member></service>
+                  <action>allow</action>
+                </entry>
+                <entry name="allow-pci-to-pci">
+                  <from><member>pci</member></from><to><member>pci</member></to>
+                  <source><member>PAYMENT-SVC</member></source><destination><member>PCI-ALL</member></destination>
+                  <application><member>any</member></application>
+                  <service><member>service-https</member><member>tcp-5432</member></service>
+                  <action>allow</action>
+                </entry>
+                <entry name="allow-pci-db-direct">
+                  <from><member>pci</member></from><to><member>pci</member></to>
+                  <source><member>10.10.0.36</member></source><destination><member>10.10.4.22</member></destination>
+                  <application><member>any</member></application>
+                  <service><member>tcp-5432</member></service>
+                  <action>allow</action>
+                  <description>duplicate of allow-pci-to-pci</description>
+                </entry>
+                <entry name="allow-pci-to-partner">
+                  <from><member>pci</member></from><to><member>partner</member></to>
+                  <source><member>PAYMENT-SVC</member></source><destination><member>PARTNER-PSP</member><member>psp-api</member></destination>
+                  <application><member>any</member></application>
+                  <service><member>service-https</member></service>
+                  <action>allow</action>
+                </entry>
+                <entry name="allow-pci-to-mgmt">
+                  <from><member>pci</member></from><to><member>mgmt</member></to>
+                  <source><member>any</member></source><destination><member>NET-INFRA</member></destination>
+                  <application><member>any</member></application>
+                  <service><member>PCI-INFRA</member></service>
+                  <action>allow</action>
+                </entry>
+                <entry name="allow-mgmt-to-pci">
+                  <from><member>mgmt</member></from><to><member>pci</member></to>
+                  <source><member>NET-INFRA</member></source><destination><member>PCI-ALL</member></destination>
+                  <application><member>any</member></application>
+                  <service><member>tcp-ssh-rdp</member></service>
+                  <action>allow</action>
+                </entry>
+                <entry name="old-pci-backup">
+                  <from><member>pci</member></from><to><member>mgmt</member></to>
+                  <source><member>PCI-ALL</member></source><destination><member>10.30.0.80</member></destination>
+                  <application><member>any</member></application>
+                  <service><member>tcp-ssh-rdp</member></service>
+                  <action>allow</action>
+                  <disabled>yes</disabled>
+                </entry>
+                <entry name="pci-cleanup">
+                  <from><member>any</member></from><to><member>pci</member></to>
+                  <source><member>any</member></source><destination><member>any</member></destination>
+                  <application><member>any</member></application>
+                  <service><member>any</member></service>
+                  <action>deny</action>
+                </entry>
+              </rules>
+            </security>
+          </rulebase>
+        </entry>
+      </vsys>
+    </entry>
+  </devices>
+</config>

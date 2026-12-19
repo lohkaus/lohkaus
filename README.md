@@ -1,2 +1,234 @@
-# netflow-visualizer
-Network flow visualizer
+# Netflow Visualizer
+
+Netflow Visualizer shows the network flows between applications in an existing environment. It then recommends a subnet structure that keeps as much traffic as possible inside subnets while still meeting your segmentation requirements, and generates the firewall rules that design needs. Claude can review and refine the recommendation.
+
+![Flow map with zone and environment border crossings highlighted](docs/screenshots/flow-map.png)
+
+## How it works
+
+```
+ firewalls ──syslog──► syslog server ──► exporters/syslog_exporter ──┐
+ NetFlow / cloud flow logs / CSV / any other source ──────────────────┤ canonical flow records
+ server list (name, IP, type, environment, zone) ─────────────────────┤ (JSON / NDJSON / CSV)
+                                                                      ▼
+                                      ┌──────────────── netflowviz (FastAPI) ────────────────┐
+                                      │ flow DB (SQLite / PostgreSQL)  ◄── REST API /api/v1   │
+                                      │ graph builder ─► subnet optimizer ─► Claude review    │
+                                      │                     │                                 │
+                                      │                     └─► firewall rules (7 formats)    │
+                                      │ web UI (flow map, inventory, policies, recommendations)│
+                                      └────────────────────────────────────────────────────────┘
+```
+
+* **Generic flow database and API.** Every source is converted into one [canonical flow record](docs/API.md#canonical-flow-record). Only `src_ip` and `dst_ip` are required. Flows are stored aggregated per (source, src, dst, protocol, port, action), so importing the same traffic again only adds to the counters. Endpoints are mapped to applications from app hints in the flows, from CIDR mapping rules, or from an imported server list.
+* **Visualization.** An interactive map at application or endpoint level. Nodes can be coloured or grouped by zone, environment or current subnet. Connections that cross **security zone** or **environment** borders are highlighted, and there is a border-crossings table. You can filter by environment, zone or selected applications (with or without their neighbours). Group view collapses each zone, environment or subnet into one node, so only group-to-group connections are drawn; servers without a group stay as individual nodes. You can expand a group to drill into it. On busy maps the smallest connections are hidden until you click "show".
+* **Subnet recommendation.** Hard segmentation requirements are applied first: zone isolation, environment isolation, apps kept together or apart, isolated apps, max hosts per subnet, and denied zone pairs. Within those limits, apps are grouped to minimise traffic crossing subnets. Address blocks are then allocated from your base range, with each zone kept contiguous so it can be summarised. An LLM then reviews the proposal: Claude (`claude-opus-5-5`, default) or any OpenAI-compatible model, including self-hosted ones (see [AI backends](#ai-backends)). It can propose moves between subnets, names and rationales. Every move is checked against the hard constraints, and the AI version is only kept if cross-subnet traffic doesn't get worse. If no API credentials are configured, the deterministic result is used.
+* **Firewall rules** for the target design are exported as JSON, CSV, iptables, nftables, Palo Alto (set commands), FortiGate or Cisco ASA.
+* **Rule analysis of existing firewalls** ([API](docs/API.md#rule-analysis-existing-rulesets), UI "Rule analysis"). Import today's ruleset (PAN-OS set commands or XML, FortiGate, Cisco ASA, iptables-save, `nft list ruleset`; objects and groups are resolved) and compare it with the observed flows: hits per rule (the `rule` name in flow logs counts directly, first-match evaluation otherwise), unused rules, overly broad rules (any/any, large port ranges, /16+ destinations) with the traffic that really uses them and a suggested tightened rule, shadowed rules (redundant or conflicting), denied flows that may indicate breakage, and allowed flows no rule permits. Findings export as CSV. Synthetic sample configs for the demo data are in `tests/fixtures/rulesets/`.
+* **Phased migration plan** from today's addressing to the proposed subnets ([API](docs/API.md#migration-plan)). Wave 0 prepares the new subnets and target rules. Applications then move in waves, lowest risk first, with coupled apps and `together` groups moving together and shared infrastructure last. Each wave lists the temporary firewall rules it needs (new subnet ↔ old addresses of peers that haven't moved), which earlier rules can be removed, pre-checks, rollback notes and blast radius. A final cleanup wave removes legacy rules and decommissions the old subnets. A validator checks that every observed flow stays permitted in every intermediate state; `deny_flow` traffic gets no temporary rule. An optional AI review may reorder the waves; its order is used only if it passes validation and doesn't add more than 10% temporary rules. Export as Markdown or CSV.
+* **Syslog exporters** ([exporters/](exporters/README.md)) are standard-library Python only. They parse Palo Alto, FortiGate, Cisco ASA/FTD, Check Point, Juniper SRX, pfSense/OPNsense, iptables/nftables, CEF/LEEF and generic key=value logs. Output is canonical files, or batches pushed to the API, with resume state for cron runs or a follow mode.
+
+## Quick start
+
+```sh
+pip install -e ".[ai]"            # Python 3.10+; [ai]=Claude, [openai]=OpenAI-compatible, [ai-all]=both, none=no AI
+netflowviz sample                 # load a synthetic demo environment (optional)
+netflowviz serve --port 8000      # UI at http://localhost:8000, API docs at /docs
+```
+
+Import your own data:
+
+```sh
+netflowviz import flows.csv --source fw-dc1 --kind paloalto
+netflowviz import-servers servers.csv          # name, ip, server_type, environment, zone, application
+# or over HTTP
+curl -F file=@flows.csv "http://localhost:8000/api/v1/flows/import/file?source=fw-dc1"
+curl -F file=@servers.csv http://localhost:8000/api/v1/servers/import
+```
+
+Export from syslog servers (see [exporters/README.md](exporters/README.md)):
+
+```sh
+cd exporters
+python3 -m syslog_exporter '/var/log/firewalls/*.log' --state /var/lib/netflowviz/exporter.state \
+    --api-url http://netflowviz:8000 --source fw-dc1
+```
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `NETFLOWVIZ_DATABASE_URL` | `sqlite:///./netflowviz.db` | SQLAlchemy URL: SQLite, PostgreSQL (`postgresql+psycopg://user:pw@host/netflowviz`) or SQL Server (`mssql+pyodbc://user:pw@host:1433/netflowviz?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes`). See [Databases](#databases) |
+| `NETFLOWVIZ_API_KEY` | empty | Legacy shared key. `none` auth mode: if set, all write requests need the header `X-API-Key`. Accepted as an admin-equivalent key in every mode. See [Authentication](#authentication) |
+| `NETFLOWVIZ_AUTH_MODE` | `none` | `none` (reads open) or `oidc` (OIDC login, roles viewer / analyst / admin, reads need auth) |
+| `NETFLOWVIZ_OIDC_ISSUER` | | oidc: issuer URL (discovery via `/.well-known/openid-configuration`) |
+| `NETFLOWVIZ_OIDC_CLIENT_ID` / `NETFLOWVIZ_OIDC_CLIENT_SECRET` | | oidc: client; the secret is optional for public (PKCE-only) clients |
+| `NETFLOWVIZ_OIDC_SCOPES` | `openid profile email` | oidc: requested scopes |
+| `NETFLOWVIZ_OIDC_AUDIENCE` | client id | oidc: accepted `aud` values of bearer tokens (comma separated), e.g. `api://netflowviz` |
+| `NETFLOWVIZ_OIDC_ROLES_CLAIM` | `roles` | oidc: claim with roles / groups; dotted for nested claims (`realm_access.roles`), or `groups` |
+| `NETFLOWVIZ_OIDC_ROLE_MAP` | empty (claim values `admin`/`analyst`/`viewer` as-is) | oidc: `admin:NetflowAdmins,analyst:NetflowAnalysts\|Ops,viewer:*` |
+| `NETFLOWVIZ_OIDC_DEFAULT_ROLE` | empty (= 403) | oidc: role for users matching no mapping |
+| `NETFLOWVIZ_SESSION_SECRET` | | oidc: **required**, random string used to sign session cookies |
+| `NETFLOWVIZ_SESSION_MAX_AGE` | `28800` | oidc: session lifetime in seconds |
+| `NETFLOWVIZ_PUBLIC_URL` | request URL | External base URL; redirect URI = `<url>/auth/callback`; https makes cookies `Secure` |
+| `NETFLOWVIZ_AI_ENABLED` | `1` | Set to `0` to never call the AI |
+| `NETFLOWVIZ_AI_PROVIDER` | `anthropic` | `anthropic` (Claude) or `openai` (any OpenAI-compatible Chat Completions endpoint: OpenAI, Azure OpenAI, vLLM, Ollama, LM Studio, LocalAI, llama.cpp server, LiteLLM) |
+| `NETFLOWVIZ_AI_MODEL` | `claude-opus-5-5` (anthropic); `OPENAI_MODEL` or unset (openai) | Model used for recommendation review. Required for `openai`: if unset, AI is skipped with a message asking you to set it. Can be overridden per run with `ai_model` in the recommendation request |
+| `NETFLOWVIZ_AI_BASE_URL` | SDK default | API base URL, e.g. `http://localhost:11434/v1` (Ollama), `http://vllm:8000/v1` |
+| `NETFLOWVIZ_AI_API_KEY` | empty | API key. Falls back to `OPENAI_API_KEY` (openai) or `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `ant auth login` profile (anthropic). For a self-hosted server without auth leave it empty; a placeholder key is sent |
+| `NETFLOWVIZ_AI_TIMEOUT` | `300` | Request timeout in seconds (local models can be slow) |
+| `NETFLOWVIZ_AI_JSON_MODE` | `schema` | openai only: `schema` (strict `response_format` JSON schema), `json_object`, or `none` (JSON requested in the prompt only, then extracted from the answer, code fences allowed). With `schema`, if the server rejects `response_format` the request is retried with `json_object`, then `none` |
+
+Provider, base URL and key are server-side settings only; the API never accepts them. `GET /api/v1/ai/status` shows the active backend (no secrets).
+
+### AI backends
+
+The prompt, the JSON response schema, validation, the hard-constraint check and the "crossing must not get worse" rule are the same for every backend. Only the transport differs.
+
+```sh
+# Anthropic Claude (default)
+pip install -e ".[ai]"
+export ANTHROPIC_API_KEY=sk-ant-...
+
+# OpenAI
+pip install -e ".[openai]"
+export NETFLOWVIZ_AI_PROVIDER=openai NETFLOWVIZ_AI_MODEL=gpt-4o OPENAI_API_KEY=sk-...
+
+# Azure OpenAI (v1 API; the model is your deployment name)
+export NETFLOWVIZ_AI_PROVIDER=openai NETFLOWVIZ_AI_MODEL=my-gpt4o-deployment \
+       NETFLOWVIZ_AI_BASE_URL=https://my-resource.openai.azure.com/openai/v1/ NETFLOWVIZ_AI_API_KEY=<azure key>
+
+# Ollama (self-hosted, no key)
+export NETFLOWVIZ_AI_PROVIDER=openai NETFLOWVIZ_AI_MODEL=llama3.1:70b \
+       NETFLOWVIZ_AI_BASE_URL=http://localhost:11434/v1
+
+# vLLM (self-hosted; key only if started with --api-key)
+export NETFLOWVIZ_AI_PROVIDER=openai NETFLOWVIZ_AI_MODEL=Qwen/Qwen2.5-72B-Instruct \
+       NETFLOWVIZ_AI_BASE_URL=http://vllm:8000/v1 NETFLOWVIZ_AI_API_KEY=token-abc
+
+# Older or minimal servers without response_format support
+export NETFLOWVIZ_AI_JSON_MODE=none
+```
+
+Small local models often give poor or invalid proposals. That is safe: unparseable answers and moves that break a constraint or increase crossing traffic are rejected, and the deterministic result is kept. The `ai` block of each recommendation reports `provider`, `model`, the changes applied and any error.
+
+## Databases
+
+| Database | URL | Install |
+|---|---|---|
+| SQLite (default) | `sqlite:///./netflowviz.db` | built in; fine for a single instance and millions of flows |
+| PostgreSQL | `postgresql+psycopg://user:pw@host:5432/netflowviz` | `pip install -e ".[postgres]"` |
+| Microsoft SQL Server / Azure SQL | `mssql+pyodbc://user:pw@host:1433/netflowviz?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes` | `pip install -e ".[mssql]"` (pyodbc) **plus** the [Microsoft ODBC Driver 18 for SQL Server](https://learn.microsoft.com/sql/connect/odbc/download-odbc-driver-for-sql-server) (`msodbcsql18` package on Linux) |
+| SQL Server via pymssql | `mssql+pymssql://user:pw@host:1433/netflowviz` | `pip install pymssql` (no ODBC driver needed) |
+
+Create the empty database first (`CREATE DATABASE netflowviz`); tables are created on start and later columns are added automatically (`ALTER TABLE .. ADD ..`). On SQL Server, drop `TrustServerCertificate=yes` once the server has a trusted certificate; for Entra ID authentication add `&Authentication=ActiveDirectoryMsi` (or `ActiveDirectoryPassword`) to the URL. Special characters in the password must be URL-encoded. Queries are kept portable: IN-lists are chunked below SQL Server's 2100-parameter limit, no row-value `IN`, booleans compared with `= 1`, paging always ordered (`tests/test_mssql_compat.py` compiles the schema and key statements for SQL Server).
+
+## Authentication
+
+Off by default (`NETFLOWVIZ_AUTH_MODE=none`): reads are open and `NETFLOWVIZ_API_KEY`, when set, protects writes, as in earlier versions.
+
+With `NETFLOWVIZ_AUTH_MODE=oidc` the UI shows a sign-in screen (OIDC authorization code flow with PKCE against your IdP) and every API call needs a session, an IdP bearer token or an API token. `pip install -e ".[auth]"` (PyJWT). Roles:
+
+* **viewer** - read everything
+* **analyst** - + imports, inventory edits, policies, run recommendations / analyses / migration plans
+* **admin** - + deletes, recommendation approval, API tokens, audit log
+
+The full role matrix is in [docs/API.md](docs/API.md#role-matrix). Imports, policy / inventory changes, approvals, token changes and logins are written to an audit log (Admin view, `GET /api/v1/audit`).
+
+**Microsoft Entra ID** - register an app (Web platform, redirect URI `https://netflow.example.com/auth/callback`), create a client secret, define app roles `NetflowAdmins` / `NetflowAnalysts` / `NetflowViewers` and assign users or groups:
+
+```sh
+NETFLOWVIZ_AUTH_MODE=oidc
+NETFLOWVIZ_OIDC_ISSUER=https://login.microsoftonline.com/<tenant-id>/v2.0
+NETFLOWVIZ_OIDC_CLIENT_ID=<application-id>
+NETFLOWVIZ_OIDC_CLIENT_SECRET=<secret>
+NETFLOWVIZ_OIDC_ROLES_CLAIM=roles
+NETFLOWVIZ_OIDC_ROLE_MAP=admin:NetflowAdmins,analyst:NetflowAnalysts,viewer:NetflowViewers
+NETFLOWVIZ_OIDC_AUDIENCE=<application-id>,api://<application-id>   # to accept access tokens from scripts
+NETFLOWVIZ_SESSION_SECRET=$(openssl rand -hex 32)
+NETFLOWVIZ_PUBLIC_URL=https://netflow.example.com
+```
+
+**Keycloak** - create a confidential (or public + PKCE) OpenID Connect client with valid redirect URI `https://netflow.example.com/auth/callback` and realm roles `netflow-admin`, `netflow-analyst`:
+
+```sh
+NETFLOWVIZ_AUTH_MODE=oidc
+NETFLOWVIZ_OIDC_ISSUER=https://keycloak.example.com/realms/corp
+NETFLOWVIZ_OIDC_CLIENT_ID=netflowviz
+NETFLOWVIZ_OIDC_CLIENT_SECRET=<secret>             # omit for a public client
+NETFLOWVIZ_OIDC_ROLES_CLAIM=realm_access.roles     # or "groups" with a group-membership mapper
+NETFLOWVIZ_OIDC_ROLE_MAP=admin:netflow-admin,analyst:netflow-analyst,viewer:*
+NETFLOWVIZ_SESSION_SECRET=$(openssl rand -hex 32)
+NETFLOWVIZ_PUBLIC_URL=https://netflow.example.com
+```
+
+Any other OIDC provider (Okta, Auth0, Authentik, Dex, Google) works the same way: issuer, client and the claim that carries roles or groups.
+
+**Exporters and scripts** use API tokens: Admin view -> *API tokens* (or `POST /api/v1/tokens`). A token scoped to a source may only import flows into that source, e.g. one token per firewall:
+
+```sh
+curl -X POST -H "X-API-Key: $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+     -d '{"name": "fw-dc1 exporter", "role": "analyst", "source_scope": "fw-dc1"}' http://localhost:8000/api/v1/tokens
+python3 -m syslog_exporter ... --source fw-dc1 --api-key nfv_...      # sent as X-API-Key
+```
+
+`NETFLOWVIZ_API_KEY` keeps working in both modes as an admin-equivalent key (a warning is logged in `oidc` mode); prefer scoped tokens.
+
+## Docker
+
+The image includes the SQLite, PostgreSQL and SQL Server (ODBC Driver 18) drivers, both AI providers and OIDC support. Every `NETFLOWVIZ_*`, `ANTHROPIC_*` and `OPENAI_*` setting can also be read from a file by setting `<NAME>_FILE`, for example from Docker secrets: `NETFLOWVIZ_DATABASE_URL_FILE=/run/secrets/netflowviz_db_url`.
+
+### Local: docker compose (app + SQL Server 2022)
+
+```sh
+cp deploy/compose/.env.example .env        # set MSSQL_SA_PASSWORD, optional AI keys
+docker compose up -d --build               # SQL Server, one-shot database creation, app
+docker compose exec app netflowviz sample  # optional demo data
+# UI: http://localhost:8000
+```
+
+SQL Server needs about 2 GB of RAM. To run only the app on SQLite instead, use `docker compose -f docker-compose.yml -f deploy/compose/sqlite.override.yml up -d --build app`.
+
+### Docker Swarm (external SQL Server)
+
+[deploy/swarm/stack.yml](deploy/swarm/stack.yml) runs 2 app replicas with rolling, start-first updates. It does not deploy SQL Server: the app connects to your existing SQL Server through a secret.
+
+```sh
+docker build -t registry.example.com/netflowviz:0.1.0 . && docker push registry.example.com/netflowviz:0.1.0
+printf '%s' 'mssql+pyodbc://netflowviz:PASSWORD@sql01.example.com:1433/netflowviz?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes' \
+  | docker secret create netflowviz_db_url -
+openssl rand -hex 32 | docker secret create netflowviz_session_secret -
+NETFLOWVIZ_IMAGE=registry.example.com/netflowviz:0.1.0 docker stack deploy -c deploy/swarm/stack.yml netflowviz
+```
+
+The database must already exist. The SQL login needs `db_ddladmin`, because tables are created and upgraded on startup, plus `db_datareader` and `db_datawriter`. Sessions and OIDC login state live in signed cookies, so any replica can serve any request. Put a TLS-terminating proxy in front and set `NETFLOWVIZ_PUBLIC_URL` when you use OIDC.
+
+## Project layout
+
+| Path | Contents |
+|---|---|
+| `netflowviz/models.py`, `schemas.py` | Database schema and canonical flow record |
+| `netflowviz/api/` | REST endpoints (contract in [docs/API.md](docs/API.md)) |
+| `netflowviz/auth.py`, `audit.py`, `dbcompat.py` | Authentication / role matrix / API tokens, audit log, portable-SQL helpers (SQL Server) |
+| `netflowviz/services/` | Ingest, format parsing, CIDR mapping, server import, graph builder |
+| `netflowviz/analysis/` | Subnet optimizer, AI refinement (Claude / OpenAI-compatible), firewall rule generation |
+| `netflowviz/static/` | Web UI (plain ES modules, Cytoscape.js bundled, no build step) |
+| `exporters/` | Standalone syslog exporters |
+| `tests/` | pytest suite, including Playwright UI smoke tests in `tests/e2e/` |
+
+## Development
+
+```sh
+pip install -e ".[ai,dev]"
+python -m pytest -q
+```
+
+The Playwright UI tests are skipped automatically when Playwright or Chromium isn't installed.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Border crossings](docs/screenshots/border-crossings.png) | ![Grouped flow map](docs/screenshots/flow-map-grouped.png) |
+| ![Recommendation](docs/screenshots/recommendation.png) | ![Proposed topology](docs/screenshots/recommendation-topology.png) |
+| ![Rule analysis of an existing ruleset](docs/screenshots/rule-analysis.png) | |

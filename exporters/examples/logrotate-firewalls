@@ -1,0 +1,15 @@
+# /etc/logrotate.d/firewalls - plain rename rotation + delayed compression keeps the exporter's
+# state valid: the unread tail of fw.log.1 is picked up on the next run, and fw.log.2.gz is
+# recognised by its fingerprint and never read twice.
+/var/log/firewalls/*.log {
+    daily
+    rotate 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    sharedscripts
+    postrotate
+        /usr/lib/rsyslog/rsyslog-rotate 2>/dev/null || systemctl kill -s HUP syslog-ng.service 2>/dev/null || true
+    endscript
+}
