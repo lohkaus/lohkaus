@@ -44,7 +44,7 @@ services:
 
   app:
     build: .
-    image: ${NETFLOWVIZ_IMAGE:-netflowviz:latest}
+    image: ${NETFLOWVIZ_IMAGE:-ghcr.io/olljanat-ai/netflow-visualizer:latest}
     depends_on:
       mssql-init:
         condition: service_completed_successfully

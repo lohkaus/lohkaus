@@ -1,9 +1,8 @@
 # Docker Swarm stack for Netflow Visualizer. SQL Server is NOT deployed here: point the
 # app at your existing SQL Server through a Docker secret holding the SQLAlchemy URL.
 #
-# 1. Build and push the image to a registry every node can pull from:
-#      docker build -t registry.example.com/netflowviz:0.1.0 .
-#      docker push registry.example.com/netflowviz:0.1.0
+# 1. Image: defaults to ghcr.io/olljanat-ai/netflow-visualizer:latest (set NETFLOWVIZ_IMAGE to pin a
+#    version, e.g. ghcr.io/olljanat-ai/netflow-visualizer:0.1.0, or to use your own registry mirror).
 # 2. Create secrets (values never appear in the stack file):
 #      printf '%s' 'mssql+pyodbc://netflowviz:PASSWORD@sql01.example.com:1433/netflowviz?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes' \
 #        | docker secret create netflowviz_db_url -
@@ -11,7 +10,7 @@
 #      printf '%s' 'sk-ant-...' | docker secret create netflowviz_ai_api_key -     # optional
 #      printf '%s' 'oidc-client-secret' | docker secret create netflowviz_oidc_client_secret -   # optional
 # 3. Deploy:
-#      NETFLOWVIZ_IMAGE=registry.example.com/netflowviz:0.1.0 docker stack deploy -c deploy/swarm/stack.yml netflowviz
+#      docker stack deploy -c deploy/swarm/stack.yml netflowviz
 #
 # The SQL Server login needs db_ddladmin (first start creates/updates tables) plus db_datareader/db_datawriter.
 # The database itself must already exist (CREATE DATABASE netflowviz).
@@ -19,7 +18,7 @@ version: "3.8"
 
 services:
   app:
-    image: ${NETFLOWVIZ_IMAGE:?set NETFLOWVIZ_IMAGE to your pushed image}
+    image: ${NETFLOWVIZ_IMAGE:-ghcr.io/olljanat-ai/netflow-visualizer:latest}
     environment:
       NETFLOWVIZ_DATABASE_URL_FILE: /run/secrets/netflowviz_db_url
       NETFLOWVIZ_SESSION_SECRET_FILE: /run/secrets/netflowviz_session_secret
