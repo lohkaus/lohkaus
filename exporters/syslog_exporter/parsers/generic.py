@@ -64,6 +64,10 @@ DEFAULT_FIELDS: Dict[str, List[str]] = {
     "dst_hostname": ["dhost", "dst_host", "dsthost", "dst_hostname", "dstname", "destinationhostname"],
     "src_app": ["src_app"],
     "dst_app": ["dst_app"],
+    # Destination host name as requested (TLS SNI, HTTP Host, proxy host); feeds the egress view.
+    "dst_fqdn": ["dst_fqdn", "fqdn", "sni", "tls_sni", "ssl_sni", "server_name", "servername", "http_host",
+                 "requesthost", "destination_fqdn", "dhost"],
+    "url": ["url", "request", "requesturl", "request_url", "full_url", "fullurl"],
 }
 
 
@@ -116,6 +120,7 @@ def record_from_fields(env, f: Dict[str, str], fmap: FieldMap, **override) -> Op
         src_zone=f.get("src_zone"), dst_zone=f.get("dst_zone"), device=f.get("device") or env.host,
         rule=f.get("rule"), application_hint=f.get("application_hint"), src_hostname=f.get("src_hostname"),
         dst_hostname=f.get("dst_hostname"), src_app=f.get("src_app"), dst_app=f.get("dst_app"),
+        dst_fqdn=f.get("dst_fqdn"), url=f.get("url"),
     )
     action = override.pop("action", None)
     args.update(override)
@@ -182,7 +187,7 @@ class GenericKVParser(Parser):
             for k, v in parse_colon_kv(msg).items():
                 kv.setdefault(k, v)
         f = self.fmap.resolve(kv)
-        if not f.get("src_ip") or not f.get("dst_ip"):
+        if not f.get("src_ip") or not (f.get("dst_ip") or f.get("dst_fqdn") or f.get("url")):
             return []
         rec = record_from_fields(env, f, self.fmap)
         return [rec] if rec else []

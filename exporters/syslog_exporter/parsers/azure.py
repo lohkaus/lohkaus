@@ -14,7 +14,9 @@ One JSON object per line. Event Hub messages (``{"records": [...]}``) are split 
 
 Every record is one connection. NAT records use the translated address and port as the
 destination (the server the traffic really reaches) and count as allow. Application rule
-records name an FQDN, not an IP, so they are skipped unless the destination is an IP. The
+records (``AZFWApplicationRule``: ``Fqdn``, ``TargetUrl``; legacy ``HTTPS request from
+10.0.0.4:5555 to www.example.com:443``) name an FQDN, not an IP: they become FQDN-only records
+(``dst_fqdn`` without ``dst_ip``) for the egress view. The
 device is the firewall name (last part of ``resourceId``); the rule is the ``Rule`` name, which
 is what the Azure Firewall ruleset import names its rules.
 """
@@ -87,12 +89,14 @@ class AzureFirewallParser(Parser):
             if tip:
                 dst, dport = tip, _get(props, "TranslatedPort", "translatedPort") or dport
                 action = "allow"
-            if not dst and fqdn_only:
+            fqdn = _get(props, "Fqdn", "fqdn", "DestinationFqdn")
+            url = _get(props, "TargetUrl", "targetUrl")
+            if not dst and fqdn_only and not (fqdn or url):
                 return None
             return make_record(env, _get(props, *_FLAT_KEYS), dst, _get(props, "SourcePort", "sourcePort"), dport,
                                _get(props, "Protocol", "protocol"), action or "unknown", timestamp=ts or env.timestamp,
                                rule=_get(props, "Rule", "rule"), device=device or env.host,
-                               application_hint=_get(props, "Fqdn", "fqdn"))
+                               application_hint=fqdn, dst_fqdn=fqdn, url=url)
         msg = props.get("msg") if isinstance(props.get("msg"), str) else None
         if not msg:
             return None

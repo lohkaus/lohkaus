@@ -36,6 +36,10 @@ idx   field                   idx   field
 logged at start and end would otherwise be counted twice). Records are the
 pre-NAT addresses (what the policy sees).
 
+THREAT logs of subtype ``url`` (URL filtering) carry the requested URL in field 31: they become
+``fqdn_only`` records (the TRAFFIC log of the same session already counts it) that name the
+destination for the egress view. Other THREAT subtypes are skipped.
+
 The LEEF and CEF variants are handled by the generic ``leef`` / ``cef`` parsers.
 """
 
@@ -61,7 +65,8 @@ class PaloAltoParser(Parser):
     priority = 20
 
     def detect(self, env):
-        return ",TRAFFIC," in env.message[:120]
+        head = env.message[:120]
+        return ",TRAFFIC," in head or ",THREAT,url," in head
 
     def parse(self, env) -> List[dict]:
         try:
@@ -69,14 +74,17 @@ class PaloAltoParser(Parser):
         except (csv.Error, StopIteration):
             return []
         # Re-align if something (an unparsed header) precedes the CSV: "TRAFFIC" must be field 3.
+        kind = "TRAFFIC" if "TRAFFIC" in fields[:12] else "THREAT"
         try:
-            pos = fields.index("TRAFFIC")
+            pos = fields.index(kind)
         except ValueError:
             return []
         if pos < 3:
             fields = [""] * (3 - pos) + fields
         elif pos > 3:
             fields = fields[pos - 3:]
+        if kind == "THREAT":
+            return self._url(env, fields)
         if len(fields) < 35:
             return []
         subtype = fields[IDX["subtype"]].lower()
@@ -95,5 +103,21 @@ class PaloAltoParser(Parser):
             timestamp=parse_timestamp(f("generated_time")) or env.timestamp,
             src_zone=f("from_zone"), dst_zone=f("to_zone"), rule=f("rule"), application_hint=f("app"),
             device=f("device_name") or env.host,
+        )
+        return [rec] if rec else []
+
+    def _url(self, env, fields) -> List[dict]:
+        if len(fields) < 32 or fields[IDX["subtype"]].lower() != "url":
+            return []
+        url = fields[31]
+        act = fields[IDX["action"]].lower()
+        action = "deny" if act.startswith(("block", "drop", "reset", "deny", "override")) else "allow"
+        rec = make_record(
+            env, fields[IDX["src"]], fields[IDX["dst"]], fields[IDX["sport"]], fields[IDX["dport"]],
+            fields[IDX["proto"]], action, bytes_=0, packets=0,
+            timestamp=parse_timestamp(fields[IDX["generated_time"]]) or env.timestamp,
+            src_zone=fields[IDX["from_zone"]], dst_zone=fields[IDX["to_zone"]], rule=fields[IDX["rule"]],
+            application_hint=fields[IDX["app"]], url=url if "://" in url else "http://" + url, fqdn_only=True,
+            device=(fields[IDX["device_name"]] if len(fields) > IDX["device_name"] else None) or env.host,
         )
         return [rec] if rec else []

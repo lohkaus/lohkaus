@@ -6,7 +6,7 @@ import re
 from collections import OrderedDict
 from typing import Dict, Iterable, List, Optional, Type
 
-from ..common import clean_ip, empty_to_none, normalize_action, normalize_protocol, port_value, to_int
+from ..common import clean_fqdn, clean_ip, empty_to_none, normalize_action, normalize_protocol, port_value, to_int, url_port
 from ..envelope import Envelope
 
 REGISTRY: "OrderedDict[str, Type[Parser]]" = OrderedDict()
@@ -59,10 +59,22 @@ class Parser:
 
 def make_record(env: Envelope, src_ip, dst_ip, src_port=None, dst_port=None, protocol=None, action=None,
                 bytes_=None, packets=None, connections=1, timestamp=None, **extra) -> Optional[dict]:
-    """Build a canonical record; returns None when src/dst are not valid IPs."""
+    """Build a canonical record; returns None when src/dst are not valid IPs.
+
+    ``dst_fqdn`` / ``url`` (extra) name the destination host (SNI, HTTP Host, proxy, URL logs). With
+    a valid name the destination IP may be missing: the record is then FQDN-only (see the server's
+    egress view). ``fqdn_only=True`` marks records that only add a name to traffic another log
+    already counts (URL logs next to traffic logs).
+    """
     s, d = clean_ip(src_ip), clean_ip(dst_ip)
-    if not s or not d:
+    url = empty_to_none(extra.get("url"))
+    fqdn = clean_fqdn(extra.get("dst_fqdn")) or clean_fqdn(url)
+    if d is None and fqdn is None:
+        fqdn = clean_fqdn(dst_ip)  # a host name where the IP should be (Azure application rules)
+    if not s or (not d and not fqdn):
         return None
+    if dst_port in (None, "") and url:
+        dst_port = url_port(url)
     proto = normalize_protocol(protocol)
     rec = {
         "src_ip": s,
@@ -84,6 +96,10 @@ def make_record(env: Envelope, src_ip, dst_ip, src_port=None, dst_port=None, pro
         val = empty_to_none(extra.get(key))
         if val is not None:
             rec[key] = val[:255]
+    if fqdn:
+        rec["dst_fqdn"] = fqdn
+    if extra.get("fqdn_only"):
+        rec["fqdn_only"] = True
     if "device" not in rec and env.host:
         rec["device"] = env.host
     return rec

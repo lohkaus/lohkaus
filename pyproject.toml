@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netflowviz"
-version = "0.1.0"
+version = "0.2.0"
 description = "Network flow visualizer with AI-assisted subnet and firewall rule recommendations"
 readme = "README.md"
 license = { text = "MIT" }

@@ -310,3 +310,115 @@ class RulesetAnalysis(Base):
     summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     result: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# --------------------------------------------------------------------------- internet egress (FQDN) view
+class NetworkRange(Base):
+    """An address range the admin defines for the egress view (see analysis/egress.py).
+
+    ``kind``:
+
+    * ``internal`` - our own address space. Traffic to it is not egress. Non-global addresses
+      (RFC 1918, CGNAT, link-local, ULA, ...) always count as internal.
+    * ``managed`` - destinations that get the FQDN allowlist logic although they are not "the
+      internet": our own public ranges, partner networks, a cloud provider's ranges. The range
+      ``name`` is the destination scope shown in the view and used by allowlist rules.
+    """
+
+    __tablename__ = "network_ranges"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    cidr: Mapped[str] = mapped_column(String(64), index=True)
+    kind: Mapped[str] = mapped_column(String(16), default="internal")  # internal | managed
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FqdnFlow(Base):
+    """Aggregated traffic from one source IP to one FQDN (from SNI, HTTP Host, proxy, URL logs).
+
+    ``dst_ip`` is ``""`` when the log names only the host (proxy / application rule logs).
+    ``flow_connections`` / ``flow_bytes`` is the part of the counters that was also added to
+    ``flows`` (records without ``fqdn_only``), so the egress view doesn't count it twice.
+    """
+
+    __tablename__ = "fqdn_flows"
+    __table_args__ = (
+        UniqueConstraint("source_id", "src_ip", "dst_ip", "fqdn", "protocol", "dst_port", "action",
+                         name="uq_fqdn_flow_key"),
+        Index("ix_fqdn_flow_pair", "src_ip", "dst_ip"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), nullable=True, index=True)
+    src_ip: Mapped[str] = mapped_column(String(64))
+    dst_ip: Mapped[str] = mapped_column(String(64), default="")
+    fqdn: Mapped[str] = mapped_column(String(255), index=True)
+    protocol: Mapped[str] = mapped_column(String(16), default="tcp")
+    dst_port: Mapped[int] = mapped_column(Integer, default=-1)
+    action: Mapped[str] = mapped_column(String(16), default="allow")
+    connections: Mapped[int] = mapped_column(BigInteger, default=0)
+    bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    flow_connections: Mapped[int] = mapped_column(BigInteger, default=0)
+    flow_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DnsRecord(Base):
+    """IP -> name evidence from DNS logs (or from FQDN records that also carry the IP).
+
+    Used to name egress flows that have only an IP. One IP can serve many names (CDNs); the
+    view then lists the candidates instead of guessing.
+    """
+
+    __tablename__ = "dns_records"
+    __table_args__ = (UniqueConstraint("fqdn", "ip", name="uq_dns_record"), Index("ix_dns_ip", "ip"))
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    fqdn: Mapped[str] = mapped_column(String(255))
+    ip: Mapped[str] = mapped_column(String(64))
+    hits: Mapped[int] = mapped_column(BigInteger, default=0)
+    origin: Mapped[str | None] = mapped_column(String(32), nullable=True)  # dns | observed
+    first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EgressRule(Base):
+    """One entry of the egress allowlist (or a deny).
+
+    ``pattern``: ``www.example.com`` (exact), ``*.example.com`` (any subdomain, not the apex), ``*``
+    (anything) or an IP / CIDR for destinations without a name. ``application`` empty = all sources.
+    ``ports``: comma separated (``443,8443``), empty = any. ``scope``: ``internet``, a managed range
+    name, or empty = any egress destination.
+    """
+
+    __tablename__ = "egress_rules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    application: Mapped[str | None] = mapped_column(String(200), nullable=True, index=True)
+    pattern: Mapped[str] = mapped_column(String(255))
+    ports: Mapped[str] = mapped_column(String(200), default="")
+    action: Mapped[str] = mapped_column(String(16), default="allow")  # allow | deny
+    scope: Mapped[str] = mapped_column(String(200), default="")
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EgressCategory(Base):
+    """Admin-defined destination category entry (beats the built-in catalogue, see
+    analysis/egress_categories.py). ``pattern``: ``example.com`` (domain + subdomains),
+    ``*.example.com``, or an IP / CIDR."""
+
+    __tablename__ = "egress_categories"
+    __table_args__ = (UniqueConstraint("name", "pattern", name="uq_egress_category"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), index=True)
+    pattern: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

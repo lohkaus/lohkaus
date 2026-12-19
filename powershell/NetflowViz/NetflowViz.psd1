@@ -1,9 +1,9 @@
 @{
     RootModule           = 'NetflowViz.psm1'
-    ModuleVersion        = '0.1.0'
+    ModuleVersion        = '0.2.0'
     GUID                 = '3cc82bd7-93eb-4536-b8e6-72b8189f1acf'
     Author               = 'Netflow Visualizer contributors'
-    Description          = 'Import and export data (flows, server inventory, firewall rulesets, firewall rules, migration plans, rule analysis findings) through the Netflow Visualizer REST API.'
+    Description          = 'Import and export data (flows, server inventory, firewall rulesets, firewall rules, migration plans, rule analysis findings) and manage the internet egress allowlist (ranges, FQDN rules, categories) through the Netflow Visualizer REST API.'
     PowerShellVersion    = '5.1'
     CompatiblePSEditions = @('Desktop', 'Core')
     FunctionsToExport    = @(
@@ -20,6 +20,18 @@
         'Export-NfvFirewallRule'
         'Export-NfvMigrationPlan'
         'Export-NfvRuleAnalysis'
+        'Get-NfvEgressDestination'
+        'Get-NfvEgressRange'
+        'Add-NfvEgressRange'
+        'Remove-NfvEgressRange'
+        'Get-NfvEgressRule'
+        'Add-NfvEgressRule'
+        'Remove-NfvEgressRule'
+        'Get-NfvEgressCategory'
+        'Add-NfvEgressCategory'
+        'Remove-NfvEgressCategory'
+        'Import-NfvDnsLog'
+        'Export-NfvEgressRule'
     )
     CmdletsToExport      = @()
     VariablesToExport    = @()

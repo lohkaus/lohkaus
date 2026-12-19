@@ -60,6 +60,9 @@ class Settings:
     # Set to "0" to disable AI calls globally even when credentials exist.
     ai_enabled: bool = field(default_factory=lambda: os.environ.get("NETFLOWVIZ_AI_ENABLED", "1") != "0")
 
+    # Internet egress (FQDN) view and its /api/v1/egress API. "0" hides the view and the API.
+    egress_enabled: bool = field(default_factory=lambda: os.environ.get("NETFLOWVIZ_EGRESS_ENABLED", "1") != "0")
+
     # --- authentication (see README "Authentication" and netflowviz/auth.py) ---------------------
     # "none" (default: reads open, optional NETFLOWVIZ_API_KEY for writes) or "oidc" (login required).
     auth_mode: str = field(default_factory=lambda: _env("NETFLOWVIZ_AUTH_MODE", "none").lower())

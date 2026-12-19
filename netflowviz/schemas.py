@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 CANONICAL_FIELDS: list[str] = [
     "src_ip",
@@ -37,6 +37,9 @@ CANONICAL_FIELDS: list[str] = [
     "rule",
     "application_hint",
     "source",
+    "dst_fqdn",
+    "url",
+    "fqdn_only",
 ]
 
 Action = Literal["allow", "deny", "unknown"]
@@ -48,7 +51,8 @@ class FlowRecord(BaseModel):
     model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
 
     src_ip: str
-    dst_ip: str
+    # Required unless ``dst_fqdn`` or ``url`` is given (proxy / application-rule logs may name only a host).
+    dst_ip: str | None = None
     src_port: int | None = None  # informational only; not part of the aggregation key
     dst_port: int | None = None  # None/-1 when not applicable (ICMP...)
     # Name (tcp/udp/icmp/...) or IANA number (6, 17, 1...). Normalised to lowercase name on import.
@@ -71,6 +75,19 @@ class FlowRecord(BaseModel):
     rule: str | None = None  # matching firewall rule / policy name
     application_hint: str | None = None  # L7 app id from the source (e.g. "ssl", "ms-sql")
     source: str | None = None  # overrides the import-level source name for this record
+    # FQDN of the destination as the client asked for it: TLS SNI, HTTP Host, proxy CONNECT host, an
+    # application rule's target FQDN. Feeds the internet egress view (see analysis/egress.py).
+    dst_fqdn: str | None = None
+    url: str | None = None  # requested URL; its host is used when dst_fqdn is empty
+    # True when the record is only FQDN evidence for traffic that another source already counts (proxy
+    # or URL logs next to firewall traffic logs): it is stored for the egress view, not added to flows.
+    fqdn_only: bool = False
+
+    @model_validator(mode="after")
+    def _need_destination(self) -> "FlowRecord":
+        if not self.dst_ip and not self.dst_fqdn and not self.url:
+            raise ValueError("dst_ip is required (or dst_fqdn / url for FQDN-only records)")
+        return self
 
 
 class ImportRequest(BaseModel):

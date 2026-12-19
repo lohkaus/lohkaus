@@ -167,6 +167,7 @@ def me(request: Request) -> dict[str, Any]:
         "api_key_required": bool(settings.api_key) and settings.auth_mode == "none",
         "login_url": "/auth/login" if settings.auth_mode == "oidc" else None,
         "logout_url": "/auth/logout" if settings.auth_mode == "oidc" else None,
+        "features": {"egress": settings.egress_enabled},
     }
 
 

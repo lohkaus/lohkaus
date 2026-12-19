@@ -10,6 +10,8 @@ export function setApiKey(k) { if (k) localStorage.setItem(KEY_STORAGE, k); else
 export const session = { mode: 'none', authenticated: false, role: 'admin', user: null };
 const ROLE_RANK = { viewer: 0, analyst: 1, admin: 2 };
 export function setSession(me) { Object.assign(session, me || {}); }
+/** Optional features the server has turned on (GET /auth/me "features"); an old server has none. */
+export function featureOn(name) { return Boolean(session.features && session.features[name]); }
 /** True when the current user has at least `role` (viewer < analyst < admin). */
 export function hasRole(role) { return session.role != null && ROLE_RANK[session.role] >= ROLE_RANK[role]; }
 

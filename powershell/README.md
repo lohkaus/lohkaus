@@ -39,6 +39,12 @@ For scheduled tasks, skip `Connect-NetflowViz` and set `NETFLOWVIZ_URL` plus `NE
 | `Export-NfvRuleAnalysis` | Latest rule analysis findings as CSV (file or objects), or `-Format json` for the full result |
 | `Export-NfvFirewallRule` | Firewall rules of a recommendation (`-RecommendationId`) or subnet plan (`-PlanId`) in json, csv, iptables, nftables, paloalto, fortigate or cisco-asa |
 | `Export-NfvMigrationPlan` | Migration plan of a recommendation as Markdown or CSV |
+| `Get-NfvEgressDestination` | Internet egress destinations by name, with category, status and flags. Filters `-Application`, `-Scope`, `-Category`, `-Status`, `-Flag`, `-Search`, `-Source`; `-Summary` for totals and breakdowns |
+| `Get-NfvEgressRange`, `Add-NfvEgressRange`, `Remove-NfvEgressRange` | Network ranges that decide what counts as egress (`-Kind internal` or `managed`; admin role to change) |
+| `Get-NfvEgressRule`, `Add-NfvEgressRule`, `Remove-NfvEgressRule` | Egress allowlist. `Add-NfvEgressRule` takes `-Pattern` (`host`, `*.domain`, `category:<name>`, `*`, IP / CIDR), `-Application`, `-Ports`, `-Scope`, `-Action`, or destinations piped from `Get-NfvEgressDestination` (sent as one bulk request) |
+| `Get-NfvEgressCategory`, `Add-NfvEgressCategory`, `Remove-NfvEgressCategory` | Your destination category entries (`-Builtin` lists the built-in catalogue); pipeline input is one bulk request |
+| `Import-NfvDnsLog` | Uploads DNS evidence (IP -> name) so IP-only egress flows get names |
+| `Export-NfvEgressRule` | The egress allowlist as azure, paloalto, fortigate, squid, csv or json, to `-Path` or as objects / text |
 | `Invoke-NfvApi` | Any other API call, with the current connection |
 | `Connect-NetflowViz`, `Get-NfvConnection`, `Disconnect-NetflowViz` | Connection handling |
 
@@ -109,6 +115,20 @@ $rec = Invoke-NfvApi -Method POST recommendations -Body @{ name = 'weekly'; base
 Export-NfvFirewallRule -RecommendationId $rec.id -Format paloalto -Path .\target-rules.set
 Invoke-NfvApi -Method POST "recommendations/$($rec.id)/migration-plan" -Body @{} | Out-Null
 Export-NfvMigrationPlan $rec.id -Path .\migration.md
+```
+
+Internet egress (needs `NETFLOWVIZ_EGRESS_ENABLED`, on by default):
+
+```powershell
+Add-NfvEgressRange -Name corp-public -Cidr 85.10.20.0/24                       # our own public range: not egress
+Add-NfvEgressRange -Name partner-x -Cidr 145.40.12.0/24 -Kind managed            # gets the FQDN allowlist
+Import-Csv .\webfilter-categories.csv | Add-NfvEgressCategory                    # name, pattern, description
+Import-NfvDnsLog .\dns-answers.csv
+
+Get-NfvEgressDestination -Status unapproved | Format-Table application, destination, category, port, connections
+Get-NfvEgressDestination -Category microsoft-365 -Status unapproved | Add-NfvEgressRule   # approve what is shown
+Add-NfvEgressRule -Pattern category:file-sharing -Action deny
+Export-NfvEgressRule -Format azure -Path .\egress-rcg.json
 ```
 
 ## Tests

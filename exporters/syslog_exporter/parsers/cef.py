@@ -126,8 +126,8 @@ class CEFParser(_KVFormat):
         if "start" in (sig.lower(), (kv.get("act") or "").lower()) and not self.ctx.count_session_start:
             return []
         f = self._fields(kv)
-        if not f.get("src_ip") or not f.get("dst_ip"):
-            return []
+        if not f.get("src_ip") or not (f.get("dst_ip") or f.get("dst_fqdn") or f.get("url")):
+            return []  # web gateways may log only the requested host (dhost / request)
         action = None
         for cand in (f.get("action"), sig, name):
             if cand and normalize_action(cand) != "unknown":
