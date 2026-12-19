@@ -1,0 +1,78 @@
+# Docker Swarm stack for Netflow Visualizer. SQL Server is NOT deployed here: point the
+# app at your existing SQL Server through a Docker secret holding the SQLAlchemy URL.
+#
+# 1. Build and push the image to a registry every node can pull from:
+#      docker build -t registry.example.com/netflowviz:0.1.0 .
+#      docker push registry.example.com/netflowviz:0.1.0
+# 2. Create secrets (values never appear in the stack file):
+#      printf '%s' 'mssql+pyodbc://netflowviz:PASSWORD@sql01.example.com:1433/netflowviz?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes' \
+#        | docker secret create netflowviz_db_url -
+#      openssl rand -hex 32 | docker secret create netflowviz_session_secret -
+#      printf '%s' 'sk-ant-...' | docker secret create netflowviz_ai_api_key -     # optional
+#      printf '%s' 'oidc-client-secret' | docker secret create netflowviz_oidc_client_secret -   # optional
+# 3. Deploy:
+#      NETFLOWVIZ_IMAGE=registry.example.com/netflowviz:0.1.0 docker stack deploy -c deploy/swarm/stack.yml netflowviz
+#
+# The SQL Server login needs db_ddladmin (first start creates/updates tables) plus db_datareader/db_datawriter.
+# The database itself must already exist (CREATE DATABASE netflowviz).
+version: "3.8"
+
+services:
+  app:
+    image: ${NETFLOWVIZ_IMAGE:?set NETFLOWVIZ_IMAGE to your pushed image}
+    environment:
+      NETFLOWVIZ_DATABASE_URL_FILE: /run/secrets/netflowviz_db_url
+      NETFLOWVIZ_SESSION_SECRET_FILE: /run/secrets/netflowviz_session_secret
+      NETFLOWVIZ_AUTH_MODE: ${NETFLOWVIZ_AUTH_MODE:-none}
+      NETFLOWVIZ_PUBLIC_URL: ${NETFLOWVIZ_PUBLIC_URL:-}
+      NETFLOWVIZ_OIDC_ISSUER: ${NETFLOWVIZ_OIDC_ISSUER:-}
+      NETFLOWVIZ_OIDC_CLIENT_ID: ${NETFLOWVIZ_OIDC_CLIENT_ID:-}
+      # NETFLOWVIZ_OIDC_CLIENT_SECRET_FILE: /run/secrets/netflowviz_oidc_client_secret
+      NETFLOWVIZ_OIDC_ROLE_MAP: ${NETFLOWVIZ_OIDC_ROLE_MAP:-}
+      NETFLOWVIZ_AI_PROVIDER: ${NETFLOWVIZ_AI_PROVIDER:-anthropic}
+      NETFLOWVIZ_AI_MODEL: ${NETFLOWVIZ_AI_MODEL:-}
+      NETFLOWVIZ_AI_BASE_URL: ${NETFLOWVIZ_AI_BASE_URL:-}
+      # NETFLOWVIZ_AI_API_KEY_FILE: /run/secrets/netflowviz_ai_api_key
+    secrets:
+      - netflowviz_db_url
+      - netflowviz_session_secret
+      # - netflowviz_ai_api_key
+      # - netflowviz_oidc_client_secret
+    ports:
+      # Put a TLS-terminating proxy (Traefik, nginx, F5...) in front for production.
+      - target: 8000
+        published: ${NETFLOWVIZ_PORT:-8000}
+        protocol: tcp
+        mode: ingress
+    networks:
+      - netflowviz
+    deploy:
+      replicas: ${NETFLOWVIZ_REPLICAS:-2}
+      update_config:
+        parallelism: 1
+        order: start-first
+        failure_action: rollback
+      rollback_config:
+        parallelism: 1
+      restart_policy:
+        condition: any
+        delay: 5s
+      resources:
+        limits:
+          memory: 1G
+        reservations:
+          memory: 256M
+
+networks:
+  netflowviz:
+    driver: overlay
+
+secrets:
+  netflowviz_db_url:
+    external: true
+  netflowviz_session_secret:
+    external: true
+  # netflowviz_ai_api_key:
+  #   external: true
+  # netflowviz_oidc_client_secret:
+  #   external: true

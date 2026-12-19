@@ -1,0 +1,11 @@
+# Run only the app with SQLite in a named volume (no SQL Server):
+#   docker compose -f docker-compose.yml -f deploy/compose/sqlite.override.yml up -d --build app
+services:
+  app:
+    depends_on: !reset {}
+    environment:
+      NETFLOWVIZ_DATABASE_URL: sqlite:////data/netflowviz.db
+    volumes:
+      - app-data:/data
+volumes:
+  app-data:

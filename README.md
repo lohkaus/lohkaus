@@ -174,6 +174,35 @@ python3 -m syslog_exporter ... --source fw-dc1 --api-key nfv_...      # sent as 
 
 `NETFLOWVIZ_API_KEY` keeps working in both modes as an admin-equivalent key (a warning is logged in `oidc` mode); prefer scoped tokens.
 
+## Docker
+
+The image includes the SQLite, PostgreSQL and SQL Server (ODBC Driver 18) drivers, both AI providers and OIDC support. Every `NETFLOWVIZ_*`, `ANTHROPIC_*` and `OPENAI_*` setting can also be read from a file by setting `<NAME>_FILE`, for example from Docker secrets: `NETFLOWVIZ_DATABASE_URL_FILE=/run/secrets/netflowviz_db_url`.
+
+### Local: docker compose (app + SQL Server 2022)
+
+```sh
+cp deploy/compose/.env.example .env        # set MSSQL_SA_PASSWORD, optional AI keys
+docker compose up -d --build               # SQL Server, one-shot database creation, app
+docker compose exec app netflowviz sample  # optional demo data
+# UI: http://localhost:8000
+```
+
+SQL Server needs about 2 GB of RAM. To run only the app on SQLite instead, use `docker compose -f docker-compose.yml -f deploy/compose/sqlite.override.yml up -d --build app`.
+
+### Docker Swarm (external SQL Server)
+
+[deploy/swarm/stack.yml](deploy/swarm/stack.yml) runs 2 app replicas with rolling, start-first updates. It does not deploy SQL Server: the app connects to your existing SQL Server through a secret.
+
+```sh
+docker build -t registry.example.com/netflowviz:0.1.0 . && docker push registry.example.com/netflowviz:0.1.0
+printf '%s' 'mssql+pyodbc://netflowviz:PASSWORD@sql01.example.com:1433/netflowviz?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes' \
+  | docker secret create netflowviz_db_url -
+openssl rand -hex 32 | docker secret create netflowviz_session_secret -
+NETFLOWVIZ_IMAGE=registry.example.com/netflowviz:0.1.0 docker stack deploy -c deploy/swarm/stack.yml netflowviz
+```
+
+The database must already exist. The SQL login needs `db_ddladmin`, because tables are created and upgraded on startup, plus `db_datareader` and `db_datawriter`. Sessions and OIDC login state live in signed cookies, so any replica can serve any request. Put a TLS-terminating proxy in front and set `NETFLOWVIZ_PUBLIC_URL` when you use OIDC.
+
 ## Project layout
 
 | Path | Contents |

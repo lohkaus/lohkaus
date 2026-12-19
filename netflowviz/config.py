@@ -5,6 +5,29 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+_FILE_PREFIXES = ("NETFLOWVIZ_", "ANTHROPIC_", "OPENAI_")
+
+
+def load_file_env(environ: dict | None = None) -> None:
+    """Docker/Swarm secrets: for every ``<NAME>_FILE`` variable (NETFLOWVIZ_*, ANTHROPIC_*, OPENAI_*)
+    whose ``<NAME>`` is unset, read the value from that file, e.g.
+    ``NETFLOWVIZ_DATABASE_URL_FILE=/run/secrets/netflowviz_db_url``."""
+    env = os.environ if environ is None else environ
+    for key in list(env):
+        if not key.endswith("_FILE") or not key.startswith(_FILE_PREFIXES):
+            continue
+        name = key[: -len("_FILE")]
+        if env.get(name):
+            continue
+        try:
+            with open(env[key], encoding="utf-8") as fh:
+                env[name] = fh.read().strip()
+        except OSError as exc:  # pragma: no cover - surfaced at startup
+            raise RuntimeError(f"{key}: cannot read {env[key]!r}: {exc}") from exc
+
+
+load_file_env()
+
 
 @dataclass(frozen=True)
 class Settings:
