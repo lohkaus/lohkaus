@@ -67,11 +67,11 @@ export async function render(el) {
             </div>
             <div class="form-grid" style="margin-top:14px">
               <label class="field">Source name *<input type="text" name="source" required placeholder="e.g. fw-dc1" list="imp-sources"></label>
-              <label class="field">Source kind<input type="text" name="source_kind" placeholder="paloalto, fortigate, netflow…" list="imp-kinds"></label>
+              <label class="field">Source kind<input type="text" name="source_kind" placeholder="paloalto, fortigate, nsx, azure-firewall…" list="imp-kinds"></label>
               <label class="field">Format<select name="format"><option value="">auto-detect</option><option value="csv">CSV</option><option value="ndjson">NDJSON</option><option value="json">JSON</option></select></label>
             </div>
             <datalist id="imp-sources"></datalist>
-            <datalist id="imp-kinds"><option value="generic"><option value="paloalto"><option value="fortigate"><option value="cisco-asa"><option value="checkpoint"><option value="iptables"><option value="netflow"><option value="aws-vpc-flow-logs"><option value="azure-nsg"></datalist>
+            <datalist id="imp-kinds"><option value="generic"><option value="paloalto"><option value="fortigate"><option value="cisco-asa"><option value="checkpoint"><option value="iptables"><option value="nsx"><option value="azure-firewall"><option value="mellanox"><option value="netflow"><option value="aws-vpc-flow-logs"><option value="azure-nsg"></datalist>
             <div class="form-actions"><button class="btn primary" type="submit" id="imp-btn">⇧ Import</button></div>
           </form>
           <div id="imp-result" class="result"></div>

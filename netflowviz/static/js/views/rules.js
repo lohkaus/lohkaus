@@ -3,8 +3,8 @@
 import { api, getSources } from '../api.js';
 import { html, setHTML, fmtNum, fmtPct, fmtDate, fmtCompact, loading, emptyState, toast, toastError, confirmDialog, openModal, actionBadge, copyText, debounce } from '../util.js';
 
-const VENDORS = [['auto', 'Auto-detect'], ['paloalto', 'Palo Alto PAN-OS (set / XML)'], ['fortigate', 'FortiGate'], ['asa', 'Cisco ASA'], ['iptables', 'iptables-save'], ['nftables', 'nftables']];
-const VENDOR_LABEL = { paloalto: 'PAN-OS', fortigate: 'FortiGate', asa: 'Cisco ASA', iptables: 'iptables', nftables: 'nftables' };
+const VENDORS = [['auto', 'Auto-detect'], ['paloalto', 'Palo Alto PAN-OS (set / XML)'], ['fortigate', 'FortiGate'], ['asa', 'Cisco ASA'], ['iptables', 'iptables-save'], ['nftables', 'nftables'], ['mellanox', 'NVIDIA/Mellanox ACL (Onyx, Cumulus)'], ['nsx', 'VMware NSX (Policy API JSON)'], ['azure', 'Azure Firewall (policy / ARM JSON)']];
+const VENDOR_LABEL = { paloalto: 'PAN-OS', fortigate: 'FortiGate', asa: 'Cisco ASA', iptables: 'iptables', nftables: 'nftables', mellanox: 'NVIDIA/Mellanox', nsx: 'VMware NSX', azure: 'Azure Firewall' };
 const TABS = [['broad', 'Overly broad'], ['unused', 'Unused'], ['shadowed', 'Shadowed'], ['deny', 'Deny flows'], ['mismatch', 'Log mismatches'], ['rules', 'All rules']];
 const TAB_HINT = {
   broad: 'Allow rules with any source / destination / service, large port ranges or wide destinations — click a rule for the traffic that really uses it.',
@@ -55,7 +55,7 @@ const importFields = () => html`
     <div class="dropzone" id="ra-drop" tabindex="0" role="button" aria-label="Choose or drop a configuration file">
       <div class="big">⇪</div>
       <div><b>Drop a firewall configuration export</b> or click to choose</div>
-      <div class="hint">Palo Alto PAN-OS (set commands or XML) · FortiGate · Cisco ASA · iptables-save · nft list ruleset — max 20 MB</div>
+      <div class="hint">Palo Alto PAN-OS (set commands or XML) · FortiGate · Cisco ASA · iptables-save · nft list ruleset · NVIDIA Onyx / Cumulus ACLs · VMware NSX (Policy API JSON) · Azure Firewall (policy / ARM JSON) — max 20 MB</div>
       <div class="file" id="ra-fname"></div>
       <input type="file" id="ra-file" hidden>
     </div>

@@ -1,0 +1,102 @@
+{
+  "_comment": "SYNTHETIC NSX 4.x Policy API export (GET /policy/api/v1/infra?filter=Type-Domain|Group|Service|SecurityPolicy|Rule) for tests and demos - not a real deployment.",
+  "resource_type": "Infra",
+  "id": "infra",
+  "children": [
+    {"resource_type": "ChildService", "Service": {
+      "resource_type": "Service", "id": "kafka", "display_name": "Kafka", "path": "/infra/services/kafka",
+      "service_entries": [{"resource_type": "L4PortSetServiceEntry", "id": "kafka-tcp", "l4_protocol": "TCP", "destination_ports": ["9092"]}]}},
+    {"resource_type": "ChildService", "Service": {
+      "resource_type": "Service", "id": "app-http", "display_name": "App HTTP", "path": "/infra/services/app-http",
+      "service_entries": [{"resource_type": "L4PortSetServiceEntry", "id": "e1", "l4_protocol": "TCP", "destination_ports": ["8080", "8443"]}]}},
+    {"resource_type": "ChildService", "Service": {
+      "resource_type": "Service", "id": "db-ports", "display_name": "DB ports", "path": "/infra/services/db-ports",
+      "service_entries": [
+        {"resource_type": "L4PortSetServiceEntry", "id": "pg", "l4_protocol": "TCP", "destination_ports": ["5432"]},
+        {"resource_type": "NestedServiceServiceEntry", "id": "mssql", "nested_service_path": "/infra/services/MS-SQL-S"}]}},
+    {"resource_type": "ChildDomain", "Domain": {
+      "resource_type": "Domain", "id": "default",
+      "children": [
+        {"resource_type": "ChildGroup", "Group": {
+          "resource_type": "Group", "id": "web-shop", "display_name": "web-shop", "path": "/infra/domains/default/groups/web-shop",
+          "expression": [{"resource_type": "IPAddressExpression", "ip_addresses": ["10.10.0.10-10.10.0.15"]}]}},
+        {"resource_type": "ChildGroup", "Group": {
+          "resource_type": "Group", "id": "app-tier", "display_name": "App tier", "path": "/infra/domains/default/groups/app-tier",
+          "expression": [{"resource_type": "IPAddressExpression", "ip_addresses": ["10.10.0.0/23", "10.20.0.0/24"]}]}},
+        {"resource_type": "ChildGroup", "Group": {
+          "resource_type": "Group", "id": "db-tier", "display_name": "DB tier", "path": "/infra/domains/default/groups/db-tier",
+          "expression": [{"resource_type": "IPAddressExpression", "ip_addresses": ["10.10.4.0/24"]}]}},
+        {"resource_type": "ChildGroup", "Group": {
+          "resource_type": "Group", "id": "kafka", "display_name": "Kafka brokers", "path": "/infra/domains/default/groups/kafka",
+          "expression": [
+            {"resource_type": "Condition", "member_type": "VirtualMachine", "key": "Tag", "operator": "EQUALS", "value": "app|kafka"}]}},
+        {"resource_type": "ChildGroup", "Group": {
+          "resource_type": "Group", "id": "infra", "display_name": "Infra services", "path": "/infra/domains/default/groups/infra",
+          "expression": [
+            {"resource_type": "IPAddressExpression", "ip_addresses": ["10.30.0.8/29"]},
+            {"resource_type": "ConjunctionOperator", "conjunction_operator": "OR"},
+            {"resource_type": "PathExpression", "paths": ["/infra/domains/default/groups/monitoring"]}]}},
+        {"resource_type": "ChildGroup", "Group": {
+          "resource_type": "Group", "id": "monitoring", "display_name": "Monitoring", "path": "/infra/domains/default/groups/monitoring",
+          "expression": [{"resource_type": "IPAddressExpression", "ip_addresses": ["10.30.0.16/29"]}]}},
+        {"resource_type": "ChildSecurityPolicy", "SecurityPolicy": {
+          "resource_type": "SecurityPolicy", "id": "infrastructure", "display_name": "Infrastructure services",
+          "category": "Infrastructure", "sequence_number": 10,
+          "children": [
+            {"resource_type": "ChildRule", "Rule": {
+              "resource_type": "Rule", "id": "dns-ntp", "display_name": "allow-dns-ntp", "rule_id": 2001, "sequence_number": 10,
+              "source_groups": ["ANY"], "destination_groups": ["/infra/domains/default/groups/infra"],
+              "services": ["/infra/services/DNS-UDP", "/infra/services/NTP"], "action": "ALLOW", "scope": ["ANY"]}},
+            {"resource_type": "ChildRule", "Rule": {
+              "resource_type": "Rule", "id": "monitoring", "display_name": "allow-monitoring", "rule_id": 2002, "sequence_number": 20,
+              "source_groups": ["/infra/domains/default/groups/monitoring"], "destination_groups": ["ANY"],
+              "services": ["/infra/services/SNMP", "/infra/services/ICMP-ALL"], "action": "ALLOW"}}]}},
+        {"resource_type": "ChildSecurityPolicy", "SecurityPolicy": {
+          "resource_type": "SecurityPolicy", "id": "shop", "display_name": "Web shop",
+          "category": "Application", "sequence_number": 20,
+          "children": [
+            {"resource_type": "ChildRule", "Rule": {
+              "resource_type": "Rule", "id": "shop-to-app", "display_name": "allow-shop-to-app", "rule_id": 3001, "sequence_number": 10,
+              "source_groups": ["/infra/domains/default/groups/web-shop"], "destination_groups": ["/infra/domains/default/groups/app-tier"],
+              "services": ["/infra/services/app-http", "/infra/services/HTTPS"], "action": "ALLOW",
+              "scope": ["/infra/domains/default/groups/app-tier"], "notes": "shop backend calls"}},
+            {"resource_type": "ChildRule", "Rule": {
+              "resource_type": "Rule", "id": "app-to-db", "display_name": "allow-app-to-db", "rule_id": 3002, "sequence_number": 20,
+              "source_groups": ["/infra/domains/default/groups/app-tier"], "destination_groups": ["/infra/domains/default/groups/db-tier"],
+              "services": ["/infra/services/db-ports", "/infra/services/MySQL"], "action": "ALLOW"}},
+            {"resource_type": "ChildRule", "Rule": {
+              "resource_type": "Rule", "id": "app-to-kafka", "display_name": "allow-app-to-kafka", "rule_id": 3003, "sequence_number": 30,
+              "source_groups": ["/infra/domains/default/groups/app-tier"], "destination_groups": ["/infra/domains/default/groups/kafka"],
+              "services": ["/infra/services/kafka"], "action": "ALLOW"}},
+            {"resource_type": "ChildRule", "Rule": {
+              "resource_type": "Rule", "id": "app-high-ports", "display_name": "allow-app-high-ports", "rule_id": 3004, "sequence_number": 40,
+              "source_groups": ["10.10.0.0/23"], "destination_groups": ["10.20.0.0/24"],
+              "services": ["ANY"], "service_entries": [{"resource_type": "L4PortSetServiceEntry", "id": "hi", "l4_protocol": "TCP", "destination_ports": ["1024-65535"]}],
+              "action": "ALLOW"}},
+            {"resource_type": "ChildRule", "Rule": {
+              "resource_type": "Rule", "id": "old-backup", "display_name": "old-backup", "rule_id": 3005, "sequence_number": 50,
+              "source_groups": ["/infra/domains/default/groups/db-tier"], "destination_groups": ["ANY"],
+              "services": ["ANY"], "action": "ALLOW", "disabled": true}},
+            {"resource_type": "ChildRule", "Rule": {
+              "resource_type": "Rule", "id": "block-dmz-db", "display_name": "block-dmz-to-db", "rule_id": 3006, "sequence_number": 60,
+              "source_groups": ["172.16.10.0/24"], "destination_groups": ["/infra/domains/default/groups/db-tier"],
+              "services": ["ANY"], "action": "DROP"}},
+            {"resource_type": "ChildRule", "Rule": {
+              "resource_type": "Rule", "id": "not-db", "display_name": "allow-web-not-db", "rule_id": 3007, "sequence_number": 70,
+              "source_groups": ["/infra/domains/default/groups/web-shop"], "destination_groups": ["/infra/domains/default/groups/db-tier"],
+              "destinations_excluded": true, "services": ["/infra/services/HTTPS"], "action": "ALLOW"}}]}},
+        {"resource_type": "ChildSecurityPolicy", "SecurityPolicy": {
+          "resource_type": "SecurityPolicy", "id": "emergency", "display_name": "Emergency", "category": "Emergency", "sequence_number": 1,
+          "rules": [
+            {"resource_type": "Rule", "id": "quarantine", "display_name": "quarantine", "rule_id": 1001, "sequence_number": 1,
+             "source_groups": ["203.0.113.0/24"], "destination_groups": ["ANY"],
+             "services": ["ANY"], "action": "DROP"}]}},
+        {"resource_type": "ChildSecurityPolicy", "SecurityPolicy": {
+          "resource_type": "SecurityPolicy", "id": "default-layer3-section", "display_name": "Default Layer3 Section",
+          "category": "Application", "sequence_number": 2147483647,
+          "rules": [
+            {"resource_type": "Rule", "id": "default-layer3-rule", "display_name": "Default Layer3 Rule", "rule_id": 2, "sequence_number": 2147483647,
+             "source_groups": ["ANY"], "destination_groups": ["ANY"], "services": ["ANY"], "action": "DROP"}]}}
+      ]}}
+  ]
+}

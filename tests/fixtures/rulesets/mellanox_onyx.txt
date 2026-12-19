@@ -1,0 +1,33 @@
+##
+## SYNTHETIC NVIDIA Onyx running-config for tests and demos - not a real switch.
+## Top-of-rack switch in front of the database subnet of `netflowviz sample`.
+##
+   hostname sw-db-tor-01
+##
+## Interface Ethernet configuration
+##
+   interface ethernet 1/1-1/2 speed 25G force
+   interface vlan 40
+##
+## ACL configuration
+##
+   ipv4 access-list DB-IN
+   ipv4 access-list DB-IN seq-number 10 permit tcp 10.10.0.0 mask 255.255.254.0 10.10.4.0 mask 255.255.255.0 dest-port-eq 5432
+   ipv4 access-list DB-IN seq-number 20 permit tcp 10.10.0.0 mask 255.255.254.0 10.10.4.0 mask 255.255.255.0 dest-port-eq 1433
+   ipv4 access-list DB-IN seq-number 30 permit tcp 10.20.0.0 mask 255.255.255.0 10.10.4.0 mask 255.255.255.0 dest-port-range 1024 65535
+   ipv4 access-list DB-IN seq-number 40 permit tcp 10.20.0.0 mask 255.255.255.0 10.10.4.0 mask 255.255.255.0 dest-port-eq 3306
+   ipv4 access-list DB-IN seq-number 50 permit udp any 10.30.0.0/24 dest-port-eq 53 log
+   ipv4 access-list DB-IN seq-number 60 deny tcp 172.16.10.0 mask 255.255.255.0 10.10.4.0 mask 255.255.255.0
+   ipv4 access-list DB-IN seq-number 70 permit tcp 10.30.0.0 mask 255.255.255.0 any dest-port-eq 22
+   ipv4 access-list DB-IN seq-number 80 permit icmp 10.30.0.16 mask 255.255.255.248 any
+   ipv4 access-list DB-IN seq-number 90 permit ip any any counter db-in-any
+   ipv4 access-list DB-IN seq-number 95 permit tcp any any dest-port-eq telnetz
+   ipv4 access-list MGMT-OOB
+   ipv4 access-list MGMT-OOB seq-number 10 permit tcp 10.30.0.66 mask 255.255.255.254 any dest-port-eq 22
+   ipv4 access-list MGMT-OOB seq-number 20 deny ip any any
+   mac access-list L2-FILTER
+   interface vlan 40 ipv4 port access-group DB-IN
+##
+## Network management configuration
+##
+   ntp server 10.30.0.9

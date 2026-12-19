@@ -1,0 +1,20 @@
+# SYNTHETIC Cumulus Linux 5.x `nv config show -o commands` output - not a real switch.
+nv set system hostname leaf-app-01
+nv set acl APP-IN type ipv4
+nv set acl APP-IN rule 10 match ip source-ip 10.10.0.0/23
+nv set acl APP-IN rule 10 match ip dest-ip 10.20.0.0/24
+nv set acl APP-IN rule 10 match ip protocol tcp
+nv set acl APP-IN rule 10 match ip tcp dest-port 8080
+nv set acl APP-IN rule 10 match ip tcp dest-port 9092
+nv set acl APP-IN rule 10 action permit
+nv set acl APP-IN rule 20 match ip source-ip ANY
+nv set acl APP-IN rule 20 match ip dest-ip 10.20.0.0/24
+nv set acl APP-IN rule 20 match ip protocol tcp
+nv set acl APP-IN rule 20 match ip tcp dest-port 23
+nv set acl APP-IN rule 20 action deny
+nv set acl APP-IN rule 30 match ip protocol udp
+nv set acl APP-IN rule 30 match ip udp dest-port 53
+nv set acl APP-IN rule 30 action permit
+nv set acl APP-IN rule 40 action permit
+nv set interface swp1,swp2 acl APP-IN inbound
+nv set interface swp1 link state up

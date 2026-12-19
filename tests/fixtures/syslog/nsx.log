@@ -1,0 +1,7 @@
+# SYNTHETIC sample VMware NSX distributed firewall packet logs (dfwpktlogs) - not real traffic.
+<182>1 2026-12-19T10:07:00.000Z esx-dc1-01 NSX 2122196 FIREWALL [nsx@6876 comp="nsx-esx" subcomp="vsip-fw" level="INFO" s2comp="pktlog"] 2c8e1a4f INET match PASS 3001 IN 60 TCP 10.10.0.11/52000->10.20.0.5/8080 S
+<182>1 2026-12-19T10:07:05.000Z esx-dc1-01 NSX 2122196 FIREWALL [nsx@6876 comp="nsx-esx" subcomp="vsip-fw" level="INFO" s2comp="pktlog"] 2c8e1a4f INET TERM 3001 IN TCP FIN 10.10.0.11/52000->10.20.0.5/8080 12/10 1500/9000
+2026-12-19T10:07:06.123Z esx-dc1-02 dfwpktlogs: 5d1f3b2a INET match DROP 3006 IN 60 TCP 172.16.10.10/41000->10.10.4.5/5432 S
+2026-12-19T10:07:07.000Z esx-dc1-02 dfwpktlogs: 5d1f3b2a INET match REJECT mainrs/2 IN 84 PROTO 1 198.51.100.7->10.10.4.5
+2026-12-19T10:07:08.000Z esx-dc1-02 dfwpktlogs: 5d1f3b2a INET TERM domain-c8/2001 OUT UDP 10.10.4.5/40000->10.30.0.9/53 1/1 70/130
+2026-12-19T10:07:09.000Z esx-dc1-02 dfwpktlogs: 5d1f3b2a INET match NAT 3001 IN 60 TCP 10.10.0.11/52001->10.20.0.5/8080 S

@@ -42,7 +42,7 @@ class Source(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(200), unique=True, index=True)
-    # Free-form type label, e.g. paloalto, fortigate, asa, checkpoint, iptables, netflow, aws-vpc, manual
+    # Free-form type label, e.g. paloalto, fortigate, asa, checkpoint, iptables, nsx, azure-firewall, netflow, manual
     kind: Mapped[str] = mapped_column(String(64), default="generic")
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -286,7 +286,7 @@ class Ruleset(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
-    vendor: Mapped[str] = mapped_column(String(32))  # paloalto | fortigate | asa | iptables | nftables
+    vendor: Mapped[str] = mapped_column(String(32))  # paloalto | fortigate | asa | iptables | nftables | mellanox | nsx | azure
     device: Mapped[str | None] = mapped_column(String(200), nullable=True)  # matches Flow.device
     source: Mapped[str | None] = mapped_column(String(200), nullable=True)  # default flow source filter
     filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
