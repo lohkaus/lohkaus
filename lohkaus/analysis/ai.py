@@ -663,8 +663,18 @@ def refine(
     model: str | None = None,
     tolerance: float = DEFAULT_TOLERANCE,
     provider: str | None = None,
+    proposal: Proposal | None = None,
 ) -> AIOutcome:
-    """Ask the configured AI backend to refine ``layout``. Never raises."""
+    """Ask the configured AI backend to refine ``layout``. Never raises.
+
+    ``proposal``: a review written elsewhere (an AI chat through the MCP endpoint or pasted back from
+    the copy/paste prompt). No backend is called; the proposal goes through the same validation, and
+    ``provider`` / ``model`` only label the ``ai`` block."""
+    if proposal is not None:
+        names = problem.name_groups(layout)
+        new, out_names, rationales, changes, _accepted = apply_proposal(problem, layout, names, proposal, tolerance)
+        return AIOutcome(new, out_names, rationales,
+                         _block(True, model or "AI chat", proposal.summary, changes, provider=provider or "chat"))
     settings = get_settings()
     provider = (provider or settings.ai_provider or "anthropic").lower()
     model = model or settings.ai_model

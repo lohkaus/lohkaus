@@ -353,6 +353,27 @@ def test_admin_tokens_and_audit(page):
     no_errors(page)
 
 
+def test_review_in_claude_chat(page):
+    goto(page, "recommendations")
+    page.wait_for_selector("#rec-chat")
+    page.click("#rec-chat")
+    page.select_option("#cr-ttl", "240")
+    page.click("#cr-link")
+    page.wait_for_selector("#cr-link-out code")
+    out = page.inner_text("#cr-link-out")
+    assert "/mcp/t/lhc_mock" in out and "claude mcp add --transport http lohkaus" in out
+    assert "[mcp_servers.lohkaus]" in out and '"type": "remote"' in out
+    page.fill("#cr-answer", '{"moves": [], "subnet_names": [], "rationales": [], "summary": "ok"}')
+    page.click("#cr-submit")
+    page.wait_for_selector("#rec-detail >> text=reviewed in AI chat")
+    goto(page, "admin")
+    page.wait_for_selector("#chat-link-table tbody tr")
+    page.click("#chat-link-table [data-revoke-link]")
+    page.click("dialog [data-yes]")
+    page.wait_for_selector("#chat-links >> text=No active chat links")
+    no_errors(page)
+
+
 def test_recommendation_approve(page):
     goto(page, "recommendations")
     page.wait_for_selector("#rec-approve")

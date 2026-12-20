@@ -184,7 +184,7 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
     "firewall_rules": [{"id": 1, "name": "dmz-web_to_app-db_tcp_5432", "src_subnet": "dmz-web", "src_cidr": "10.0.0.0/26",
                         "dst_subnet": "app-db", "dst_cidr": "10.0.1.0/27", "protocol": "tcp", "port": 5432,
                         "action": "allow", "connections": 100, "applications": ["web->db"], "comment": "..."}],
-    "ai": {"used": true, "provider": "anthropic", "model": "claude-opus-5-5", "summary": "...", "changes": ["..."], "error": null}
+    "ai": {"used": true, "provider": "anthropic", "model": "<model>", "summary": "...", "changes": ["..."], "error": null}
   }
   ```
   `ai.provider` is `anthropic` or `openai` (OpenAI-compatible endpoint); `provider`/`model` are null when AI was not requested or is disabled. When `used` is false, `error` says why (missing credentials or model, unreachable endpoint, unparseable answer, ...) and the deterministic result is returned. For `openai`, `changes` may start with notes such as `endpoint does not support response_format 'schema'; fell back to 'json_object'`.
@@ -361,6 +361,29 @@ Mounted only when `LOHKAUS_EGRESS_ENABLED` is not `0` (default on; `GET /api/v1/
   ```
   `ready` is false when `problems` lists something blocking (AI disabled, SDK missing, model unset, no OpenAI key without a self-hosted base URL). For `anthropic`, `credentials_configured` only checks env vars; an `ant auth login` profile may still work.
 
+### Review in an AI chat (MCP and copy/paste)
+Have an AI chat app or coding agent review a recommendation without an AI API key on the server. Both ways re-run the optimizer with the run parameters of the chosen recommendation (deterministic), apply the proposal with the same validation as the API-key review (`ai.apply_proposal`: hard constraints, crossing tolerance) and store a **new** recommendation whose `ai.provider` is `mcp` or `paste`.
+
+**Chat links (admin).** Short-lived tokens for the MCP endpoint. Only the SHA-256 is stored.
+- `POST /api/v1/ai/chat-links` `{"recommendation_id": 12 | null, "ttl_minutes": 60, "name": null}` (`ttl_minutes` 5..1440) -> 201 `{"id", "name", "prefix", "recommendation_id", "params", "created_by", "created_at", "expires_at", "last_used_at", "submissions", "revoked", "expired", "token": "lhc_...", "mcp_url": "<base>/mcp/t/lhc_...", "mcp_endpoint": "<base>/mcp"}`. `<base>` is `LOHKAUS_PUBLIC_URL` or the request's base URL. `recommendation_id: null` uses the default run parameters.
+- `GET /api/v1/ai/chat-links[?include_inactive=true]` (active links by default), `DELETE /api/v1/ai/chat-links/{id}` -> 204 (revoked).
+- A link allows at most 20 submitted reviews.
+
+**MCP endpoint.** `POST /mcp/t/<token>` or `POST /mcp` with `Authorization: Bearer <token>`. Streamable HTTP with JSON responses, stateless (no `Mcp-Session-Id`, `GET`/`DELETE` -> 405). Modern clients (protocol `2026-07-28`: `_meta` version on each request, `server/discover`, `MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name` headers checked against the body, `-32020` / `-32022` errors) and legacy clients (`2024-11-05` .. `2025-11-25`: `initialize`, `ping`) are both served. A request with an `Origin` header from another site -> 403. Bad, expired or revoked token -> 401. Tools:
+
+| Tool | Does |
+|---|---|
+| `get_review_context` | Reviewer instructions, the environment summary (units, top edges, constraints, the optimizer's subnets and metrics; the same JSON the API-key review sends) and the response JSON schema |
+| `submit_review` | `{moves, subnet_names, rationales, summary, name?, model?}` -> validated and stored as a new recommendation; returns `{id, name, status, metrics, changes, violations, url}`. Refused on a read-only server |
+| `list_recommendations` | Recommendations with key metrics |
+| `get_recommendation` | `{id}` -> parameters, metrics, subnets, `ai` block, violations |
+
+Submissions are audited as `recommendation.chat_review` (actor = the link's name, details `via: mcp`).
+
+**Copy/paste.**
+- `GET /api/v1/ai/chat-prompt?recommendation_id=12` -> `{"recommendation_id", "name", "params", "prompt"}`: the instructions, summary and JSON schema as one prompt for any chat.
+- `POST /api/v1/ai/chat-review` `{"response": "<the chat's answer>", "recommendation_id": 12, "name": null, "model": null}` (analyst) -> 201 `{id, name, status, error, metrics, changes, violations}`. The answer may be plain JSON, a ```json block or JSON inside text; unparseable -> 422.
+
 ### UI
 - `GET /` serves the single-page UI from `lohkaus/static/index.html`; static assets under `/static/`.
 
@@ -378,7 +401,7 @@ Tables are created with `create_all`; on startup `db.migrate()` additionally add
   * an API token `nfv_...` in `X-API-Key` or `Authorization: Bearer`,
   * the legacy `LOHKAUS_API_KEY` (admin-equivalent; a warning is logged at start).
 
-Public (no auth in any mode): `GET /`, `/static/*`, `/auth/*`, `GET /api/v1/health`, `GET /api/v1/auth/me`, `/docs`, `/openapi.json`.
+Public (no auth in any mode): `GET /`, `/static/*`, `/auth/*`, `GET /api/v1/health`, `GET /api/v1/auth/me`, `/docs`, `/openapi.json`. `/mcp` checks its own chat-link tokens (see [Review in an AI chat](#review-in-an-ai-chat-mcp-and-copypaste)).
 
 Errors: `401` (no / invalid credentials; `WWW-Authenticate: Bearer`), `403` (authenticated, role too low, or a source-scoped token used outside its scope).
 
@@ -400,7 +423,7 @@ Roles come from the claim `LOHKAUS_OIDC_ROLES_CLAIM` (default `roles`; dotted pa
 | `POST /api/v1/plans/compare` (read-only preview of an unsaved plan) | yes | yes | yes |
 | `DELETE` anything | - | - | yes |
 | `POST /api/v1/recommendations/{id}/approve` | - | - | yes |
-| `/api/v1/tokens`, `/api/v1/audit`, `/api/v1/settings*` (any method) | - | - | yes |
+| `/api/v1/tokens`, `/api/v1/audit`, `/api/v1/settings*`, `/api/v1/ai/chat-links*` (any method) | - | - | yes |
 | `POST/PATCH/DELETE /api/v1/egress/ranges*` (what counts as egress) | - | - | yes |
 
 Implemented in `lohkaus/auth.py` (`required_role`) as one global FastAPI dependency, so new routers follow the same rules.
@@ -416,7 +439,7 @@ Use: `X-API-Key: nfv_...` or `Authorization: Bearer nfv_...`.
 ### Audit log (admin)
 - `GET /api/v1/audit?action=&actor=&since=&limit=100&offset=0` -> `{"total", "items": [{"id", "at", "actor", "role", "action", "target", "details", "ip"}]}` newest first. `action` matches exactly or as prefix (`policies` matches `policies.create`).
 
-Recorded actions: `flows.import` (target = source, details = format / received / imported / failed), `servers.import` (counts), `recommendation.approve`, `token.create`, `token.revoke`, `auth.login`, `auth.logout`, `auth.login_denied`, and every other successful write under `/api/v1` generically as `<resource>.<create|update|delete>` or `<resource>.<sub-action>` (e.g. `policies.create`, `endpoints.update`, `mappings.apply`, `recommendations.delete`; target = the id in the path).
+Recorded actions: `flows.import` (target = source, details = format / received / imported / failed), `servers.import` (counts), `recommendation.approve`, `recommendation.chat_review`, `chat_link.create`, `chat_link.revoke`, `token.create`, `token.revoke`, `auth.login`, `auth.logout`, `auth.login_denied`, and every other successful write under `/api/v1` generically as `<resource>.<create|update|delete>` or `<resource>.<sub-action>` (e.g. `policies.create`, `endpoints.update`, `mappings.apply`, `recommendations.delete`; target = the id in the path).
 
 ### Recommendation approval
 - `POST /api/v1/recommendations/{id}/approve` (admin) -> the recommendation with `approved_by` / `approved_at` set (idempotent; 409 if the run failed). `GET /api/v1/recommendations[/{id}]` include both fields (null when not approved).

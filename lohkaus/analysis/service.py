@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select
@@ -29,6 +30,45 @@ DEFAULT_PARAMS: dict[str, Any] = {
 }
 
 
+@dataclass
+class ExternalReview:
+    """A review written outside the server: ``via`` is ``mcp`` or ``paste``; ``model`` labels the ``ai`` block."""
+
+    proposal: ai.Proposal
+    via: str = "chat"
+    model: str = "AI chat"
+
+
+def normalize_params(params: dict[str, Any] | Any) -> dict[str, Any]:
+    if hasattr(params, "model_dump"):
+        params = params.model_dump()
+    return {**DEFAULT_PARAMS, **{k: v for k, v in dict(params or {}).items() if v is not None or k == "source"}}
+
+
+def build_recommendation_graph(db: Session, p: dict[str, Any]) -> dict[str, Any]:
+    from ..services.graph import build_graph
+
+    return build_graph(
+        db,
+        level=p["level"],
+        action="all" if p.get("include_deny") else "allow",
+        min_connections=int(p.get("min_connections") or 0),
+        source=p.get("source"),
+        include_external=True,
+    )
+
+
+def review_context(db: Session, params: dict[str, Any]) -> dict[str, Any]:
+    """What the AI review sees for ``params``: the optimizer's proposal and the environment, as JSON.
+
+    Used by the MCP endpoint and the copy/paste prompt; a proposal written from it is submitted with
+    ``run_recommendation(..., review=ExternalReview(...))``, which re-runs the (deterministic) optimizer."""
+    p = normalize_params(params)
+    problem = Problem(build_recommendation_graph(db, p), load_policies(db), p)
+    layout = problem.solve()
+    return ai.build_summary(problem, layout, problem.name_groups(layout))
+
+
 def load_policies(db: Session) -> list[dict[str, Any]]:
     rows = db.execute(
         # ``== True`` (not ``.is_(True)``): T-SQL has no ``IS 1``.
@@ -42,14 +82,20 @@ def compute_result(
     policies: list[dict[str, Any]],
     params: dict[str, Any],
     ai_client: Any = None,
+    review: ExternalReview | None = None,
 ) -> dict[str, Any]:
-    """Pure pipeline (no DB): optimizer -> AI -> firewall. Raises OptimizerError on bad input."""
+    """Pure pipeline (no DB): optimizer -> AI -> firewall. Raises OptimizerError on bad input.
+
+    ``review``: a proposal written in an AI chat (MCP or copy/paste) instead of calling the AI backend."""
     problem = Problem(graph, policies, params)
     layout = problem.solve()
-    outcome = ai.refine(
-        problem, layout, use_ai=bool(params.get("use_ai", True)), client=ai_client,
-        model=params.get("ai_model") or None,
-    )
+    if review is not None:
+        outcome = ai.refine(problem, layout, proposal=review.proposal, provider=review.via, model=review.model)
+    else:
+        outcome = ai.refine(
+            problem, layout, use_ai=bool(params.get("use_ai", True)), client=ai_client,
+            model=params.get("ai_model") or None,
+        )
     result = problem.finalize(outcome.layout, outcome.names, outcome.rationales)
     result["ai"] = outcome.block
     result["graph_summary"] = {
@@ -60,27 +106,18 @@ def compute_result(
     return result
 
 
-def run_recommendation(db: Session, params: dict[str, Any] | Any, ai_client: Any = None) -> Recommendation:
+def run_recommendation(
+    db: Session, params: dict[str, Any] | Any, ai_client: Any = None, review: ExternalReview | None = None,
+) -> Recommendation:
     """Build the graph from the DB, run the pipeline and persist a Recommendation row.
 
     Never raises for analysis errors: the row is stored with status ``failed`` and ``error`` set.
     """
-    if hasattr(params, "model_dump"):
-        params = params.model_dump()
-    p = {**DEFAULT_PARAMS, **{k: v for k, v in dict(params or {}).items() if v is not None or k == "source"}}
+    p = normalize_params(params)
     rec = Recommendation(name=p.get("name") or "proposal", params=p, status="completed", result={})
     try:
-        from ..services.graph import build_graph
-
-        graph = build_graph(
-            db,
-            level=p["level"],
-            action="all" if p.get("include_deny") else "allow",
-            min_connections=int(p.get("min_connections") or 0),
-            source=p.get("source"),
-            include_external=True,
-        )
-        rec.result = compute_result(graph, load_policies(db), p, ai_client=ai_client)
+        graph = build_recommendation_graph(db, p)
+        rec.result = compute_result(graph, load_policies(db), p, ai_client=ai_client, review=review)
     except (OptimizerError, ValueError) as exc:
         rec.status, rec.error = "failed", str(exc)
     except Exception as exc:  # noqa: BLE001 - store the failure instead of a 500

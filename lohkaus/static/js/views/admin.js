@@ -1,4 +1,4 @@
-// Admin: API tokens (create / revoke, value shown once) and the audit log.
+// Admin: API tokens (create / revoke, value shown once), AI chat links (MCP) and the audit log.
 import { api, session, hasRole } from '../api.js';
 import { html, setHTML, fmtDate, fmtNum, loading, emptyState, toast, toastError, openModal, confirmDialog, formData } from '../util.js';
 
@@ -13,7 +13,7 @@ export async function render(el) {
     setHTML(el, emptyState('Admins only', `Your role (${session.role || 'none'}) can't open the admin view.`));
     return null;
   }
-  setHTML(el, html`<div class="page-head"><h1>Admin</h1><span class="sub">API tokens and audit log</span></div>
+  setHTML(el, html`<div class="page-head"><h1>Admin</h1><span class="sub">API tokens, AI chat links and audit log</span></div>
     ${authOff ? html`<div class="card note" id="auth-off-note" style="margin-bottom:16px"><b>Authentication is off</b> (<code>LOHKAUS_AUTH_MODE=none</code>).
       Reads are open${session.api_key_required ? ' and writes need the API key' : ' and so are writes'}. API tokens still work for exporters; set
       <code>LOHKAUS_AUTH_MODE=oidc</code> to require sign-in (see README → Authentication).</div>` : ''}
@@ -21,6 +21,10 @@ export async function render(el) {
       <div class="card-head" style="padding:12px 16px"><h2>API tokens</h2><span class="sub small muted">for exporters and scripts: <code>X-API-Key: nfv_…</code></span>
         <span class="spacer"></span><button class="btn primary" id="tok-new">+ New token</button></div>
       <div id="tok-list">${loading()}</div>
+    </div>
+    <div class="card flush" style="margin-bottom:16px">
+      <div class="card-head" style="padding:12px 16px"><h2>AI chat links</h2><span class="sub small muted">short-lived MCP links for reviewing recommendations in an AI chat or coding agent: create one from a recommendation (✦ Review in AI chat)</span></div>
+      <div id="chat-links">${loading()}</div>
     </div>
     <div class="card flush">
       <div class="card-head" style="padding:12px 16px"><h2>Audit log</h2><span class="spacer"></span>
@@ -37,7 +41,7 @@ export async function render(el) {
     auditFilter = { action: f.action, actor: f.actor, offset: 0 };
     loadAudit();
   };
-  await Promise.all([loadTokens(), loadAudit()]);
+  await Promise.all([loadTokens(), loadChatLinks(), loadAudit()]);
   return () => { root = null; };
 }
 
@@ -64,6 +68,32 @@ async function loadTokens() {
     const t = list.find((x) => String(x.id) === b.dataset.revoke);
     if (!t || !(await confirmDialog(`Revoke token “${t.name}”? Exporters using it stop working immediately.`, { okLabel: 'Revoke' }))) return;
     try { await api.del(`/tokens/${t.id}`); toast('Token revoked', 'success'); loadTokens(); loadAudit(); } catch (err) { toastError(err); }
+  };
+}
+
+async function loadChatLinks() {
+  const box = root && root.querySelector('#chat-links');
+  if (!box) return;
+  let list;
+  try { list = (await api.get('/ai/chat-links')) || []; } catch (e) { setHTML(box, emptyState('Could not load chat links', e.message)); return; }
+  if (!list.length) {
+    setHTML(box, emptyState('No active chat links', 'Open a recommendation and choose “Review in AI chat”.'));
+    return;
+  }
+  setHTML(box, html`<div class="table-wrap"><table class="tbl" id="chat-link-table"><thead><tr><th>Name</th><th>Token</th><th>Recommendation</th><th>Expires</th><th>Last used</th><th class="num">Reviews</th><th></th></tr></thead>
+    <tbody>${list.map((t) => html`<tr>
+      <td><b>${t.name}</b>${t.created_by ? html`<div class="small muted">by ${t.created_by}</div>` : ''}</td>
+      <td><code class="small">${t.prefix}…</code></td>
+      <td>${t.recommendation_id ? html`<a href="#/recommendations/${t.recommendation_id}">#${t.recommendation_id}</a>` : html`<span class="faint">defaults</span>`}</td>
+      <td class="small nowrap">${fmtDate(t.expires_at)}</td><td class="small nowrap">${t.last_used_at ? fmtDate(t.last_used_at) : html`<span class="faint">never</span>`}</td>
+      <td class="num">${fmtNum(t.submissions)}</td>
+      <td class="right"><button class="btn small danger" data-revoke-link="${t.id}">Revoke</button></td></tr>`)}</tbody></table></div>`);
+  box.onclick = async (e) => {
+    const b = e.target.closest('[data-revoke-link]');
+    if (!b) return;
+    const t = list.find((x) => String(x.id) === b.dataset.revokeLink);
+    if (!t || !(await confirmDialog(`Revoke chat link “${t.name}”? Clients using it stop working.`, { okLabel: 'Revoke' }))) return;
+    try { await api.del(`/ai/chat-links/${t.id}`); toast('Chat link revoked', 'success'); loadChatLinks(); loadAudit(); } catch (err) { toastError(err); }
   };
 }
 
