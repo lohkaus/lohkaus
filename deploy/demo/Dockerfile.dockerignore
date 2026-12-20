@@ -1,4 +1,5 @@
 # Build context rules for deploy/demo/Dockerfile (BuildKit): only the seed script and the fixtures.
 *
 !deploy/demo/seed.py
+!deploy/demo/claude_review.json
 !tests/fixtures/**
