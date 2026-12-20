@@ -1,0 +1,15 @@
+Plugin ID,CVE,CVSS v2.0 Base Score,CVSS v3.0 Base Score,Risk,Host,Protocol,Port,Name,Synopsis
+125313,CVE-2019-0708,10.0,9.8,Critical,10.30.0.67,tcp,3389,Microsoft RDP RCE (CVE-2019-0708) (BlueKeep) (uncredentialed check),SYNTHETIC: the remote host is affected by a remote code execution vulnerability.
+125313,CVE-2019-0708,10.0,9.8,Critical,10.20.0.22,tcp,3389,Microsoft RDP RCE (CVE-2019-0708) (BlueKeep) (uncredentialed check),SYNTHETIC: the remote host is affected by a remote code execution vulnerability.
+97833,"CVE-2017-0143,CVE-2017-0144,CVE-2017-0145",9.3,8.1,Critical,10.10.0.46,tcp,445,MS17-010: Security Update for Microsoft Windows SMB Server (ETERNALBLUE),SYNTHETIC: the remote Windows host is affected by multiple vulnerabilities.
+97833,"CVE-2017-0143,CVE-2017-0144,CVE-2017-0145",9.3,8.1,Critical,10.20.0.32,tcp,445,MS17-010: Security Update for Microsoft Windows SMB Server (ETERNALBLUE),SYNTHETIC: the remote Windows host is affected by multiple vulnerabilities.
+201194,CVE-2024-6387,9.3,8.1,High,10.10.4.16,tcp,22,OpenSSH < 9.8 RCE (regreSSHion),SYNTHETIC: the SSH server is affected by a remote code execution vulnerability.
+201194,CVE-2024-6387,9.3,8.1,High,10.10.0.13,tcp,22,OpenSSH < 9.8 RCE (regreSSHion),SYNTHETIC: the SSH server is affected by a remote code execution vulnerability.
+201194,CVE-2024-6387,9.3,8.1,High,10.10.0.33,tcp,22,OpenSSH < 9.8 RCE (regreSSHion),SYNTHETIC: the SSH server is affected by a remote code execution vulnerability.
+187315,CVE-2023-48795,5.9,5.9,Medium,10.30.0.66,tcp,22,SSH Terrapin Prefix Truncation Weakness (CVE-2023-48795),SYNTHETIC: the remote SSH server is vulnerable to a mitm prefix truncation attack.
+187315,CVE-2023-48795,5.9,5.9,Medium,10.30.0.67,tcp,22,SSH Terrapin Prefix Truncation Weakness (CVE-2023-48795),SYNTHETIC: the remote SSH server is vulnerable to a mitm prefix truncation attack.
+182873,CVE-2023-44487,7.5,7.5,High,172.16.10.10,tcp,443,HTTP/2 Rapid Reset Attack (CVE-2023-44487),SYNTHETIC: the remote web server is affected by a denial of service vulnerability.
+57608,,5.0,5.3,Medium,10.10.4.22,tcp,445,SMB Signing not required,SYNTHETIC: signing is not required on the remote SMB server.
+57608,,5.0,5.3,Medium,10.20.0.27,tcp,445,SMB Signing not required,SYNTHETIC: signing is not required on the remote SMB server.
+19506,,,,None,10.30.0.67,tcp,0,Nessus Scan Information,SYNTHETIC: this plugin displays information about the Nessus scan.
+10287,,,,None,10.10.0.46,udp,0,Traceroute Information,SYNTHETIC: it was possible to obtain traceroute information.

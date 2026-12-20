@@ -1,5 +1,5 @@
 {
-  "_comment": "Claude's review of the demo's optimizer proposal, in the format of lohkaus.analysis.ai.Proposal. Written by Claude (claude-opus-5-5) from the summary the AI review receives for this data (sample seed 42, base 10.100.0.0/16, application level). seed.py replays it through the normal validation (apply_proposal), so moves that would break a constraint or raise crossing beyond the tolerance are still rejected. Regenerate it if the sample data or the optimizer changes.",
+  "_comment": "Claude's review of the demo's optimizer proposal, in the format of lohkaus.analysis.ai.Proposal. Written by Claude (claude-opus-5-5) from the summary the AI review receives for this data (sample seed 42, base 10.100.0.0/16, application level, core services auto, the environment boundary from seed.py). seed.py replays it through the normal validation (apply_proposal), so moves that would break a constraint or raise crossing beyond the tolerance are still rejected. Regenerate it if the sample data or the optimizer changes.",
   "moves": [
     {
       "unit": "app:web-portal",
@@ -9,7 +9,7 @@
     {
       "unit": "app:reporting",
       "to_subnet": "prod-app-order-service",
-      "reason": "reporting is an application server that reads the data warehouse and Kafka; keeping it out of the office subnet lets the firewall treat user traffic and server traffic differently for a small crossing cost"
+      "reason": "reporting is an application server that reads the data warehouse and Kafka; a /28 of its own costs an extra subnet and rule set, while the order-processing tier already talks to the same systems"
     }
   ],
   "subnet_names": [
@@ -48,6 +48,10 @@
     {
       "subnet": "general-10-10-0-49",
       "new_name": "general-unmapped"
+    },
+    {
+      "subnet": "prod-mgmt-core-services",
+      "new_name": "prod-mgmt-shared"
     }
   ],
   "rationales": [
@@ -69,7 +73,7 @@
     },
     {
       "subnet": "prod-users-office-clients",
-      "rationale": "Office workstations together with directory, DNS/NTP, monitoring, syslog and the jump hosts, because clients talk to them constantly. Next step: move the management servers to a prod-mgmt subnet once firewall capacity allows; that raises crossing to about 66%, so the optimizer's 2% tolerance does not do it automatically."
+      "rationale": "Office workstations only. With web-portal moved to the web tier, user traffic and server traffic no longer share a subnet, so the firewall can treat them differently."
     },
     {
       "subnet": "prod-dmz-edge-lb",
@@ -86,7 +90,11 @@
     {
       "subnet": "general-10-10-0-49",
       "rationale": "Addresses that no application claims yet. Assign them in the inventory; until then they get no allow rules beyond what was observed."
+    },
+    {
+      "subnet": "prod-mgmt-core-services",
+      "rationale": "Shared services: AD / LDAP, DNS / NTP, syslog, monitoring and the jump hosts. Every subnet reaches them through one broad but explicit rule per service instead of pulling them into the busiest application group. The jump hosts are the most exposed hosts here (RDP and SSH into every zone), so they are the first candidates for MFA and session recording."
     }
   ],
-  "summary": "The optimizer's layout is sound. It fixes all five segmentation violations of today's subnets (PCI systems in the flat network, a test database next to production ones, web-portal in the DMZ) while crossing traffic stays at about 62%. I made two moves that put servers where they belong rather than with the office clients: web-portal joins the web front-end and reporting joins the order-processing tier. Together they raise crossing by only about 0.3 points, but they remove internet-facing and server traffic from the user subnet. I also renamed the subnets after their role. The biggest remaining risk is that management servers (AD, DNS, jump hosts, monitoring) share a subnet with 30 workstations. Splitting them out costs about 4 points of crossing, so do it as a deliberate second step, for example in a re-subnet plan."
+  "summary": "The optimizer's layout is sound. Of the seven segmentation violations in today's subnets (PCI systems in the flat network, a test database next to production ones, web-portal in the DMZ, test and production on one subnet), five are fixed. The two left are deliberate: the jump hosts reach web-shop-test and orders-db-test over SSH, which the new 'no RDP / SMB / WinRM / SSH between environments' boundary forbids, so no allow rule is generated and the rulebase starts with explicit deny rules. Give test its own jump host, or relax the boundary for that pair, before the cutover. Core services (AD, DNS / NTP, syslog, monitoring, jump hosts) get their own shared subnet with one broad rule per service. I made two moves: web-portal joins the web front-end and reporting joins the order-processing tier. Together they lower crossing from 67.2% to 65.8% (62.0% today, where the shared services still sit with the workstations) and cut the mean lateral-movement reach from 47.4 to 45.6 hosts. I also renamed the subnets after their role."
 }

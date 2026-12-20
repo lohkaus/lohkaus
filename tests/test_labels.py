@@ -13,7 +13,8 @@ API = "/api/v1"
 
 def test_effective_labels_merge_builtin_and_tags():
     ep = {"app": "shop", "environment": "prod", "zone": "dmz", "server_type": "web",
-          "tags": {"role": "frontend", "pci": True, "description": "x", "env": "ignored"}}
+          "tags": {"role": "frontend", "pci": True, "description": "x", "env": "ignored",
+                   "lb": {"role": "vip", "names": ["a"]}, "pools": ["p1"]}}
     assert core.effective(ep, {"tier": "1", "role": "app"}) == {
         "app": "shop", "env": "prod", "pci": "true", "role": "frontend", "tier": "1", "type": "web", "zone": "dmz"}
 

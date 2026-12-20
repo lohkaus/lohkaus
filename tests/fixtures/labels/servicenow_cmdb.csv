@@ -1,0 +1,70 @@
+name,ip_address,u_business_criticality,location,sys_id,sys_class_name
+web-portal-02,10.10.0.10,high,Helsinki DC1,00000000000000000000000000000000,cmdb_ci_linux_server
+web-shop-01,10.10.0.11,high,Helsinki DC1,00000000000000000000000000000001,cmdb_ci_linux_server
+web-shop-02,10.10.0.13,high,Helsinki DC1,00000000000000000000000000000002,cmdb_ci_linux_server
+web-shop-03,10.10.0.14,high,Helsinki DC1,00000000000000000000000000000003,cmdb_ci_linux_server
+web-shop-04,10.10.0.15,high,Helsinki DC1,00000000000000000000000000000004,cmdb_ci_linux_server
+web-shop-05,10.10.0.16,high,Helsinki DC1,00000000000000000000000000000005,cmdb_ci_linux_server
+api-gateway-01,10.10.0.17,high,Helsinki DC1,00000000000000000000000000000006,cmdb_ci_linux_server
+api-gateway-02,10.10.0.18,high,Helsinki DC1,00000000000000000000000000000007,cmdb_ci_linux_server
+api-gateway-03,10.10.0.19,high,Helsinki DC1,00000000000000000000000000000008,cmdb_ci_linux_server
+order-service-02,10.10.0.22,high,Helsinki DC1,00000000000000000000000000000009,cmdb_ci_linux_server
+order-service-03,10.10.0.25,high,Helsinki DC1,0000000000000000000000000000000a,cmdb_ci_linux_server
+order-service-04,10.10.0.26,high,Helsinki DC1,0000000000000000000000000000000b,cmdb_ci_linux_server
+order-service-05,10.10.0.27,high,Helsinki DC1,0000000000000000000000000000000c,cmdb_ci_linux_server
+customer-service-01,10.10.0.28,medium,Helsinki DC1,0000000000000000000000000000000d,cmdb_ci_linux_server
+customer-service-02,10.10.0.29,medium,Helsinki DC1,0000000000000000000000000000000e,cmdb_ci_linux_server
+customer-service-04,10.10.0.31,medium,Helsinki DC1,0000000000000000000000000000000f,cmdb_ci_linux_server
+redis-cache-02,10.10.0.32,medium,Helsinki DC1,00000000000000000000000000000010,cmdb_ci_linux_server
+orders-db-01,10.10.0.33,high,Helsinki DC1,00000000000000000000000000000011,cmdb_ci_linux_server
+data-warehouse-02,10.10.0.34,medium,Helsinki DC1,00000000000000000000000000000012,cmdb_ci_linux_server
+payment-service-01,10.10.0.36,critical,Helsinki DC1,00000000000000000000000000000013,cmdb_ci_linux_server
+payment-service-02,10.10.0.38,critical,Helsinki DC1,00000000000000000000000000000014,cmdb_ci_linux_server
+payment-service-03,10.10.0.41,critical,Helsinki DC1,00000000000000000000000000000015,cmdb_ci_linux_server
+card-vault-01,10.10.0.42,critical,Helsinki DC1,00000000000000000000000000000016,cmdb_ci_linux_server
+card-vault-02,10.10.0.43,critical,Helsinki DC1,00000000000000000000000000000017,cmdb_ci_linux_server
+legacy-srv01,10.10.0.46,,Helsinki DC1,00000000000000000000000000000018,cmdb_ci_win_server
+legacy-srv03,10.10.0.49,,Helsinki DC1,00000000000000000000000000000019,cmdb_ci_win_server
+customer-service-03,10.10.4.10,medium,Helsinki DC1,0000000000000000000000000000001a,cmdb_ci_linux_server
+kafka-03,10.10.4.11,high,Helsinki DC1,0000000000000000000000000000001b,cmdb_ci_linux_server
+redis-cache-03,10.10.4.12,medium,Helsinki DC1,0000000000000000000000000000001c,cmdb_ci_linux_server
+orders-db-02,10.10.4.13,high,Helsinki DC1,0000000000000000000000000000001d,cmdb_ci_linux_server
+customer-db-02,10.10.4.16,high,Helsinki DC1,0000000000000000000000000000001e,cmdb_ci_linux_server
+inventory-db-01,10.10.4.17,medium,Helsinki DC1,0000000000000000000000000000001f,cmdb_ci_linux_server
+inventory-db-02,10.10.4.18,medium,Helsinki DC1,00000000000000000000000000000020,cmdb_ci_linux_server
+data-warehouse-01,10.10.4.19,medium,Helsinki DC1,00000000000000000000000000000021,cmdb_ci_linux_server
+data-warehouse-03,10.10.4.20,medium,Helsinki DC1,00000000000000000000000000000022,cmdb_ci_linux_server
+payment-db-01,10.10.4.22,critical,Helsinki DC1,00000000000000000000000000000023,cmdb_ci_linux_server
+orders-db-test-01,10.10.4.23,low,Helsinki DC1,00000000000000000000000000000024,cmdb_ci_linux_server
+web-portal-01,10.20.0.10,high,Espoo,00000000000000000000000000000025,cmdb_ci_linux_server
+web-shop-06,10.20.0.11,high,Espoo,00000000000000000000000000000026,cmdb_ci_linux_server
+order-service-01,10.20.0.12,high,Espoo,00000000000000000000000000000027,cmdb_ci_linux_server
+inventory-service-01,10.20.0.13,medium,Espoo,00000000000000000000000000000028,cmdb_ci_linux_server
+inventory-service-02,10.20.0.14,medium,Espoo,00000000000000000000000000000029,cmdb_ci_linux_server
+inventory-service-03,10.20.0.15,medium,Espoo,0000000000000000000000000000002a,cmdb_ci_linux_server
+kafka-01,10.20.0.16,high,Espoo,0000000000000000000000000000002b,cmdb_ci_linux_server
+kafka-02,10.20.0.17,high,Espoo,0000000000000000000000000000002c,cmdb_ci_linux_server
+reporting-01,10.20.0.20,low,Espoo,0000000000000000000000000000002d,cmdb_ci_linux_server
+reporting-02,10.20.0.22,low,Espoo,0000000000000000000000000000002e,cmdb_ci_linux_server
+customer-db-01,10.20.0.24,high,Espoo,0000000000000000000000000000002f,cmdb_ci_linux_server
+payment-db-02,10.20.0.27,critical,Espoo,00000000000000000000000000000030,cmdb_ci_linux_server
+web-shop-test-01,10.20.0.28,low,Espoo,00000000000000000000000000000031,cmdb_ci_linux_server
+web-shop-test-02,10.20.0.31,low,Espoo,00000000000000000000000000000032,cmdb_ci_linux_server
+legacy-srv02,10.20.0.32,,Espoo,00000000000000000000000000000033,cmdb_ci_win_server
+legacy-srv04,10.20.0.34,,Espoo,00000000000000000000000000000034,cmdb_ci_win_server
+infra-dns-ntp-01,10.30.0.10,critical,Helsinki DC1,00000000000000000000000000000035,cmdb_ci_linux_server
+infra-dns-ntp-02,10.30.0.11,critical,Helsinki DC1,00000000000000000000000000000036,cmdb_ci_linux_server
+monitoring-01,10.30.0.18,high,Helsinki DC1,00000000000000000000000000000037,cmdb_ci_linux_server
+monitoring-02,10.30.0.19,high,Helsinki DC1,00000000000000000000000000000038,cmdb_ci_linux_server
+syslog-01,10.30.0.26,medium,Helsinki DC1,00000000000000000000000000000039,cmdb_ci_linux_server
+syslog-02,10.30.0.27,medium,Helsinki DC1,0000000000000000000000000000003a,cmdb_ci_linux_server
+ad-ldap-01,10.30.0.64,critical,Helsinki DC1,0000000000000000000000000000003b,cmdb_ci_linux_server
+ad-ldap-02,10.30.0.65,critical,Helsinki DC1,0000000000000000000000000000003c,cmdb_ci_linux_server
+jumphost-01,10.30.0.66,high,Helsinki DC1,0000000000000000000000000000003d,cmdb_ci_linux_server
+jumphost-02,10.30.0.67,high,Helsinki DC1,0000000000000000000000000000003e,cmdb_ci_linux_server
+edge-lb-01,172.16.10.10,critical,Helsinki DC1,0000000000000000000000000000003f,cmdb_ci_linux_server
+edge-lb-02,172.16.10.11,critical,Helsinki DC1,00000000000000000000000000000040,cmdb_ci_linux_server
+edge-lb-03,172.16.10.12,critical,Helsinki DC1,00000000000000000000000000000041,cmdb_ci_linux_server
+web-portal-03,172.16.10.15,high,Helsinki DC1,00000000000000000000000000000042,cmdb_ci_linux_server
+web-portal-04,172.16.10.16,high,Helsinki DC1,00000000000000000000000000000043,cmdb_ci_linux_server
+redis-cache-01,172.16.10.19,medium,Helsinki DC1,00000000000000000000000000000044,cmdb_ci_linux_server
