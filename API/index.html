@@ -560,6 +560,34 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#regions-data-centres-private-and-public-cloud" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Regions (data centres, private and public cloud)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Regions (data centres, private and public cloud)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#region-migration-subnets-refactored-on-the-way" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Region migration (subnets refactored on the way)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#rule-analysis-existing-rulesets" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1062,6 +1090,34 @@
       
     </span>
   </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#regions-data-centres-private-and-public-cloud" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Regions (data centres, private and public cloud)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Regions (data centres, private and public cloud)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#region-migration-subnets-refactored-on-the-way" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Region migration (subnets refactored on the way)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
         
@@ -1643,6 +1699,32 @@
 <span class="w"> </span><span class="nt">"pair_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">36</span><span class="p">,</span><span class="w"> </span><span class="nt">"notes"</span><span class="p">:</span><span class="w"> </span><span class="p">[]}</span>
 </code></pre></div>
 Each layout <code>L</code>: <code>metrics</code> (<code>total_connections</code>, <code>intra_subnet_connections</code>, <code>inter_subnet_connections</code>, <code>crossing_ratio</code>, <code>external_connections</code>, <code>subnet_count</code>, <code>host_subnets</code> (endpoints without a subnet, counted as /32), <code>firewall_rule_count</code>, <code>subnet_pairs</code>, <code>violation_count</code>, <code>endpoints_moved</code> vs current), <code>subnets</code> (<code>name</code>, <code>cidr</code>, <code>kind</code>: current | proposed | planned | host, <code>zone</code>, <code>environment</code>, <code>applications</code>, <code>endpoint_count</code>, <code>intra_connections</code>, <code>boundary_connections</code>, <code>auto_cidr</code>), <code>links</code> (subnet-to-subnet traffic incl. <code>external</code>: <code>source</code>, <code>target</code>, <code>connections</code>, <code>services</code>, <code>applications</code>), <code>violations</code> (mixed isolated segments, <code>separate</code>, <code>isolate_application</code>, <code>together</code>, <code>max_hosts</code> policies) and <code>warnings</code> (CIDR overlaps of planned subnets, too-small CIDRs, endpoints the recommendation doesn't cover). <code>firewall_rules</code> is included for <code>plan</code> only. <code>pairs</code> (application pairs that cross a subnet in at least one layout) is capped at 500, busiest first.</p>
+<h3 id="regions-data-centres-private-and-public-cloud">Regions (data centres, private and public cloud)<a class="headerlink" href="#regions-data-centres-private-and-public-cloud" title="Permanent link">&para;</a></h3>
+<p>Admins map address ranges, <strong>private (RFC 1918, CGNAT, ULA...) or public</strong>, to the places workloads run: on-premises data centres, private clouds (VMware, OpenStack, Nutanix...) and public cloud regions (Azure, AWS, GCP...). An address belongs to the region of the <strong>most specific</strong> range that contains it, so a /24 carved out of a data centre's /16 can belong to another region; addresses outside every range have no region (<code>"(no region)"</code>, which also covers the internet). UI: "Regions".</p>
+<p>Region fields: <code>{"id", "name", "kind": "on-prem" | "private-cloud" | "public-cloud", "provider", "location", "description", "ranges": [{"id", "cidr", "description"}], "created_by", "created_at"}</code>. <code>provider</code> (azure, aws, gcp, vmware, own...) and <code>location</code> (swedencentral, eu-north-1, Helsinki DC1...) are free text.</p>
+<ul>
+<li><code>GET /api/v1/regions</code> -&gt; <code>[region]</code>; <code>GET /api/v1/regions/{id}</code></li>
+<li><code>POST /api/v1/regions</code> (admin) <code>{"name", "kind", "provider", "location", "description", "ranges": [{"cidr": "10.120.0.0/16", "description": "spokes"}]}</code> -&gt; 201. 409 when the name exists (case-insensitive) or a range already belongs to another region; 422 for invalid CIDRs or a range listed twice.</li>
+<li><code>PATCH /api/v1/regions/{id}</code> (admin) - any subset; <code>ranges</code> replaces the whole list. <code>DELETE /api/v1/regions/{id}</code> (admin).</li>
+<li><code>GET /api/v1/regions/overview</code> -&gt; <code>{"regions": [{"name", "kind", "provider", "location", "endpoints", "external_endpoints", "applications", "subnets", "connections_within", "connections_out", "connections_in", "bytes_within", "bytes_out", "bytes_in", "ranges": [{"cidr", "description", "endpoints"}]}], "unmapped": {...same counters, "top_subnets"} | null, "matrix": [{"source", "target", "connections", "bytes", "edges", "services"}], "spanning_subnets": [{"subnet", "regions": [{"region", "endpoints"}]}], "spanning_applications": [{"application", "regions"}], "summary": {"regions", "endpoints", "unmapped_endpoints", "connections", "cross_region_connections", "cross_region_bytes"}, "warnings"}</code> (allowed flows, endpoint level).</li>
+</ul>
+<h4 id="region-migration-subnets-refactored-on-the-way">Region migration (subnets refactored on the way)<a class="headerlink" href="#region-migration-subnets-refactored-on-the-way" title="Permanent link">&para;</a></h4>
+<p>Moves a selection of endpoints into a target region and gives them <strong>new subnets carved from the target region's ranges</strong>, around every subnet and address already using those ranges, instead of copying the old addressing.</p>
+<p>Request (<code>POST /api/v1/regions/migration</code>, viewer: a read-only preview):
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"target_region"</span><span class="p">:</span><span class="w"> </span><span class="s2">"azure-swedencentral"</span><span class="p">,</span><span class="w"> </span><span class="nt">"source_region"</span><span class="p">:</span><span class="w"> </span><span class="s2">"helsinki-dc"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"applications"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"web-shop"</span><span class="p">,</span><span class="w"> </span><span class="s2">"order-service"</span><span class="p">],</span><span class="w"> </span><span class="nt">"ips"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"10.10.0.21"</span><span class="p">],</span>
+<span class="w"> </span><span class="nt">"strategy"</span><span class="p">:</span><span class="w"> </span><span class="s2">"keep"</span><span class="w"> </span><span class="err">|</span><span class="w"> </span><span class="s2">"zone"</span><span class="w"> </span><span class="err">|</span><span class="w"> </span><span class="s2">"recommendation"</span><span class="p">,</span><span class="w"> </span><span class="nt">"recommendation_id"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"headroom"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.5</span><span class="p">,</span><span class="w"> </span><span class="nt">"min_prefix"</span><span class="p">:</span><span class="w"> </span><span class="mi">28</span><span class="p">,</span><span class="w"> </span><span class="nt">"target_ranges"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Migrate web tier to Azure"</span><span class="p">}</span>
+</code></pre></div>
+* Selection: endpoints in <code>source_region</code> (all of them, or only those of <code>applications</code> / <code>ips</code> when given); without a source region, <code>applications</code> / <code>ips</code> anywhere. Endpoints already in the target region stay put (warning).
+* <code>strategy</code>: <code>keep</code> = one new subnet per current subnet (<code>from-&lt;old CIDR&gt;</code>, same grouping, right-sized); <code>zone</code> = one subnet per environment + zone (<code>prod-app</code>, <code>test-data</code>...), which consolidates legacy VLAN sprawl; <code>recommendation</code> = the subnets of a completed recommendation (endpoints it doesn't cover keep their grouping).
+* Sizing: <code>ceil(endpoints * (1 + headroom)) + 5</code> addresses, never smaller than <code>/min_prefix</code>, biggest subnets first, from <code>target_ranges</code> (must be inside the region's ranges; default: all of them).
+* Proposed host addresses start at offset 4 in public cloud regions (Azure and AWS reserve .0-.3) and 2 elsewhere (network, gateway).</p>
+<p>Response: <code>{"target": {"name", "kind", "provider", "location", "ranges"}, "source_region", "options", "recommendation", "summary": {"endpoints", "applications", "old_subnets", "new_subnets", "unallocated_subnets", "addresses_allocated", "cross_region_before", "cross_region_after", "cross_region_bytes_before", "cross_region_bytes_after", "now_local_connections", "left_behind_connections", "connections_touching_moved", "first_host_offset"}, "subnets": [{"name", "cidr" | null, "zone", "environment", "endpoints", "capacity", "range", "from_subnets": [{"subnet", "endpoints"}], "applications"}], "moves": [{"ip", "label", "application", "zone", "environment", "current_region", "current_subnet", "target_region", "target_subnet", "target_cidr", "new_ip"}], "left_behind": [{"moved", "peer", "peer_region", "peer_external", "direction", "connections", "bytes", "services"}], "now_local": {"connections", "bytes", "edges"}, "matrix_after": [...], "suggestions": [{"key", "label", "application", "region", "connections", "bytes", "endpoints"}], "plan": {...re-subnet plan fields}, "warnings"}</code>. <code>left_behind</code> is traffic that stays inside one region today and crosses regions after the move (latency, bandwidth and firewall rules to check); <code>suggestions</code> are the applications that stay behind but talk most to what moves. 422 for unknown regions, an empty selection or a target region without ranges; a subnet that doesn't fit gets <code>cidr: null</code> and a warning.</p>
+<ul>
+<li><code>POST /api/v1/regions/migration.csv</code> (viewer) - same body, the address plan (<code>moves</code>) as CSV.</li>
+<li><code>POST /api/v1/regions/migration/plan</code> (analyst) - same body; saves the target layout as a <a href="#subnet-plans-user-driven-re-subnetting">re-subnet plan</a> (<code>seed: "region-migration"</code>, whole applications as <code>app:</code> assignments, partial ones per <code>ip:</code>) so it can be refined, compared with today and turned into firewall rules -&gt; 201 <code>{"id", "name", "subnets", "assignments"}</code>. 409 when a subnet didn't fit.</li>
+</ul>
 <h3 id="rule-analysis-existing-rulesets">Rule analysis (existing rulesets)<a class="headerlink" href="#rule-analysis-existing-rulesets" title="Permanent link">&para;</a></h3>
 <p>Import the firewall policy that runs today and compare it with the observed flows (code: <code>lohkaus/analysis/rulesets/</code>, <code>lohkaus/analysis/rule_analysis.py</code>).</p>
 <ul>
@@ -1842,6 +1924,24 @@ Each layout <code>L</code>: <code>metrics</code> (<code>total_connections</code>
 <td><code>POST/PATCH/DELETE /api/v1/egress/ranges*</code> (what counts as egress)</td>
 <td>-</td>
 <td>-</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>POST/PATCH/DELETE /api/v1/regions*</code> (region ranges are the organisation's address plan)</td>
+<td>-</td>
+<td>-</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/regions/migration</code>, <code>POST /api/v1/regions/migration.csv</code> (read-only migration preview)</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/regions/migration/plan</code> (saves a re-subnet plan)</td>
+<td>-</td>
+<td>yes</td>
 <td>yes</td>
 </tr>
 </tbody>
