@@ -221,3 +221,50 @@ def test_plan_compare_is_viewer_level():
     assert required_role("POST", "/api/v1/plans") == "analyst"
     assert required_role("PUT", "/api/v1/plans/1") == "analyst"
     assert required_role("DELETE", "/api/v1/plans/1") == "admin"
+
+
+# ----------------------------------------------------------------------------- management summary
+
+
+def test_summary_requirements_today_vs_target():
+    from lohkaus.analysis.summary import summarize
+
+    g = graph()
+    g["nodes"][3]["zone"] = "app"  # db shares no subnet with api, so zone isolation is met today...
+    g["nodes"].append(ep("10.2.0.20", "pay", "pci", "10.2.0.0/24"))  # ...except pci shares api's subnet
+    pols = [{"name": "PCI isolation", "kind": "zone_isolation", "params": {"zones": ["pci"]}},
+            {"name": "No DMZ to data", "kind": "deny_flow", "params": {"src_zone": "dmz", "dst_zone": "app"}},
+            {"name": "off", "kind": "max_hosts", "params": {"max_hosts": 1}, "enabled": False}]
+    plan = {"base_cidr": "10.60.0.0/16", "subnets": [{"name": "pci"}], "assignments": {"app:pay": "pci"}}
+    s = summarize(g, pols, plan=plan)
+    req = {r["name"]: r for r in s["requirements"]}
+    assert set(req) == {"PCI isolation", "No DMZ to data"}  # disabled policies are left out
+    assert not req["PCI isolation"]["current"]["met"] and req["PCI isolation"]["target"]["met"]
+    assert req["PCI isolation"]["change"] == "fixed"
+    # web (dmz) -> api (app) traffic is allowed today: forbidden; the target rules deny it
+    dmz = req["No DMZ to data"]
+    assert not dmz["current"]["met"] and dmz["current"]["forbidden_connections"] == 600
+    assert dmz["target"]["met"] and dmz["target"]["blocked_connections"] == 600
+    assert s["current"]["requirements_met"] == 0 and s["current"]["status"] == "bad"
+    assert s["target"]["score"] == 1.0 and s["target"]["status"] == "good"
+    assert s["changes"] == {"fixed": 2, "broken": 0, "still_open": 0}
+    assert s["target"]["security"]["endpoints_moved"] == 1
+    only_today = summarize(g, pols)
+    assert only_today["target"] is None and only_today["changes"] is None
+    assert all(r["target"] is None for r in only_today["requirements"])
+
+
+def test_summary_api(client, session):
+    load_sample(session, count=1500, seed=5)
+    s = client.get("/api/v1/summary").json()
+    assert s["current"]["requirements_total"] >= 1 and s["target"] is None and s["target_info"] is None
+    assert s["hygiene"]["inventory"]["endpoints"] > 0
+    rec = client.post("/api/v1/recommendations", json={"name": "r", "use_ai": False}).json()
+    s = client.get("/api/v1/summary").json()
+    assert s["target_info"]["type"] == "recommendation" and s["target"]["requirements_total"] == s["current"]["requirements_total"]
+    p = client.post("/api/v1/plans", json={"name": "p", "seed": "recommendation", "recommendation_id": rec["id"]}).json()
+    s = client.get("/api/v1/summary").json()
+    assert s["target_info"] == {**s["target_info"], "type": "plan", "id": p["id"]}
+    assert client.get("/api/v1/summary", params={"target": "none"}).json()["target"] is None
+    assert client.get("/api/v1/summary", params={"target": "plan", "target_id": 999}).status_code == 404
+    assert client.get("/api/v1/summary", params={"target": "plan"}).status_code == 422

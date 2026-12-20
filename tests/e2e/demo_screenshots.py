@@ -38,6 +38,12 @@ def main() -> None:
         def want(name: str) -> bool:
             return not a.only or a.only in name
 
+        if want("summary"):
+            pg.goto(f"{a.base}/#/summary?target=auto")
+            pg.wait_for_selector(".sm-reqs table")
+            shot("summary")
+            pg.evaluate("() => { document.querySelector('#main').scrollTop = document.querySelector('.sm-reqs').offsetTop - 16; }")
+            shot("summary-requirements")
         cy_ready = "() => { const e = document.querySelector('#cy'); return e && e._cy && e._cy.nodes().length > 5; }"
         if want("flow-map"):
             pg.goto(f"{a.base}/#/map")

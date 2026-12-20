@@ -158,8 +158,8 @@ def main() -> None:
 
         # Re-subnet: one plan copied from the best recommendation, one designed by hand.
         best = ai_rec or rec
-        check(c.post("/api/v1/plans", json={"name": f"From {best['name'].split(':')[0]}", "seed": "recommendation",
-                                            "recommendation_id": best["id"]}), "plan from recommendation")
+        target = check(c.post("/api/v1/plans", json={"name": f"From {best['name'].split(':')[0]}", "seed": "recommendation",
+                                                     "recommendation_id": best["id"]}), "plan from recommendation")
         plan = check(c.post("/api/v1/plans", json={"name": "Quick wins: isolate PCI and test", "seed": "current",
                                                    "recommendation_id": best["id"]}), "quick-win plan")
         check(c.put(f"/api/v1/plans/{plan['id']}", json={
@@ -169,6 +169,10 @@ def main() -> None:
         # Region migration: the web tier and the order flow from the data centre to Azure, re-subnetted by
         # environment + zone on the way, saved as a third re-subnet plan.
         check(c.post("/api/v1/regions/migration/plan", json=REGION_MIGRATION), "region migration plan")
+        # The plan from the recommendation is the target design: saved last, so the Summary page picks it by default.
+        check(c.put(f"/api/v1/plans/{target['id']}", json={
+            "description": "Target design agreed with the network team, based on the reviewed recommendation."}),
+            "target plan")
         print("plans: 3")
 
         r = check(c.post("/api/v1/egress/rules/bulk", json={"rules": EGRESS_RULES}), "egress allowlist")

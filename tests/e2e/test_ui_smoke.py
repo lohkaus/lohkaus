@@ -52,6 +52,17 @@ def cy_counts(page, selector="#cy"):
     )
 
 
+def test_summary_front_page(page):
+    goto(page, "")
+    page.wait_for_selector(".sm-reqs table")
+    assert page.locator("#nav a.active").get_attribute("data-view") == "summary"
+    assert "Production today" in page.inner_text("#sm-body")
+    assert page.locator(".sm-reqs tbody tr").count() >= 1
+    page.select_option("#sm-target", "none")
+    page.wait_for_selector("text=No planned target")
+    no_errors(page)
+
+
 def test_overview(page):
     goto(page, "overview")
     page.wait_for_selector("#ov-tiles .tile")
