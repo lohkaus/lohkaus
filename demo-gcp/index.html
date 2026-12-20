@@ -743,7 +743,7 @@
 <ul>
 <li><strong>Image:</strong> <a href="https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/Dockerfile"><code>deploy/demo/Dockerfile</code></a> puts the demo data on top of <code>ghcr.io/lohkaus/lohkaus:latest</code>. <a href="https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/seed.py"><code>deploy/demo/seed.py</code></a> fills it with:<ul>
 <li>about 5000 flows between 25 applications in deliberately messy subnets (PCI systems next to ordinary app servers, test databases next to production ones), plus 6 segmentation policies;</li>
-<li>a subnet recommendation from the optimizer and, when the <code>ANTHROPIC_API_KEY</code> secret is set, a second one reviewed by Claude, both with migration plans;</li>
+<li>a subnet recommendation from the optimizer and a second one reviewed by Claude, both with migration plans. The review was written by Claude for this data and is kept in <a href="https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/claude_review.json"><code>deploy/demo/claude_review.json</code></a>, so the demo needs no API key. The seed replays it through the same validation as a live review;</li>
 <li>two re-subnet plans: one copied from the best recommendation, and a hand-made "quick wins" plan that only moves the PCI and test systems out of the flat network;</li>
 <li>seven analysed firewall rulesets (PAN-OS, FortiGate, Cisco ASA, NSX, Azure Firewall, iptables, NVIDIA Onyx);</li>
 <li>four load balancer configurations (NetScaler, F5 BIG-IP, NSX Advanced LB, Azure App Gateway / Front Door / Load Balancer);</li>
@@ -751,9 +751,8 @@
 <li>internet egress traffic with categories and an allowlist that leaves some destinations unapproved.</li>
 </ul>
 </li>
-<li><strong>Claude recommendation:</strong> add the repository secret <code>ANTHROPIC_API_KEY</code> (<em>Settings → Secrets and variables → Actions → Secrets</em>). The nightly build then asks Claude to review one recommendation, which is one API call a night. The key is passed to the build as a BuildKit secret and is not stored in the image. Without the secret the demo still works, but has only the optimizer's recommendation.</li>
 <li><strong>Read-only:</strong> <code>LOHKAUS_READ_ONLY=1</code> refuses every request that would change data (HTTP 403) and the UI treats every visitor as a viewer. AI is turned off.</li>
-<li><strong>Nightly reset:</strong> <a href="https://github.com/lohkaus/lohkaus/blob/main/.github/workflows/demo.yml"><code>.github/workflows/demo.yml</code></a> rebuilds the image and deploys a new Cloud Run revision every night at 02:17 UTC, after every release, and on demand (<em>Actions → Demo → Run workflow</em>). Each revision starts from a clean copy of the data.</li>
+<li><strong>Deploys:</strong> <a href="https://github.com/lohkaus/lohkaus/blob/main/.github/workflows/demo.yml"><code>.github/workflows/demo.yml</code></a> builds the image and deploys a new Cloud Run revision after every successful release and on demand (<em>Actions → Demo → Run workflow</em>). Because the demo is read-only, its data never changes, so it needs no scheduled reset; every new revision starts from the same clean copy anyway.</li>
 <li><strong>No keys in GitHub:</strong> the workflow signs in to Google Cloud with <a href="https://cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines">Workload Identity Federation</a>. Only tokens issued to workflows on the <code>main</code> branch of <code>lohkaus/lohkaus</code> are accepted.</li>
 <li><strong>Cost:</strong> with <code>--min-instances 0</code> the service scales to zero when nobody uses it, so it normally stays within the Cloud Run free tier. Artifact Registry keeps only the five newest demo images.</li>
 </ul>
