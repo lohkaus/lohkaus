@@ -10,7 +10,27 @@ export const KINDS = {
   deny_flow: { label: 'Deny flow between zones', help: 'Traffic that must never be allowed from one zone to another. Matching observed flows are reported as violations and get no allow rule.' },
   isolate_application: { label: 'Isolate application', help: 'The application gets a subnet of its own.' },
   environment_isolation: { label: 'Environment isolation', help: 'Subnets never mix environments: systems of each selected environment (e.g. prod vs test) only share subnets with the same environment. Select none = all environments.' },
+  boundary: { label: 'Boundary (deny-first)', help: 'Traffic that must never be allowed, by label: e.g. no RDP / SMB between environments, or prod never talks to dev. The two sides never share a subnet, matching observed traffic gets no allow rule, and the rulebase starts with explicit deny rules.' },
 };
+
+/* "env=prod, zone=dmz|pci" <-> {"env": ["prod"], "zone": ["dmz", "pci"]} */
+const selText = (sel) => Object.entries(sel || {}).map(([k, v]) => `${k}=${(Array.isArray(v) ? v : [v]).join('|')}`).join(', ');
+function parseSel(text) {
+  const out = {};
+  for (const part of String(text || '').split(',').map((x) => x.trim()).filter(Boolean)) {
+    const i = part.indexOf('=');
+    if (i <= 0) throw new Error(`Selector “${part}” must be key=value`);
+    out[part.slice(0, i).trim()] = part.slice(i + 1).split('|').map((x) => x.trim()).filter(Boolean);
+  }
+  return out;
+}
+function describeBoundary(p) {
+  const parts = [];
+  if (p.src && Object.keys(p.src).length || p.dst && Object.keys(p.dst).length) parts.push(`${selText(p.src) || 'anything else'} ${p.bidirectional === false ? '✕→' : '✕↔'} ${selText(p.dst) || 'anything else'}`);
+  if (p.across) parts.push(`across different ${p.across}`);
+  parts.push(p.services && p.services.length ? p.services.join(', ') : 'all traffic');
+  return parts.join(' · ');
+}
 
 export function describeParams(kind, p = {}) {
   switch (kind) {
@@ -20,6 +40,7 @@ export function describeParams(kind, p = {}) {
     case 'deny_flow': return `${p.src_zone || '*'} ✕→ ${p.dst_zone || '*'}`;
     case 'isolate_application': return p.application || '';
     case 'environment_isolation': return p.environments && p.environments.length ? `environments: ${p.environments.join(', ')}` : 'all environments';
+    case 'boundary': return describeBoundary(p);
     default: return JSON.stringify(p);
   }
 }
@@ -92,6 +113,15 @@ function paramsFields(kind, p, apps, zones, envs = []) {
       return html`<label class="field">Max hosts per subnet<input type="number" name="max_hosts" min="1" required value="${p.max_hosts ?? 200}"></label>`;
     case 'deny_flow':
       return html`<div class="form-grid"><label class="field">From zone${zoneInput('src_zone', p.src_zone)}</label><label class="field">To zone${zoneInput('dst_zone', p.dst_zone)}</label></div>`;
+    case 'boundary':
+      return html`<div class="chips" id="bnd-presets" style="margin-bottom:8px"></div>
+        <div class="form-grid">
+        <label class="field">From (labels)<input type="text" name="b_src" value="${selText(p.src)}" placeholder="env=prod"><span class="hint">empty = anything else</span></label>
+        <label class="field">To (labels)<input type="text" name="b_dst" value="${selText(p.dst)}" placeholder="env=dev|test"><span class="hint">key=value, | for alternatives, * any value, !x not x</span></label>
+        <label class="field">Across label<input type="text" name="b_across" list="bnd-keys" value="${p.across || ''}" placeholder="env"><span class="hint">only between different values, e.g. env or zone</span></label>
+        <label class="field">Services<input type="text" name="b_services" value="${(p.services || []).join(', ')}" placeholder="tcp/445, tcp/3389, tcp/5985-5986"><span class="hint">empty = all traffic</span></label>
+        <label class="check span-2"><input type="checkbox" name="b_bidir" ${p.bidirectional === false ? '' : 'checked'}> Both directions</label></div>
+        <datalist id="bnd-keys"><option value="env"><option value="zone"><option value="app"><option value="type"><option value="role"><option value="location"></datalist>`;
     case 'isolate_application':
       return html`<label class="field">Application<select name="application" required><option value="">— choose —</option>${apps.map((a) => html`<option ${a.name === p.application ? 'selected' : ''}>${a.name}</option>`)}</select></label>`;
     default:
@@ -121,6 +151,16 @@ function collectParams(kind, form) {
       const s = form.elements.src_zone.value.trim(), d = form.elements.dst_zone.value.trim();
       if (!s || !d) throw new Error('Both zones are required');
       return { src_zone: s, dst_zone: d };
+    }
+    case 'boundary': {
+      const out = {
+        src: parseSel(form.elements.b_src.value), dst: parseSel(form.elements.b_dst.value),
+        across: form.elements.b_across.value.trim() || null,
+        services: form.elements.b_services.value.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean),
+        bidirectional: form.elements.b_bidir.checked,
+      };
+      if (!Object.keys(out.src).length && !Object.keys(out.dst).length && !out.across) throw new Error('Set From / To labels or an Across label');
+      return out;
     }
     case 'isolate_application': {
       const a = form.elements.application.value;
@@ -172,6 +212,21 @@ async function policyForm(policy) {
     const k = kindSel.value;
     form.querySelector('#kind-help').textContent = KINDS[k]?.help || '';
     setHTML(form.querySelector('#params'), paramsFields(k, k === p.kind ? p.params || {} : {}, apps, zones, Array.from(envs)));
+    const presetBox = form.querySelector('#bnd-presets');
+    if (presetBox) {
+      api.get('/policies/boundary-presets').then((presets) => {
+        setHTML(presetBox, html`<span class="small muted">Presets:</span> ${(presets || []).map((pr, i) => html`<button type="button" class="btn small" data-preset="${i}">${pr.name}</button>`)}`);
+        presetBox.onclick = (ev) => {
+          const b = ev.target.closest('[data-preset]');
+          if (!b) return;
+          const pr = presets[Number(b.dataset.preset)];
+          if (!form.elements.name.value) form.elements.name.value = pr.name;
+          form.elements.b_src.value = selText(pr.params.src); form.elements.b_dst.value = selText(pr.params.dst);
+          form.elements.b_across.value = pr.params.across || ''; form.elements.b_services.value = (pr.params.services || []).join(', ');
+          form.elements.b_bidir.checked = pr.params.bidirectional !== false;
+        };
+      }).catch(() => {});
+    }
     const flt = form.querySelector('.chk-filter');
     if (flt) flt.oninput = () => form.querySelectorAll('.checklist label').forEach((l) => l.classList.toggle('hidden', !l.textContent.toLowerCase().includes(flt.value.toLowerCase())));
   };

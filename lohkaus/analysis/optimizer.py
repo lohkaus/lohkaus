@@ -24,6 +24,10 @@ Pipeline
      (dropped with a violation if that would break another hard constraint).
    * ``separate`` -> cannot-link; ``isolate_application`` -> the app's units may
      only share a subnet with units of the same app.
+   * core services (``analysis/core_services.py``: DNS, AD, NTP, monitoring, jump
+     hosts...) only share groups with other core services, and their traffic is left
+     out of the objective so it does not pull everything together. Their well-known
+     ports get one rule from / to the pseudo subnet ``internal`` (= ``base_cidr``).
    * capacity: ``min(max_hosts_per_subnet, max_hosts policies)`` endpoints per
      subnet. A unit larger than that is split into equal pieces and its traffic
      is distributed proportionally across the pieces.
@@ -64,6 +68,9 @@ from typing import Any, Iterable
 
 import networkx as nx
 
+from . import boundaries as bnd_model
+from . import core_services as core_svc
+from . import labels as label_model
 from . import firewall
 
 DEFAULT_ZONE = "general"
@@ -72,7 +79,9 @@ SHARED_PARTITION = "*shared*"
 RESERVED_ADDRESSES = 5
 POLICY_KINDS = {
     "zone_isolation", "separate", "together", "max_hosts", "deny_flow", "isolate_application", "environment_isolation",
+    "boundary",
 }
+MAX_BOUNDARY_DENY_RULES = 1000
 
 
 class OptimizerError(ValueError):
@@ -94,6 +103,11 @@ class OptimizerOptions:
     seed: int = 42
     refine_passes: int = 10
     collapse_ports: bool = True
+    # core services (DNS, AD, NTP, monitoring, jump hosts...): auto = detected + confirmed, confirmed = only
+    # nodes labelled core_service=<role>, off = treat them like any other node (see analysis/core_services.py)
+    core_services: str = "auto"
+    core_min_clients: int = 3
+    core_min_share: float = 0.1
 
     @classmethod
     def from_any(cls, opts: Any) -> "OptimizerOptions":
@@ -125,6 +139,9 @@ class Unit:
     piece: int | None = None  # 1-based index when the unit is a piece of a split unit
     label: str = ""
     envs: Counter = field(default_factory=Counter)  # environment -> endpoint weight (unknown not counted)
+    core: str | None = None  # core service role (shared-services subnet, broad-but-explicit rules)
+    labels: dict[str, str] = field(default_factory=dict)  # labels every endpoint of the unit shares
+    bnd: dict[int, tuple] = field(default_factory=dict)  # boundary index -> placement signature
 
     @property
     def zone(self) -> str:
@@ -186,6 +203,8 @@ class Layout:
         self.iso: dict[int, Counter] = {}
         self.sep: dict[int, dict[int, Counter]] = {}
         self.degree: dict[int, float] = {}
+        self.core: dict[int, int] = {}  # group -> number of core service units
+        self.bnd: dict[int, dict[int, Counter]] = {}  # group -> boundary -> signature counts
         self._next = 0
 
     def copy(self) -> "Layout":
@@ -199,6 +218,8 @@ class Layout:
         new.iso = {g: Counter(c) for g, c in self.iso.items()}
         new.sep = {g: {k: Counter(v) for k, v in d.items()} for g, d in self.sep.items()}
         new.degree = dict(self.degree)
+        new.core = dict(self.core)
+        new.bnd = {g: {k: Counter(v) for k, v in d.items()} for g, d in self.bnd.items()}
         new._next = self._next
         return new
 
@@ -213,6 +234,8 @@ class Layout:
         self.iso[g] = Counter()
         self.sep[g] = {}
         self.degree[g] = 0.0
+        self.core[g] = 0
+        self.bnd[g] = {}
         return g
 
     def groups(self) -> list[int]:
@@ -230,6 +253,10 @@ class Layout:
         for pidx, ident in u.sep.items():
             self.sep[g].setdefault(pidx, Counter())[ident] += 1
         self.degree[g] += self.p.deg.get(uid, 0.0)
+        if u.core:
+            self.core[g] += 1
+        for bidx, sig in u.bnd.items():
+            self.bnd[g].setdefault(bidx, Counter())[sig] += 1
 
     def _remove(self, uid: str) -> int:
         u = self.p.units[uid]
@@ -243,6 +270,10 @@ class Layout:
         for pidx, ident in u.sep.items():
             self.sep[g][pidx][ident] -= 1
         self.degree[g] -= self.p.deg.get(uid, 0.0)
+        if u.core:
+            self.core[g] -= 1
+        for bidx, sig in u.bnd.items():
+            self.bnd[g][bidx][sig] -= 1
         return g
 
     def place(self, uid: str, g: int) -> None:
@@ -264,6 +295,18 @@ class Layout:
         size = self.size[g] - (u.size if inside else 0)
         if size + u.size > self.p.capacity:
             return f"capacity {self.p.capacity} endpoints exceeded ({size + u.size})"
+        for bidx, sig in u.bnd.items():
+            c = self.bnd[g].get(bidx)
+            if not c:
+                continue
+            for other, n in c.items():
+                if n - (1 if inside and other == sig else 0) > 0 and bnd_model.conflicts(sig, other):
+                    return f"boundary {self.p.boundaries[bidx].name!r}: the two sides may not share a subnet"
+        others = len(self.members[g]) - (1 if inside else 0)
+        core_others = self.core[g] - (1 if inside and u.core else 0)
+        if others and (core_others == others) != bool(u.core):
+            return ("core services only share subnets with other core services"
+                    if u.core else "subnet is a core services subnet")
 
         def active(counter: Counter, exclude: Iterable[str]) -> set[str]:
             ex = Counter(exclude) if inside else Counter()
@@ -289,6 +332,15 @@ class Layout:
             return "different zone partitions"
         if self.size[g] + self.size[h] > self.p.capacity:
             return "capacity"
+        if self.members[g] and self.members[h] and (self.core[g] > 0) != (self.core[h] > 0):
+            return "core services"
+        for bidx in set(self.bnd[g]) & set(self.bnd[h]):
+            for a, na in self.bnd[g][bidx].items():
+                if na <= 0:
+                    continue
+                for b, nb in self.bnd[h][bidx].items():
+                    if nb > 0 and bnd_model.conflicts(a, b):
+                        return "boundary"
         for pidx in set(self.sep[g]) & set(self.sep[h]):
             keys = {k for k, v in self.sep[g][pidx].items() if v > 0} | {
                 k for k, v in self.sep[h][pidx].items() if v > 0
@@ -319,6 +371,7 @@ class Problem:
         for n in self.graph.get("nodes", []):
             self.nodes[str(n["id"])] = n
         self._parse_policies(policies or [])
+        self._detect_core_services()
         self._build_units()
         self._build_edges()
 
@@ -333,6 +386,7 @@ class Problem:
         self.together: list[tuple[int, list[str]]] = []
         self.isolate: dict[str, str] = {}  # app -> policy name
         self.deny: list[tuple[str, str, str]] = []  # (policy name, src_zone, dst_zone)
+        self.boundaries: list[bnd_model.Boundary] = []
         cap = int(self.options.max_hosts_per_subnet)
         for raw in policies:
             p = _policy_dict(raw)
@@ -377,11 +431,28 @@ class Problem:
                 if not envs:
                     self.isolate_all_envs = True
                 self.isolated_envs.update(str(e) for e in envs)
+            elif kind == "boundary":
+                try:
+                    self.boundaries.append(bnd_model.parse(params, name))
+                except bnd_model.BoundaryError as exc:
+                    self.notes.append(f"policy {name!r}: {exc}, ignored")
             else:
                 self.notes.append(f"policy {name!r}: unknown kind {kind!r}, ignored")
         if cap < 1:
             raise OptimizerError("max_hosts_per_subnet must be >= 1")
         self.capacity = cap
+
+    def _detect_core_services(self) -> None:
+        mode = str(self.options.core_services or "auto")
+        if mode not in core_svc.MODES:
+            raise OptimizerError(f"core_services must be one of {', '.join(core_svc.MODES)}")
+        if mode == "off":
+            self.core_candidates: list[dict] = []
+        else:
+            self.core_candidates = core_svc.detect(
+                self.graph, min_clients=self.options.core_min_clients, min_share=self.options.core_min_share
+            )
+        self.core_roles: dict[str, str] = core_svc.applied_roles(self.core_candidates, mode)
 
     @property
     def env_isolation(self) -> bool:
@@ -434,6 +505,8 @@ class Problem:
             )
             if identity in self.isolate:
                 u.iso = frozenset([identity])
+            u.core = self.core_roles.get(nid)
+            u.labels = dict(n.get("labels") or {})
             mixed_envs = [str(e) for e in n.get("environments") or []]
             if len(mixed_envs) > 1 and any(self.env_isolated(e) for e in mixed_envs):
                 self.notes.append(
@@ -502,6 +575,12 @@ class Problem:
                 bad = [k for k, v in seps.items() if len(v) > 1]
                 if bad:
                     reason = f"conflicts with separate policy {self.policy_names[bad[0]]!r}"
+                else:
+                    for b in self.boundaries:
+                        sigs = [b.signature(u.labels) for u in units]
+                        if any(bnd_model.conflicts(x, y) for i, x in enumerate(sigs) for y in sigs[i + 1:]):
+                            reason = f"conflicts with boundary {b.name!r}"
+                            break
             if reason:
                 for pn in pnames:
                     self.violations.append(
@@ -531,6 +610,8 @@ class Problem:
                 sep=sep,
                 label="+".join(idents),
                 envs=envs,
+                core=next((u.core for u in units if u.core), None),
+                labels=label_model.common(u.labels for u in units),
             )
             merged_away.update(uids)
 
@@ -565,6 +646,8 @@ class Problem:
                     piece=i,
                     label=f"{u.label}#{i}",
                     envs=Counter({e: c * frac for e, c in u.envs.items()}),
+                    core=u.core,
+                    labels=dict(u.labels),
                 )
                 ip_pos += n_ips
                 self.units[piece.uid] = piece
@@ -574,6 +657,11 @@ class Problem:
                 f"{u.label}: {u.size} endpoints exceed max {self.capacity} per subnet; split into {k} subnets"
             )
 
+        for u in self.units.values():
+            for bidx, b in enumerate(self.boundaries):
+                sig = b.signature(u.labels)
+                if sig is not None:
+                    u.bnd[bidx] = sig
         self.node_units: dict[str, list[tuple[str, float]]] = defaultdict(list)
         for uid in sorted(self.units):
             for nid, frac in self.units[uid].nodes.items():
@@ -595,6 +683,7 @@ class Problem:
         self.external_connections = 0.0
         bw = self.options.bytes_weight
         deny_hits: dict[tuple[str, str, str], dict] = {}
+        bnd_hits: dict[tuple[str, str, str], dict] = {}
         for e in self.graph.get("edges", []):
             s, t = str(e["source"]), str(e["target"])
             if s not in self.node_units or t not in self.node_units:
@@ -614,13 +703,33 @@ class Problem:
                 hit["connections"] += conns
                 for sv in services:
                     hit["services"].add(_svc_label(sv.get("protocol"), sv.get("port")))
+            # deny-first boundaries: services of this node pair that must get no allow rule
+            blocked: set = set()
+            if self.boundaries and allowed and s != t and s not in self.external and t not in self.external:
+                ls, lt = self.nodes[s].get("labels") or {}, self.nodes[t].get("labels") or {}
+                for b in self.boundaries:
+                    if not b.blocks_pair(ls, lt):
+                        continue
+                    svcs = services or [{"protocol": "any", "port": None, "connections": conns}]
+                    hit_svcs = [sv for sv in svcs if b.blocks_service(sv.get("protocol"), sv.get("port"))]
+                    if not hit_svcs:
+                        continue
+                    if not b.services or not services:
+                        blocked.add("*")
+                    for sv in hit_svcs:
+                        blocked.add((_proto(sv.get("protocol")), _port(sv.get("port"))))
+                    hit = bnd_hits.setdefault((b.name, s, t), {"connections": 0.0, "services": set()})
+                    hit["connections"] += sum(float(sv.get("connections") or 0) for sv in hit_svcs)
+                    hit["services"].update(_svc_label(sv.get("protocol"), sv.get("port")) for sv in hit_svcs)
             for su, sf in self.node_units[s]:
                 for tu, tf in self.node_units[t]:
                     f = sf * tf
                     rec = self.uedges.setdefault(
                         (su, tu),
-                        {"connections": 0.0, "bytes": 0.0, "services": Counter(), "allowed": False, "pairs": set()},
+                        {"connections": 0.0, "bytes": 0.0, "services": Counter(), "allowed": False, "pairs": set(),
+                         "blocked": set()},
                     )
+                    rec["blocked"] |= blocked
                     rec["connections"] += conns * f
                     rec["bytes"] += byts * f
                     if allowed:
@@ -646,9 +755,23 @@ class Problem:
                 }
             )
 
+        for (pname, s, t), hit in sorted(bnd_hits.items(), key=lambda kv: (kv[0][0], -kv[1]["connections"])):
+            self.violations.append(
+                {
+                    "policy": pname,
+                    "kind": "boundary",
+                    "detail": (
+                        f"observed allowed traffic {self._label(s)} -> {self._label(t)}: "
+                        f"{int(round(hit['connections']))} connections on {', '.join(sorted(hit['services']))}; "
+                        "no allow rule generated"
+                    ),
+                }
+            )
+
         # undirected weighted adjacency between placed units (no self-loops, no externals)
         self.adj: dict[str, dict[str, float]] = defaultdict(dict)
         self.total_internal = 0.0
+        self.core_connections = 0.0
         for (a, b), rec in self.uedges.items():
             ext = a.startswith("ext:") or b.startswith("ext:")
             if ext:
@@ -656,6 +779,10 @@ class Problem:
                 continue
             self.total_internal += rec["connections"]
             if a == b:
+                continue
+            if self.units[a].core or self.units[b].core:
+                # core services talk to everyone: their traffic must not pull groups together
+                self.core_connections += rec["connections"]
                 continue
             w = rec["connections"] + bw * math.log1p(rec["bytes"])
             if w <= 0:
@@ -904,6 +1031,18 @@ class Problem:
                 if len(shared) >= 2:
                     out.append({"policy": self.policy_names[idx], "kind": "separate", "subnet": sn,
                                 "detail": f"{', '.join(shared)} share current subnet {sn}"})
+            for b in self.boundaries:
+                sides: dict[tuple, str] = {}
+                for nid in nids:
+                    sig = b.signature(self.nodes[nid].get("labels") or {})
+                    if sig is not None:
+                        sides.setdefault(sig, str(self.nodes[nid].get("label") or nid))
+                pair = next(((x, y) for x in sides for y in sides if bnd_model.conflicts(x, y)), None)
+                if pair:
+                    out.append({"policy": b.name, "kind": "boundary", "subnet": sn,
+                                "detail": f"current subnet {sn} holds both sides of the boundary "
+                                          f"({sides[pair[0]]} and {sides[pair[1]]}): traffic between them cannot "
+                                          "be filtered"})
             for app, pname in sorted(self.isolate.items()):
                 if app in apps and len(apps) > 1:
                     out.append({"policy": pname, "kind": "isolate_application", "subnet": sn,
@@ -952,7 +1091,10 @@ class Problem:
                 u = self.units[uid]
                 for i in u.identities:
                     idents[i] += u.size / len(u.identities) + self.deg.get(uid, 0.0) * 1e-9
-            if lay.degree[g] <= 0 and len(idents) > 1:
+            roles = self.group_core_roles(lay, g)
+            if roles:
+                dom = f"core-{roles[0]}" if len(roles) == 1 else "core-services"
+            elif lay.degree[g] <= 0 and len(idents) > 1:
                 dom = "shared"
             else:
                 dom = sorted(idents.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
@@ -960,6 +1102,9 @@ class Problem:
             prefix = f"{_slug(env, 12)}-" if self.env_isolated(env) else ""
             names[g] = unique(f"{prefix}{_slug(zone, 20)}-{_slug(dom, 36)}")
         return names
+
+    def group_core_roles(self, lay: Layout, g: int) -> list[str]:
+        return sorted({self.units[u].core for u in lay.members[g] if self.units[u].core})
 
     def ordered_groups(self, lay: Layout) -> list[int]:
         return sorted(
@@ -1027,6 +1172,10 @@ class Problem:
                 sn["zones"] = zones
             if len(envs) > 1:
                 sn["environments"] = envs
+            roles = self.group_core_roles(lay, g)
+            if roles:
+                sn["core_services"] = roles
+            sn["labels"] = label_model.common(u.labels for u in units)
             subnets.append(sn)
 
         assignments: dict[str, str] = {}
@@ -1040,8 +1189,11 @@ class Problem:
                     split_assign[k].append(name)
 
         cidrs = {gname[g]: alloc["subnets"][gname[g]] for g in groups}
+        cidrs[firewall.INTERNAL] = opts.base_cidr
         flows = self.firewall_flows(lay, gname)
-        rules = firewall.build_rules(flows, cidrs, collapse_ports=opts.collapse_ports)
+        deny = self.boundary_deny_rules(lay, gname)
+        rules = firewall.build_rules(flows, cidrs, collapse_ports=opts.collapse_ports,
+                                     selectors=self.subnet_selectors(lay, gname), deny=deny)
         cr = self.crossing(lay)
         metrics = {
             "total_connections": int(round(cr["total_connections"])),
@@ -1054,6 +1206,9 @@ class Problem:
             "firewall_rule_count": sum(1 for r in rules if r["action"] == "allow"),
             "address_space_used": alloc["used"],
             "address_space_total": alloc["total"],
+            "boundary_deny_rule_count": len(deny),
+            "core_service_count": sum(1 for u in self.units.values() if u.core),
+            "core_service_connections": int(round(self.core_connections)),
         }
         return {
             "subnets": subnets,
@@ -1064,7 +1219,65 @@ class Problem:
             "violations": list(self.violations),
             "notes": list(self.notes),
             "firewall_rules": rules,
+            "core_services": self.core_candidates,
         }
+
+    def broad_core_rules(self, uid: str, direction: str) -> bool:
+        """May a core unit's role services get one broad rule (every internal subnet) instead of one per subnet?
+
+        Not when a deny policy names the core unit's zone on that side: the broad rule would open it."""
+        zone = self.units[uid].zone
+        if direction == "in":
+            return not any(d == zone for _, _, d in self.deny)
+        return not any(s == zone for _, s, _ in self.deny)
+
+    def boundary_deny_rules(self, lay: Layout, gname: dict[int, str]) -> list[dict]:
+        """Explicit deny rules between subnets on the two sides of each boundary (placed before the allows)."""
+        out: list[dict] = []
+        if not self.boundaries:
+            return out
+        groups = lay.groups()
+        for b in self.boundaries:
+            sides = {g: {b.side(self.units[u].labels) for u in lay.members[g]} for g in groups}
+            for ga in groups:
+                for gb in groups:
+                    if ga == gb:
+                        continue
+                    if not any(b.blocks_sides(x, y) for x in sides[ga] for y in sides[gb]):
+                        continue
+                    for svc in b.services or [("any", None, None)]:
+                        out.append({"src_subnet": gname[ga], "dst_subnet": gname[gb], "protocol": svc[0],
+                                    "port": svc[1], "port_end": svc[2] if svc[2] != svc[1] else None,
+                                    "comment": f"boundary {b.name}: {b.describe()}"})
+                        if len(out) >= MAX_BOUNDARY_DENY_RULES:
+                            self.notes.append(f"boundary deny rules capped at {MAX_BOUNDARY_DENY_RULES}")
+                            return out
+        return out
+
+    def subnet_selectors(self, lay: Layout, gname: dict[int, str]) -> dict[str, dict[str, Any]]:
+        """Subnet name -> who is in it, by label instead of address: ``{"apps": [...], "addresses": [...]}``.
+
+        An application is named only when all of it is in that subnet; anything else (unmapped endpoints,
+        applications split over several subnets) is listed by address."""
+        groups_of: dict[str, set[int]] = defaultdict(set)
+        for uid, u in self.units.items():
+            for app in u.applications:
+                groups_of[app].add(lay.unit_group[uid])
+        out: dict[str, dict[str, Any]] = {}
+        for g in lay.groups():
+            apps: set[str] = set()
+            addrs: list[str] = []
+            for uid in sorted(lay.members[g]):
+                u = self.units[uid]
+                if u.applications and all(len(groups_of[a]) == 1 for a in u.applications):
+                    apps.update(u.applications)
+                else:
+                    addrs.extend(u.ips)
+            sel: dict[str, Any] = {"apps": sorted(apps)}
+            if addrs:
+                sel["addresses"] = sorted(set(addrs))
+            out[gname[g]] = sel
+        return out
 
     def firewall_flows(self, lay: Layout, gname: dict[int, str]) -> list[dict]:
         flows = []
@@ -1078,25 +1291,51 @@ class Problem:
             sb = firewall.EXTERNAL if eb else gname[lay.unit_group[b]]
             if sa == sb:
                 continue
-            services = [
-                {"protocol": p, "port": port, "connections": c} for (p, port), c in sorted(rec["services"].items())
-            ]
-            if not services:
-                services = [{"protocol": "any", "port": None, "connections": rec["connections"]}]
+            # core services: their well-known ports get one broad-but-explicit rule for every internal subnet
+            broad_in: set = set()
+            broad_out: set = set()
+            if not ea and not eb:
+                cb, ca = self.units[b].core, self.units[a].core
+                if cb and self.broad_core_rules(b, "in"):
+                    broad_in = core_svc.in_services(cb)
+                if ca and self.broad_core_rules(a, "out"):
+                    broad_out = core_svc.out_services(ca)
+            blocked = rec.get("blocked") or set()
+            if "*" in blocked:
+                continue
+            normal, wide_in, wide_out = [], [], []
+            for (p, port), c in sorted(rec["services"].items()):
+                if (p, port) in blocked:
+                    continue
+                sv = {"protocol": p, "port": port, "connections": c}
+                if (p, port) in broad_in:
+                    wide_in.append(sv)
+                elif (p, port) in broad_out:
+                    wide_out.append(sv)
+                else:
+                    normal.append(sv)
+            if not rec["services"]:
+                normal = [{"protocol": "any", "port": None, "connections": rec["connections"]}]
+            elif not (normal or wide_in or wide_out):
+                continue
             ext_addrs = []
             for x, is_ext in ((a, ea), (b, eb)):
                 if is_ext:
                     n = self.external[x[4:]]
                     ext_addrs.extend(_node_ips(n) or [str(n.get("label") or x[4:])])
-            flows.append(
-                {
-                    "src_subnet": sa,
-                    "dst_subnet": sb,
-                    "services": services,
-                    "applications": sorted(f"{s}->{t}" for s, t in rec["pairs"]),
-                    "external_addresses": ext_addrs,
-                }
-            )
+            apps = sorted(f"{s}->{t}" for s, t in rec["pairs"])
+            for src, dst, services in ((sa, sb, normal), (firewall.INTERNAL, sb, wide_in),
+                                       (sa, firewall.INTERNAL, wide_out)):
+                if services:
+                    flows.append(
+                        {
+                            "src_subnet": src,
+                            "dst_subnet": dst,
+                            "services": services,
+                            "applications": apps,
+                            "external_addresses": ext_addrs,
+                        }
+                    )
         return flows
 
 

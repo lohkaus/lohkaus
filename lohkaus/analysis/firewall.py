@@ -16,8 +16,10 @@ only for ranges. Traffic to/from external nodes uses the pseudo subnet
 ``external`` with CIDR ``any`` (observed external addresses are listed in
 ``external_addresses`` for review).
 
-Renderers: json, csv, iptables, nftables, paloalto, fortigate, cisco-asa.
-Subnet names are used as object names.
+Renderers: json, csv, iptables, nftables, paloalto, fortigate, cisco-asa, labels.
+Subnet names are used as object names. With ``selectors`` (subnet name -> ``{"apps": [...], "addresses":
+[...]}``), rules also get ``src_selector`` / ``dst_selector`` and the ``labels`` format renders a label-based
+policy that survives re-addressing (consumers / providers as ``app`` labels instead of CIDRs).
 """
 
 from __future__ import annotations
@@ -31,10 +33,12 @@ from collections import defaultdict
 from typing import Callable
 
 EXTERNAL = "external"
+# Pseudo subnet for broad-but-explicit core service rules: every internal subnet (CIDR = the design's base_cidr).
+INTERNAL = "internal"
 ANY = "any"
 MAX_LISTED_ADDRESSES = 50
 
-FORMATS = ("json", "csv", "iptables", "nftables", "paloalto", "fortigate", "cisco-asa")
+FORMATS = ("json", "csv", "iptables", "nftables", "paloalto", "fortigate", "cisco-asa", "labels")
 TEXT_FORMATS = {"iptables", "nftables", "paloalto", "fortigate", "cisco-asa"}
 FORMAT_INFO: dict[str, tuple[str, str]] = {
     "json": ("application/json", "json"),
@@ -44,6 +48,7 @@ FORMAT_INFO: dict[str, tuple[str, str]] = {
     "paloalto": ("text/plain", "txt"),
     "fortigate": ("text/plain", "conf"),
     "cisco-asa": ("text/plain", "txt"),
+    "labels": ("application/json", "json"),
 }
 
 RULE_KEYS = [
@@ -93,6 +98,8 @@ def build_rules(
     cidrs: dict[str, str],
     collapse_ports: bool = True,
     default_deny: bool = True,
+    selectors: dict[str, dict] | None = None,
+    deny: list[dict] | None = None,
 ) -> list[dict]:
     """Aggregate flows into allow rules (+ default deny).
 
@@ -168,6 +175,22 @@ def build_rules(
             -1 if r["port"] is None else r["port"],
         )
     )
+    # explicit deny rules (deny-first boundaries) go before every allow rule
+    denies = []
+    seen: set = set()
+    for d in deny or []:
+        key = (d["src_subnet"], d["dst_subnet"], d["protocol"], d.get("port"), d.get("port_end"))
+        if key in seen:
+            continue
+        seen.add(key)
+        denies.append({
+            "src_subnet": d["src_subnet"], "src_cidr": cidrs.get(d["src_subnet"], ANY),
+            "dst_subnet": d["dst_subnet"], "dst_cidr": cidrs.get(d["dst_subnet"], ANY),
+            "protocol": str(d.get("protocol") or ANY).lower(), "port": d.get("port"), "port_end": d.get("port_end"),
+            "action": "deny", "connections": 0, "applications": [], "external_addresses": [],
+            "deny_comment": d.get("comment") or "deny",
+        })
+    raw = denies + raw
     rules = []
     for i, r in enumerate(raw, start=1):
         port = _port_str(r)
@@ -177,7 +200,18 @@ def build_rules(
         r["comment"] = f"observed {r['connections']} connections" + (
             f": {', '.join(apps[:5])}{' ...' if len(apps) > 5 else ''}" if apps else ""
         )
-        rules.append({k: r[k] for k in RULE_KEYS})
+        if r["action"] == "deny":
+            r["name"] = "deny_" + r["name"]
+            r["comment"] = r.pop("deny_comment")
+        if INTERNAL in (r["src_subnet"], r["dst_subnet"]):
+            r["comment"] = "core service, every internal subnet; " + r["comment"]
+        out = {k: r[k] for k in RULE_KEYS}
+        if selectors is not None:
+            for side in ("src", "dst"):
+                sel = selectors.get(r[f"{side}_subnet"])
+                if sel is not None:
+                    out[f"{side}_selector"] = sel
+        rules.append(out)
     if default_deny:
         rules.append(
             {
@@ -232,10 +266,6 @@ def _is_portproto(proto: str) -> bool:
 
 def _icmp(proto: str) -> bool:
     return proto in ("icmp", "icmpv6", "ipv6-icmp")
-
-
-def _allow_rules(rules: list[dict]) -> list[dict]:
-    return [r for r in rules if r["action"] == "allow"]
 
 
 # --------------------------------------------------------------------------- renderers
@@ -315,9 +345,6 @@ def render_nftables(rules: list[dict]) -> str:
         return f"{fam} {direction} @{_safe(name).replace('-', '_').replace('.', '_')} "
 
     for r in rules:
-        if r["action"] != "allow":
-            out.append(f'    counter drop comment "{r["name"]}"')
-            continue
         line = "    " + addr(r["src_cidr"], r["src_subnet"], "saddr") + addr(r["dst_cidr"], r["dst_subnet"], "daddr")
         proto = r["protocol"]
         if _is_portproto(proto):
@@ -326,7 +353,8 @@ def render_nftables(rules: list[dict]) -> str:
             line += "meta l4proto { icmp, ipv6-icmp } "
         elif proto != ANY:
             line += f"meta l4proto {proto} "
-        line += f'accept comment "{r["name"][:120]}"'
+        line += (f'accept comment "{r["name"][:120]}"' if r["action"] == "allow"
+                 else f'counter drop comment "{r["name"][:120]}"')
         out.append(line)
     out += ["  }", "}"]
     return "\n".join(out) + "\n"
@@ -337,7 +365,7 @@ def render_paloalto(rules: list[dict]) -> str:
     for name, cidr in _objects(rules).items():
         out.append(f'set address {_safe(name)} ip-netmask {cidr}')
     services: dict[str, dict] = {}
-    for r in _allow_rules(rules):
+    for r in rules:  # deny rules (boundaries) reference services too
         if _is_portproto(r["protocol"]) and r["port"] is not None:
             services[_service_name(r)] = r
     for sname, r in sorted(services.items()):
@@ -384,7 +412,7 @@ def render_fortigate(rules: list[dict]) -> str:
             out += [f'    edit "{name[:79]}"', f"        set ip6 {cidr}", "    next"]
         out.append("end")
     services: dict[str, dict] = {}
-    for r in _allow_rules(rules):
+    for r in rules:  # deny rules (boundaries) reference services too
         if _is_portproto(r["protocol"]) and r["port"] is not None:
             services[_service_name(r)] = r
     if services:
@@ -450,6 +478,52 @@ def render_cisco_asa(rules: list[dict], acl: str = "LOHKAUS") -> str:
     return "\n".join(out) + "\n"
 
 
+def _scope(r: dict, side: str) -> dict:
+    name, cidr = r[f"{side}_subnet"], r[f"{side}_cidr"]
+    if name in (ANY, EXTERNAL, INTERNAL):
+        return {"scope": name, **({"cidr": cidr} if name == INTERNAL and cidr != ANY else {})}
+    sel = r.get(f"{side}_selector")
+    if sel is None:
+        return {"subnet": name, "addresses": [cidr]}  # no selector (e.g. a re-subnet plan): by address
+    out: dict = {"subnet": name}
+    if sel.get("apps"):
+        out["labels"] = [{"app": a} for a in sel["apps"]]
+    if sel.get("addresses"):
+        out["addresses"] = list(sel["addresses"])
+    return out
+
+
+def render_labels(rules: list[dict]) -> str:
+    """Label-based policy: rules between label sets, services merged per (consumers, providers, action)."""
+    merged: dict[str, dict] = {}
+    for r in rules:
+        cons, prov = _scope(r, "src"), _scope(r, "dst")
+        key = json.dumps([cons, prov, r["action"]], sort_keys=True)
+        m = merged.setdefault(key, {"action": r["action"], "consumers": cons, "providers": prov, "services": [],
+                                    "connections": 0, "rules": []})
+        svc = {"protocol": r["protocol"]}
+        if r.get("port") is not None:
+            svc["port"] = r["port"]
+            if r.get("port_end") not in (None, r["port"]):
+                svc["port_end"] = r["port_end"]
+        if svc not in m["services"]:
+            m["services"].append(svc)
+        m["connections"] += int(r.get("connections") or 0)
+        m["rules"].append(r["name"])
+    out = []
+    for i, m in enumerate(merged.values(), start=1):
+        out.append({"id": i, **m})
+    fallback = sum(1 for m in out for side in ("consumers", "providers") if m[side].get("addresses"))
+    return json.dumps({
+        "format": "lohkaus-label-policy/v1",
+        "note": "consumers / providers: any endpoint matching one of the label sets ('labels') or listed in "
+                "'addresses' (unmapped endpoints and applications split over several subnets); 'subnet' names "
+                "the target subnet the rule was derived from",
+        "address_fallbacks": fallback,
+        "rules": out,
+    }, indent=2)
+
+
 RENDERERS: dict[str, Callable[[list[dict]], str]] = {
     "json": render_json,
     "csv": render_csv,
@@ -458,6 +532,7 @@ RENDERERS: dict[str, Callable[[list[dict]], str]] = {
     "paloalto": render_paloalto,
     "fortigate": render_fortigate,
     "cisco-asa": render_cisco_asa,
+    "labels": render_labels,
 }
 
 

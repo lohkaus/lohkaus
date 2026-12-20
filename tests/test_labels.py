@@ -1,0 +1,118 @@
+"""Key/value labels: model, suggestions, CMDB import, API and label-based rule output."""
+
+from __future__ import annotations
+
+import json
+
+from lohkaus.analysis import firewall
+from lohkaus.analysis import labels as core
+from lohkaus.analysis.optimizer import recommend
+
+API = "/api/v1"
+
+
+def test_effective_labels_merge_builtin_and_tags():
+    ep = {"app": "shop", "environment": "prod", "zone": "dmz", "server_type": "web",
+          "tags": {"role": "frontend", "pci": True, "description": "x", "env": "ignored"}}
+    assert core.effective(ep, {"tier": "1", "role": "app"}) == {
+        "app": "shop", "env": "prod", "pci": "true", "role": "frontend", "tier": "1", "type": "web", "zone": "dmz"}
+
+
+def test_selector_matching():
+    labels = {"env": "prod", "role": "db"}
+    assert core.matches(labels, {"env": "prod"})
+    assert core.matches(labels, {"environment": ["test", "prod"], "role": "*"})
+    assert core.matches(labels, {"env": "!test"})
+    assert not core.matches(labels, {"env": "prod", "zone": "*"})
+    assert not core.matches(labels, {})
+
+
+def test_suggestions_from_names_pattern_and_traffic():
+    eps = {
+        "10.0.0.1": {"hostname": "hel-prd-web01", "app": None, "external": False, "labels": {}},
+        "10.0.0.2": {"hostname": "sqlsrv-tst-02.corp", "app": None, "external": False, "labels": {}},
+        "10.0.0.3": {"hostname": None, "app": None, "external": False, "labels": {}},
+        "10.0.0.9": {"hostname": "shop-01", "app": "shop", "external": False, "labels": {"app": "shop"}},
+    }
+    got = {s["ip"]: s for s in core.suggest(eps, [("10.0.0.3", "10.0.0.9", 50), ("10.0.0.3", "10.0.0.1", 2)])}
+    assert got["10.0.0.1"]["labels"] == {"env": "prod", "role": "web"}
+    assert got["10.0.0.2"]["labels"] == {"env": "test"}
+    assert got["10.0.0.3"]["labels"] == {"app": "shop"} and got["10.0.0.3"]["sources"] == {"app": "traffic"}
+    pat = r"^(?P<location>[a-z]{3})-(?P<env>[a-z]+)-(?P<role>[a-z]+)\d*"
+    got = {s["ip"]: s for s in core.suggest(eps, [], pattern=pat, sources=["naming"])}
+    assert got["10.0.0.1"]["labels"] == {"location": "hel", "env": "prd", "role": "web"}
+    assert "10.0.0.2" not in got
+
+
+def test_cmdb_rows_servicenow_columns():
+    rows, errors = core.cmdb_rows([
+        {"name": "web01", "ip_address": "10.0.0.1", "u_tier": "frontend", "location.display_value": "Helsinki",
+         "sys_id": "abc", "used_for": "Production", "support_group": "web-team"},
+        {"foo": "bar"},
+    ])
+    assert rows == [{"ips": ["10.0.0.1"], "hostname": "web01",
+                     "labels": {"tier": "frontend", "location": "Helsinki", "env": "Production", "owner": "web-team"}}]
+    assert errors == ["row 2: no IP address or host name"]
+
+
+def test_label_policy_renders_apps_instead_of_addresses():
+    def app(name, zone, n=2):
+        return {"id": f"app:{name}", "label": name, "type": "application", "application": name, "zone": zone,
+                "endpoint_count": n, "ips": [f"10.{len(name)}.0.{i}" for i in range(n)], "labels": {"app": name, "zone": zone}}
+    g = {"nodes": [app("web", "dmz"), app("db", "data")],
+         "edges": [{"source": "app:web", "target": "app:db", "connections": 10, "bytes": 1, "actions": ["allow"],
+                    "services": [{"protocol": "tcp", "port": 5432, "connections": 10}]}]}
+    res = recommend(g, [{"name": "z", "kind": "zone_isolation", "params": {"zones": []}}])
+    sub = {s["name"]: s for s in res["subnets"]}
+    assert all(s["labels"]["app"] in s["applications"] for s in sub.values())
+    allow = [r for r in res["firewall_rules"] if r["action"] == "allow"]
+    assert allow[0]["src_selector"] == {"apps": ["web"]} and allow[0]["dst_selector"] == {"apps": ["db"]}
+    policy = json.loads(firewall.render(res["firewall_rules"], "labels"))
+    rule = policy["rules"][0]
+    assert rule["consumers"]["labels"] == [{"app": "web"}] and rule["providers"]["labels"] == [{"app": "db"}]
+    assert rule["services"] == [{"protocol": "tcp", "port": 5432}]
+    assert policy["rules"][-1]["consumers"] == {"scope": "any"}
+
+
+def _seed(client):
+    flows = [{"src_ip": "10.0.0.3", "dst_ip": "10.0.0.9", "dst_port": 443, "connections": 40},
+             {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.9", "dst_port": 443, "connections": 5}]
+    assert client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows}).status_code == 200
+    servers = "name,ip,application,environment\nhel-prd-web01,10.0.0.1,,\nshop-01,10.0.0.9,shop,prod\n"
+    r = client.post(f"{API}/servers/import", content=servers, headers={"content-type": "text/csv"})
+    assert r.status_code == 200, r.text
+
+
+def test_labels_api_set_suggest_apply_import_and_filter(client):
+    _seed(client)
+    keys = {k["key"]: k for k in client.get(f"{API}/labels").json()["keys"]}
+    assert keys["app"]["builtin"] and keys["app"]["values"] == [{"value": "shop", "count": 1}]
+
+    r = client.put(f"{API}/labels", json={"ips": ["10.0.0.9", "10.9.9.9"], "set": {"tier": "frontend", "zone": "dmz"}})
+    assert r.json() == {"matched": 1, "updated": 1, "missing": ["10.9.9.9"]}
+    ep = client.get(f"{API}/endpoints", params={"q": "10.0.0.9"}).json()["items"][0]
+    assert ep["labels"]["tier"] == "frontend" and ep["zone"] == "dmz"
+    assert client.put(f"{API}/labels", json={"ips": ["10.0.0.9"], "set": {"bad key!": "x"}}).status_code == 422
+
+    sug = {s["ip"]: s for s in client.post(f"{API}/labels/suggest", json={}).json()["items"]}
+    assert sug["10.0.0.1"]["labels"] == {"env": "prod", "role": "web", "app": "shop"}
+    assert sug["10.0.0.1"]["sources"]["app"] == "traffic"
+    assert sug["10.0.0.3"]["labels"] == {"app": "shop"}
+    assert client.post(f"{API}/labels/suggest", json={"pattern": "(unnamed)"}).status_code == 422
+    r = client.post(f"{API}/labels/apply", json={"items": [{"ip": "10.0.0.3", "labels": {"app": "shop"}},
+                                                           {"ip": "10.0.0.1", "labels": {"env": "prod", "role": "web"}}]})
+    assert r.json()["updated"] == 2
+    ep = client.get(f"{API}/endpoints", params={"q": "10.0.0.3"}).json()["items"][0]
+    assert ep["application"] == "shop"
+
+    cmdb = json.dumps({"result": [{"name": "hel-prd-web01.corp", "ip_address": "", "u_location": "hel",
+                                   "sys_id": "1"}, {"name": "ghost", "ip_address": "10.7.7.7"}]})
+    r = client.post(f"{API}/labels/import", content=cmdb, headers={"content-type": "application/json"}).json()
+    assert r["matched"] == 1 and r["unmatched"] == 1 and r["keys"] == {"location": 1}
+
+    hits = client.get(f"{API}/endpoints", params=[("label", "role=web"), ("label", "location=hel")]).json()
+    assert [e["ip"] for e in hits["items"]] == ["10.0.0.1"]
+    assert client.get(f"{API}/endpoints", params={"label": "nokey"}).status_code == 422
+    r = client.put(f"{API}/labels", json={"ips": ["10.0.0.1"], "remove": ["location", "env"]})
+    ep = client.get(f"{API}/endpoints", params={"q": "10.0.0.1"}).json()["items"][0]
+    assert "location" not in ep["labels"] and ep["environment"] is None

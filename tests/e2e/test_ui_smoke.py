@@ -638,3 +638,91 @@ def test_regions_and_migration(page, tmp_path):
     page.wait_for_selector("#plan-cmp-table tbody tr")
     assert page.locator("#plan-pick option").filter(has_text="to azure").count() == 1
     no_errors(page)
+
+
+def test_core_services(page):
+    goto(page, "inventory/core")
+    page.wait_for_selector("#core-table tbody tr")
+    assert "jumphost-01" in page.inner_text("#core-table")
+    row = page.locator("#core-table tbody tr", has_text="jumphost-01")
+    row.locator("[data-core-confirm]").click()
+    page.wait_for_selector("#core-table tr:has-text('jumphost-01') >> text=confirmed")
+    row = page.locator("#core-table tbody tr", has_text="monitoring-02")
+    row.locator("[data-core-reject]").click()
+    page.wait_for_selector("#core-table tr:has-text('monitoring-02') >> text=rejected")
+    page.fill("#core-mark textarea[name=ips]", "10.9.0.20")
+    page.select_option("#core-mark select[name=role]", "ntp")
+    page.click("#core-mark button[type=submit]")
+    page.wait_for_timeout(300)
+    goto(page, "recommendations")
+    page.wait_for_selector("#rec-form select[name=core_services]")
+    no_errors(page)
+
+
+def test_labels(page, tmp_path):
+    goto(page, "inventory/labels")
+    page.wait_for_selector("#lbl-table tbody tr")
+    assert "zone" in page.inner_text("#lbl-table")
+    page.fill("#lbl-set textarea[name=ips]", "10.1.0.11")
+    page.fill("#lbl-set input[name=key]", "location")
+    page.fill("#lbl-set input[name=value]", "hel")
+    page.click("#lbl-set button[type=submit]")
+    page.wait_for_selector("#lbl-table >> text=location")
+    cmdb = tmp_path / "cmdb.csv"
+    cmdb.write_text("name,ip_address,u_tier\nweb-portal-01,10.1.0.11,frontend\n")
+    page.set_input_files("#lbl-import input[type=file]", str(cmdb))
+    page.click("#lbl-import button[type=submit]")
+    page.wait_for_selector("#lbl-table >> text=tier")
+    page.click("#lbl-suggest button[type=submit]")
+    page.wait_for_selector("#lbl-sugg-table tbody tr")
+    page.click("#lbl-apply")
+    page.wait_for_timeout(300)
+    page.click("#lbl-table a[data-lbl-filter='location=hel']")
+    page.wait_for_selector("#ep-tbl tbody tr")
+    assert page.locator("#ep-tbl tbody tr").count() == 1
+    assert "location=hel" in page.inner_text("#ep-tbl")
+    no_errors(page)
+
+
+def test_boundary_policy(page):
+    goto(page, "policies")
+    page.wait_for_selector("#pol-table tbody tr")
+    page.click("#pol-new")
+    page.select_option("dialog select[name=kind]", "boundary")
+    page.click("#bnd-presets [data-preset='0']")
+    assert page.input_value("dialog input[name=b_across]") == "env"
+    assert "tcp/3389" in page.input_value("dialog input[name=b_services]")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#pol-table >> text=across different env")
+    page.click("#pol-new")
+    page.fill("dialog input[name=name]", "prod never test")
+    page.select_option("dialog select[name=kind]", "boundary")
+    page.fill("dialog input[name=b_src]", "env=prod")
+    page.fill("dialog input[name=b_dst]", "env=test|dev")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#pol-table >> text=env=prod ✕↔ env=test|dev")
+    no_errors(page)
+
+
+def test_risk(page, tmp_path):
+    goto(page, "risk")
+    page.wait_for_selector("#rk-cross tbody tr")
+    assert "SSH" in page.inner_text("#rk-cross")
+    assert page.locator("#rk-tiles .tile").count() == 5
+    page.click("#rk-tabs [data-tab=hosts]")
+    page.wait_for_selector("#rk-hosts tbody tr")
+    page.click("#rk-tabs [data-tab=vulns]")
+    page.wait_for_selector("#rk-vhosts tbody tr")
+    scan = tmp_path / "nessus.csv"
+    scan.write_text("Plugin ID,CVE,CVSS v3.0 Base Score,Risk,Host,Protocol,Port,Name\n"
+                    "1,CVE-2019-0708,9.8,Critical,10.2.0.11,tcp,3389,BlueKeep\n")
+    page.set_input_files("#rk-import input[type=file]", str(scan))
+    page.click("#rk-import button[type=submit]")
+    page.wait_for_selector("#rk-scans >> text=nessus.csv")
+    assert "10.2.0.11" in page.inner_text("#rk-vhosts")
+    page.click("#rk-tabs [data-tab=blast]")
+    page.wait_for_selector("#rk-blast-result")
+    assert "Lateral movement" in page.inner_text("#rk-blast-result")
+    goto(page, "risk/blast?ip=10.2.0.11")
+    page.wait_for_selector("#rk-blast-result")
+    no_errors(page)

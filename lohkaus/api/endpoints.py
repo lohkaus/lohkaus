@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
+from ..analysis import labels
 from ..models import Application, Endpoint
 from .common import DB, endpoint_out, not_found, resolve_application
 
@@ -48,6 +49,7 @@ def list_endpoints(
     environment: str | None = None,
     zone: str | None = None,
     server_type: str | None = None,
+    label: list[str] | None = Query(None, description="key=value (key=* for any value); repeat to AND"),
     limit: int = Query(100, ge=1, le=10000),
     offset: int = Query(0, ge=0),
     db: Session = DB,
@@ -71,6 +73,18 @@ def list_endpoints(
     if q:
         like = f"%{q.strip()}%"
         conds.append(or_(Endpoint.ip.like(like), Endpoint.hostname.like(like)))
+    if label:
+        selector: dict[str, list[str]] = {}
+        for item in label:
+            k, sep, v = item.partition("=")
+            if not sep or not k.strip():
+                raise HTTPException(status_code=422, detail=f"label filter must be key=value, got {item!r}")
+            selector.setdefault(labels.norm_key(k), []).append(v.strip())
+        everything = db.scalars(
+            select(Endpoint).options(selectinload(Endpoint.application)).where(*conds).order_by(Endpoint.ip)
+        ).all()
+        hits = [o for o in (endpoint_out(e) for e in everything) if labels.matches(o["labels"], selector)]
+        return {"total": len(hits), "items": hits[offset: offset + limit]}
     total = db.scalar(select(func.count()).select_from(Endpoint).where(*conds)) or 0
     rows = db.scalars(
         select(Endpoint).options(selectinload(Endpoint.application)).where(*conds)

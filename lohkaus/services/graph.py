@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Application, Endpoint, Flow, Source
+from ..analysis import labels as label_model
 
 LEVELS = ("application", "endpoint")
 CROSSINGS = ("zone", "environment", "any")
@@ -130,6 +131,7 @@ def build_graph(
                     "subnet": subnet, "endpoint_count": len(members), "ip": None, "connections": 0, "bytes": 0,
                     "ips": members}
             node.update(_app_attributes(app_info.get(name, {}), [endpoints[ip] for ip in members]))
+            node["labels"] = label_model.common(endpoints[ip].get("labels") or {} for ip in members) or {"app": name}
         else:
             ip = key[3:]
             ep = endpoints.get(ip) or {}
@@ -144,6 +146,10 @@ def build_graph(
                     "environment": ep.get("environment"), "server_type": ep.get("server_type"),
                     "subnet": ep.get("subnet"), "endpoint_count": 1, "ip": ip, "connections": 0, "bytes": 0,
                     "ips": [ip]}
+            if ep.get("core_service"):
+                node["core_service"] = ep["core_service"]
+            if ep.get("labels"):
+                node["labels"] = ep["labels"]
         nodes[key] = node
         return node
 
@@ -399,22 +405,27 @@ def aggregate_groups(nodes: dict[str, dict[str, Any]], edges: list[dict[str, Any
 def load_endpoint_index(db: Session) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     """Return (ip -> endpoint info with *effective* zone/environment, app name -> app info)."""
     apps: dict[int, dict[str, Any]] = {}
-    for app_id, name, zone, env in db.execute(
-        select(Application.id, Application.name, Application.zone, Application.environment)
+    for app_id, name, zone, env, app_tags in db.execute(
+        select(Application.id, Application.name, Application.zone, Application.environment, Application.tags)
     ):
-        apps[app_id] = {"name": name, "zone": zone, "environment": env}
+        apps[app_id] = {"name": name, "zone": zone, "environment": env,
+                        "tags": app_tags if isinstance(app_tags, dict) else {}}
     endpoints: dict[str, dict[str, Any]] = {}
-    for ip, hostname, app_id, subnet, external, stype, env, zone in db.execute(
+    for ip, hostname, app_id, subnet, external, stype, env, zone, tags in db.execute(
         select(Endpoint.ip, Endpoint.hostname, Endpoint.application_id, Endpoint.current_subnet, Endpoint.external,
-               Endpoint.server_type, Endpoint.environment, Endpoint.zone)
+               Endpoint.server_type, Endpoint.environment, Endpoint.zone, Endpoint.tags)
     ):
         app = apps.get(app_id) if app_id is not None else None
+        tags = tags if isinstance(tags, dict) else {}
         endpoints[ip] = {
             "hostname": hostname, "app": app["name"] if app else None, "subnet": subnet, "external": bool(external),
             "server_type": stype,
             "zone": zone or (app["zone"] if app else None),
             "environment": env or (app["environment"] if app else None),
+            "core_service": str(tags["core_service"]) if tags.get("core_service") else None,
+            "tags": tags,
         }
+        endpoints[ip]["labels"] = label_model.effective(endpoints[ip], app["tags"] if app else None)
     return endpoints, {a["name"]: a for a in apps.values()}
 
 
@@ -438,6 +449,12 @@ def _app_attributes(app: dict[str, Any], members: list[dict[str, Any]]) -> dict[
     out["server_type"] = top
     if len(distinct) > 1:
         out["server_types"] = distinct
+    # core service mark (label ``core_service``): set when at least half of the members carry the same value
+    marks = Counter(m.get("core_service") for m in members if m.get("core_service"))
+    if marks:
+        mark, n = sorted(marks.items(), key=lambda kv: (-kv[1], kv[0]))[0]
+        if 2 * n >= len(members):
+            out["core_service"] = mark
     return out
 
 

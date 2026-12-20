@@ -7,6 +7,7 @@ from typing import Any, Callable
 from fastapi import Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
+from ..analysis import labels
 from ..auth import authorize
 from ..db import get_db
 from ..models import Application, CidrMapping, Endpoint, SegmentationPolicy, Source
@@ -46,7 +47,11 @@ def endpoint_out(ep: Endpoint, app_name: str | None = None) -> dict[str, Any]:
             "server_type": ep.server_type, "environment": ep.environment, "zone": ep.zone,
             "effective_environment": ep.environment or (app.environment if app is not None else None),
             "effective_zone": ep.zone or (app.zone if app is not None else None),
-            "tags": ep.tags or {}, "first_seen": iso(ep.first_seen), "last_seen": iso(ep.last_seen)}
+            "tags": ep.tags or {}, "first_seen": iso(ep.first_seen), "last_seen": iso(ep.last_seen),
+            "labels": labels.effective(
+                {"app": app_name, "environment": ep.environment or (app.environment if app is not None else None),
+                 "zone": ep.zone or (app.zone if app is not None else None), "server_type": ep.server_type,
+                 "tags": ep.tags}, app.tags if app is not None else None)}
 
 
 def mapping_out(m: CidrMapping) -> dict[str, Any]:

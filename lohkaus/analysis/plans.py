@@ -27,6 +27,7 @@ import math
 from collections import Counter, defaultdict
 from typing import Any, Iterable
 
+from . import boundaries as bnd_model
 from . import firewall
 from .optimizer import DEFAULT_ZONE, EXTERNAL_ZONE, RESERVED_ADDRESSES, Problem, _port, _proto
 
@@ -64,6 +65,7 @@ def endpoint_index(graph: dict) -> dict[str, dict[str, Any]]:
             "environment": n.get("environment"),
             "subnet": n.get("subnet"),
             "server_type": n.get("server_type"),
+            "labels": n.get("labels") or {},
         }
     return out
 
@@ -307,6 +309,16 @@ def _violations(lay: Layout, index: dict[str, dict[str, Any]], prob: Problem) ->
             if app in apps and len(apps) > 1:
                 out.append({"policy": pname, "kind": "isolate_application", "subnet": sn,
                             "detail": f"{app} shares {sn} with {', '.join(sorted(apps - {app})[:4])}"})
+        for b in prob.boundaries:
+            sides: dict[tuple, str] = {}
+            for ip in ips:
+                sig = b.signature(index[ip].get("labels") or {})
+                if sig is not None:
+                    sides.setdefault(sig, index[ip]["application"] or index[ip]["label"])
+            pair = next(((x, y) for x in sides for y in sides if bnd_model.conflicts(x, y)), None)
+            if pair:
+                out.append({"policy": b.name, "kind": "boundary", "subnet": sn,
+                            "detail": f"{sn} holds both sides of the boundary ({sides[pair[0]]} and {sides[pair[1]]})"})
         if prob.capacity < UNLIMITED and len(ips) > prob.capacity:
             out.append({"policy": "max_hosts", "kind": "max_hosts", "subnet": sn,
                         "detail": f"{sn} has {len(ips)} endpoints, more than the limit of {prob.capacity}"})
@@ -321,6 +333,25 @@ def _violations(lay: Layout, index: dict[str, dict[str, Any]], prob: Problem) ->
                         "detail": f"{', '.join(group)} must share one subnet but use {len(used)}: "
                                   f"{', '.join(sorted(used)[:4])}{' ...' if len(used) > 4 else ''}"})
     return out
+
+
+def _boundary_denies(lay: Layout, index: dict[str, dict[str, Any]], prob: Problem) -> list[dict[str, Any]]:
+    """Explicit deny rules between subnets on the two sides of each boundary."""
+    if not prob.boundaries:
+        return []
+    out: list[dict[str, Any]] = []
+    for b in prob.boundaries:
+        sets: dict[str, set[tuple]] = defaultdict(set)
+        for ip, sn in lay.subnet_of.items():
+            sets[sn].add(b.side(index[ip].get("labels") or {}))
+        for sa in sorted(sets):
+            for sb in sorted(sets):
+                if sa == sb or not any(b.blocks_sides(x, y) for x in sets[sa] for y in sets[sb]):
+                    continue
+                for proto, lo, hi in b.services or [("any", None, None)]:
+                    out.append({"src_subnet": sa, "dst_subnet": sb, "protocol": proto, "port": lo,
+                                "port_end": hi if hi != lo else None, "comment": f"boundary {b.name}: {b.describe()}"})
+    return out[:1000]
 
 
 def _cidr_warnings(lay: Layout, counts: Counter) -> list[str]:
@@ -385,6 +416,15 @@ def evaluate(
             link["connections"] += c
             link["pairs"][f"{la}->{lb}"] += c
             denied = any(a == _zone(sep) and b == _zone(tep) for _n, a, b in prob.deny)
+            blocked: set = set()
+            if sep is not None and tep is not None:
+                for bd in prob.boundaries:
+                    if bd.blocks_pair(sep.get("labels") or {}, tep.get("labels") or {}):
+                        if not bd.services or not e.get("services"):
+                            denied = True
+                        blocked.update((_proto(sv.get("protocol")), _port(sv.get("port")))
+                                       for sv in e.get("services") or []
+                                       if bd.blocks_service(sv.get("protocol"), sv.get("port")))
             if allowed and not denied:
                 rec = fw.setdefault((sa, sb), {"services": Counter(), "pairs": set(), "ext": set()})
                 rec["pairs"].add(f"{la}->{lb}")
@@ -395,7 +435,7 @@ def evaluate(
             for sv in e.get("services") or []:
                 key = (_proto(sv.get("protocol")), _port(sv.get("port")))
                 link["services"][key] += float(sv.get("connections") or 0)
-                if allowed and not denied:
+                if allowed and not denied and key not in blocked:
                     fw[(sa, sb)]["services"][key] += float(sv.get("connections") or 0)
             if not e.get("services") and allowed and not denied:
                 fw[(sa, sb)]["services"][("any", None)] += c
@@ -422,7 +462,8 @@ def evaluate(
         for (sa, sb), rec in sorted(fw.items())
     ]
     cidrs = {k: v for k, v in lay.cidrs.items() if v}
-    rules = firewall.build_rules(flows, cidrs)
+    flows = [f for f in flows if f["services"]]
+    rules = firewall.build_rules(flows, cidrs, deny=_boundary_denies(lay, index, prob))
 
     counts: Counter = Counter(lay.subnet_of.values())
     subnets = []

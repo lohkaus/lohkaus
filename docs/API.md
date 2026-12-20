@@ -89,11 +89,29 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
 - `POST /api/v1/applications`, `GET|PATCH|DELETE /api/v1/applications/{id}`
 
 ### Endpoints
-- `GET /api/v1/endpoints?application=&unmapped=true&q=&environment=&zone=&server_type=&limit=&offset=` -> `{"total", "items": [Endpoint]}`,
-  Endpoint = `{id, ip, hostname, application_id, application, current_subnet, external, server_type, environment, zone, effective_environment, effective_zone, tags, first_seen, last_seen}`
+- `GET /api/v1/endpoints?application=&unmapped=true&q=&environment=&zone=&server_type=&label=key=value&limit=&offset=` -> `{"total", "items": [Endpoint]}`,
+  Endpoint = `{id, ip, hostname, application_id, application, current_subnet, external, server_type, environment, zone, effective_environment, effective_zone, tags, labels, first_seen, last_seen}`
+  `labels` = effective [labels](#labels). `label` filters by label (`key=value`, `key=*` for any value; repeat to require several).
   `environment`/`zone` are the endpoint's own values (from the server list or PATCH); **effective** values = endpoint value, else its application's value (else null). The `environment`/`zone` filters match effective values. `tags` is a JSON object (dict).
 - `PATCH /api/v1/endpoints/{id}` `{application_id?, hostname?, current_subnet?, external?, server_type?, environment?, zone?, tags?}` (empty string / null clears an override so the app value is inherited again)
 - `POST /api/v1/endpoints/bulk-assign` `{ips: [..] | cidr: "10.0.0.0/24", application_id | application: name}` -> `{"updated": n}`
+
+### Labels
+Key/value labels on endpoints (`analysis/labels.py`). Built-in labels: `app` (application), `env` (effective environment), `zone` (effective zone) and `type` (server type). Custom labels (`role`, `tier`, `location`, `owner`, `core_service`...) live in the endpoint's `tags` (application tags are inherited; endpoint tags win); flag tags become `key=true`; `description` is not a label. Writing a built-in label writes the field (`app` assigns, and if needed creates, the application).
+- `GET /api/v1/labels` -> `{endpoint_count, keys: [{key, builtin, endpoints, value_count, values: [{value, count}]}]}`
+- `PUT /api/v1/labels` `{"ips": [...], "set": {"role": "db"}, "remove": ["tier"]}` -> `{matched, updated, missing}`
+- `POST /api/v1/labels/suggest` `{"pattern": "(?P<location>[a-z]{3})-(?P<env>[a-z]+)-(?P<role>[a-z]+)\\d*", "sources": ["naming", "traffic"], "traffic_share": 0.8}` -> `{total, items: [{ip, hostname, labels, current, sources}]}`. `naming`: a regex whose named groups are label keys, or (no pattern) built-in host name tokens (`prd`/`prod` -> `env=prod`, `tst` -> `env=test`, `web01` -> `role=web`, `sql`/`db` -> `role=db`, `dc`/`ldap` -> `role=directory`, `jmp`/`bastion` -> `role=jump`...). `traffic`: an endpoint without an application whose allowed traffic goes at least `traffic_share` to one application's endpoints gets `app=<it>`. Nothing is written.
+- `POST /api/v1/labels/apply` `{"items": [{"ip": "10.0.0.1", "labels": {"env": "prod"}}]}` -> `{matched, updated, missing}`
+- `POST /api/v1/labels/import[?format=csv|json|ndjson]` (multipart `file` or raw body): CMDB / ServiceNow export (a `cmdb_ci_server` list export or a Table API answer `{"result": [...]}`). Rows match endpoints by IP (`ip`, `ip_address`...), else by host name (`name`, `hostname`, `fqdn`; short names match too). Every other column becomes a label: `u_` prefixes and `.display_value` suffixes are dropped, `sys_*` columns ignored, and common columns mapped (`used_for`/`environment` -> `env`, `location` -> `location`, `support_group`/`owned_by` -> `owner`, `os`...). -> `{rows, matched, updated, unmatched, unmatched_examples, errors, keys}`
+
+Graph nodes carry `labels` (endpoint: its labels; application: the labels all its endpoints share). Recommendation subnets get `labels` (shared by every endpoint) and firewall rules get `src_selector` / `dst_selector` = `{"apps": [...], "addresses": [...]}`: the applications wholly inside the subnet, and the addresses of anything else (unmapped endpoints, applications split over several subnets). The `labels` firewall rule format renders them as a label-based policy that survives re-addressing:
+```json
+{"format": "lohkaus-label-policy/v1", "address_fallbacks": 0,
+ "rules": [{"id": 1, "action": "allow", "consumers": {"subnet": "dmz-web", "labels": [{"app": "web"}]},
+            "providers": {"subnet": "data-db", "labels": [{"app": "db"}]},
+            "services": [{"protocol": "tcp", "port": 5432}], "connections": 10, "rules": ["dmz-web_to_data-db_tcp_5432"]}]}
+```
+`consumers` / `providers` can also be `{"scope": "any" | "external" | "internal"}`. Rules of re-subnet plans have no selectors and fall back to the subnet CIDR.
 
 ### CIDR mappings
 - `GET|POST /api/v1/mappings`, `DELETE /api/v1/mappings/{id}`; Mapping = `{id, cidr, application_id, application, is_subnet, external, priority, description}`
@@ -158,9 +176,16 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
   ```
   `rows` sorted by connections; `services` / `applications` = top 5 (`applications` are `src->dst` app names, hostname or IP for unmapped endpoints).
 
+### Core services
+Shared infrastructure that most systems talk to: DNS, Active Directory / LDAP / Kerberos, NTP, DHCP, logging / SIEM, monitoring, backup, patching / configuration management, web proxy, mail relay and jump hosts (`analysis/core_services.py`).
+- `GET /api/v1/core-services?level=endpoint|application&min_clients=3&min_share=0.1&source=` -> `{level, items, roles}`. A node is detected for a role when at least `max(min_clients, ceil(min_share * internal hosts))` distinct internal client hosts reach it on one of the role's fan-in ports (e.g. `udp/53`, `tcp/389`, `udp/123`, `udp/514`), or it reaches that many hosts on the role's fan-out ports (jump hosts on `tcp/22`, `tcp/3389`, `tcp/5985`; monitoring on `tcp/10050`, `tcp/9100`, `udp/161`; backup agents). Other services with a fan-in of at least 25% of the hosts are listed as `shared` suggestions and never applied automatically.
+  Item: `{node, label, application, ips, endpoint_count, zone, environment, role, role_label, direction (in | out), services, clients, share, source (detected | confirmed | generic), override, applied}`. `roles`: `[{role, label, in: ["udp/53"], out: [...]}]`.
+- `PUT /api/v1/core-services` `{"ips": [...], "role": "dns"}` sets the endpoint label `core_service`: a role confirms (applied even when not detected), `"none"` rejects a detection, `null` clears the mark. -> `{updated, matched, missing, role}`. At application level an application carries the mark when at least half of its endpoints do.
+
 ### Segmentation policies
 - `GET|POST /api/v1/policies`, `GET|PATCH|DELETE /api/v1/policies/{id}`; Policy = `{id, name, kind, params, enabled, description}`. Kinds and params are documented on `models.SegmentationPolicy`. POST validates `kind` and `params`.
-  Kinds: `zone_isolation {"zones": [...]}` ([] = all), `separate`/`together {"applications": [a, b, ...]}`, `max_hosts {"max_hosts": n}`, `deny_flow {"src_zone", "dst_zone"}`, `isolate_application {"application"}`, `environment_isolation {"environments": [...]}` ([] = all).
+  Kinds: `zone_isolation {"zones": [...]}` ([] = all), `separate`/`together {"applications": [a, b, ...]}`, `max_hosts {"max_hosts": n}`, `deny_flow {"src_zone", "dst_zone"}`, `isolate_application {"application"}`, `environment_isolation {"environments": [...]}` ([] = all), `boundary` (below).
+  `boundary {"src": {labels}, "dst": {labels}, "across": "env", "services": ["tcp/445", "udp/137-139"], "bidirectional": true}`: a **deny-first boundary** by [label](#labels). `src` / `dst` are label selectors (key -> value or list; `*` any value, `!x` not x; an empty side = anything internal that does not match the other side); `across` limits it to endpoints whose values of that label differ (both known); `services` = `proto/port`, `proto/lo-hi` or `proto` (empty = all traffic); `bidirectional` (default true) also covers dst -> src. Examples: `{"across": "env", "services": ["tcp/445", "tcp/3389", "tcp/5985-5986"]}` (no SMB / RDP / WinRM between environments), `{"src": {"env": "prod"}, "dst": {"env": ["dev", "test"]}}` (prod never talks to dev or test). The optimizer (and re-subnet plans) honour it three ways: endpoints on the two sides never share a subnet (traffic inside a subnet cannot be filtered; current subnets that mix them are baseline violations), covered observed traffic gets no allow rule and is reported as a `boundary` violation, and the rulebase starts with explicit deny rules (`deny_<src>_to_<dst>_<proto>_<port>`) between the affected subnets, before every allow rule (so broad core service rules cannot open them). `metrics.boundary_deny_rule_count` counts them. `GET /api/v1/policies/boundary-presets` lists ready-made boundaries.
   `environment_isolation`: subnets never mix environments — nodes of each listed environment only share subnets with the same environment (nodes with other/unknown environments stay together, apart from every isolated one). The optimizer partition key becomes (environment-if-isolated, zone-if-isolated) and subnet names get the environment as prefix, e.g. `prod-dmz-web`. Graph nodes provide the (effective) environment.
 
 ### Recommendations (subnet optimizer + AI)
@@ -168,8 +193,9 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
   ```json
   {"name": "proposal 1", "base_cidr": "10.0.0.0/16", "level": "application",
    "max_hosts_per_subnet": 250, "min_prefix": 28, "headroom": 0.5,
-   "use_ai": true, "include_deny": false, "min_connections": 0, "ai_model": null}
+   "use_ai": true, "include_deny": false, "min_connections": 0, "ai_model": null, "core_services": "auto"}
   ```
+  `core_services`: `auto` (default; detected and confirmed [core services](#core-services)), `confirmed` (only endpoints labelled `core_service=<role>`) or `off`. Core service units only share subnets with other core services (named `<zone>-core-<role>` or `<zone>-core-services`), their traffic is not used for grouping, and their well-known ports get one broad-but-explicit rule from (fan-in) or to (fan-out) the pseudo subnet `internal` (CIDR = `base_cidr`) instead of one rule per subnet. A `deny_flow` policy that names the core service's zone keeps per-subnet rules. Subnets get `core_services: [roles]`; the result lists every candidate in `core_services` and `metrics` adds `core_service_count` and `core_service_connections`.
   `ai_model` (optional) overrides `LOHKAUS_AI_MODEL` for this run. The AI provider, base URL and API key are server-side configuration only.
   -> Recommendation (201) `{id, name, status, params, result, error, created_at, approved_by, approved_at}` (approval: see [Recommendation approval](#recommendation-approval)). Result:
   ```json
@@ -190,7 +216,7 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
   `ai.provider` is `anthropic` or `openai` (OpenAI-compatible endpoint); `provider`/`model` are null when AI was not requested or is disabled. When `used` is false, `error` says why (missing credentials or model, unreachable endpoint, unparseable answer, ...) and the deterministic result is returned. For `openai`, `changes` may start with notes such as `endpoint does not support response_format 'schema'; fell back to 'json_object'`.
   Subnet `environment` = dominant environment of its members (null if unknown); `environments` is added when a subnet holds several. `notes` may report applications whose endpoints span isolated environments (use `level=endpoint` to separate them).
 - `GET /api/v1/recommendations` (list, without full result: `{id, name, status, created_at, metrics}`), `GET /api/v1/recommendations/{id}`, `DELETE /api/v1/recommendations/{id}`
-- `GET /api/v1/recommendations/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|aerleon[&aerleon_targets=cisco,juniper]` -> rules in that syntax (text/plain except json/csv). `aerleon` returns a zip with an [Aerleon](INTEGRATIONS.md#aerleon-policy-export) policy (`policies/`, `def/`) for `aclgen`; `aerleon_targets` picks the header targets (default `cisco,juniper,arista`, unknown targets -> 422).
+- `GET /api/v1/recommendations/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|labels|aerleon[&aerleon_targets=cisco,juniper]` -> rules in that syntax (text/plain except json/csv). `aerleon` returns a zip with an [Aerleon](INTEGRATIONS.md#aerleon-policy-export) policy (`policies/`, `def/`) for `aclgen`; `aerleon_targets` picks the header targets (default `cisco,juniper,arista`, unknown targets -> 422).
 
 ### Migration plan
 Phased plan from the current addresses to a recommendation's subnets. It is stored in the recommendation's `result.migration_plan`, and generating a new plan replaces it. The planner rebuilds the flow graph with the recommendation's parameters and uses the currently enabled policies.
@@ -261,7 +287,7 @@ Endpoints:
 - `GET /api/v1/plans/{id}`, `PUT /api/v1/plans/{id}` (any subset of the plan fields), `DELETE /api/v1/plans/{id}` (admin)
 - `GET /api/v1/plans/{id}/compare[?recommendation_id=]` (defaults to the plan's `recommendation_id`)
 - `POST /api/v1/plans/compare` `{"plan": {...plan fields}, "recommendation_id"}` - same result for an unsaved plan (live preview; viewer role, not audited)
-- `GET /api/v1/plans/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|aerleon[&aerleon_targets=]` - allow rules the plan needs (deny_flow traffic gets none) + default deny
+- `GET /api/v1/plans/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|labels|aerleon[&aerleon_targets=]` - allow rules the plan needs (deny_flow traffic gets none) + default deny
 
 Compare result:
 ```json
@@ -344,6 +370,17 @@ Import load balancer configurations to see through them: clients talk to a VIP a
   * `unmatched[]`: traffic to VIP addresses on ports no virtual server listens on; `suggestions[]`: VIPs that serve one application (`suggested_app`), shared VIPs and SNAT addresses; `summary`.
 - `GET /api/v1/loadbalancers/{id}/dns.csv` (`fqdn,origin,vip,ports,protocol,paths,frontend,chain,pool,members,snat,enabled`), `GET /api/v1/loadbalancers/{id}/rules.csv` (`leg,frontends,pool,sources,source_apps,destinations,destination_apps,protocol,ports,connections,observed`).
 - `POST /api/v1/loadbalancers/{id}/apply` `{"dns_records": true, "tag_endpoints": true, "assign_vips": false, "overwrite": false}` -> `{"dns_records", "endpoints_tagged", "vips_assigned", "hostnames_set"}`. Idempotent. `dns_records`: concrete names -> VIP (and FQDN pool members -> IP) as DNS evidence with origin `loadbalancer`, so the egress view and DNS lookups know them; `tag_endpoints`: `tags.lb` = `{"role": "vip"|"snat"|"member", ...}` on existing endpoints and the first name as hostname of VIPs without one; `assign_vips`: VIPs that serve exactly one application are assigned to it (only unassigned ones unless `overwrite`), so the subnet recommendation keeps them with their application.
+
+### Risk scoring
+Ransomware-risky ports crossing borders, host risk scores, imported vulnerability scans and blast radius (`analysis/risk.py`, `analysis/vuln_import.py`). Risky ports: SMB `tcp/445`, RDP `tcp|udp/3389`, WinRM `tcp/5985-5986`, Telnet `tcp/23`, MS RPC `tcp/135`, NetBIOS `tcp/139`, `udp/137-138`, VNC `tcp/5900`, SSH `tcp/22`, FTP `tcp/21` (each with a weight).
+- `GET /api/v1/risk?source=&limit=500` -> `{summary, crossings, hosts, ports}` from the endpoint-level graph of allowed flows.
+  `crossings`: observed allowed flows on risky ports that cross an `environment`, `zone` or (current) `subnet` border, or come from outside (`external`), `{score, service, protocol, port, src, src_label, src_application, src_zone, src_environment, dst, ..., crossings, connections, dst_max_cvss}`, highest score first. Score = port weight × border factor (external 2, environment 1.6, zone 1.3, subnet 1) × (1 + log10(1 + connections) / 3) × (1 + destination max CVSS / 10).
+  `hosts`: `{ip, label, application, zone, environment, score (0-100), parts: {vulnerabilities, lateral_exposure, internet_exposure}, max_cvss, critical, high, cves, risky_sources, internet_sources, risky_services}`. Vulnerabilities = 40 × max CVSS / 10 (+5 with a critical finding), lateral exposure = 30 × min(1, distinct hosts reaching it on risky ports across a border / 10), internet exposure = 20 when a risky port is reached from outside, +5 when an exposed host has CVSS ≥ 7.
+  `summary`: `{risky_crossings, risky_connections, from_internet, across_environments, across_zones, hosts_scored, hosts_high_risk (score >= 60), vulnerable_hosts, by_service}`.
+- `GET /api/v1/risk/crossings.csv` - the crossings as CSV.
+- `POST /api/v1/risk/vulns/import?format=auto|tenable|qualys|generic&name=` (multipart `file` or raw body) -> 201 scan `{id, name, format, filename, finding_count, host_count, warnings, created_by, created_at}`. Tenable / Nessus CSV (`Plugin ID, CVE, CVSS v3.0 Base Score, Risk, Host / IP Address, Protocol, Port, Name`), Qualys CSV reports (preamble skipped; `IP, DNS, QID, Title, Severity 1-5, Port, Protocol, CVE ID, CVSS3.1 Base`) or a generic CSV / JSON / NDJSON (`ip, hostname, cve, cvss, severity, port, protocol, title`). Informational findings are dropped. `GET /api/v1/risk/vulns` lists scans, `GET /api/v1/risk/vulns/hosts` summarises all of them per host (`{ip, max_cvss, critical, high, medium, low, count, cves, cve_urls}`), `DELETE /api/v1/risk/vulns/{id}` (admin).
+- `GET /api/v1/risk/blast-radius?ip=&recommendation_id=` -> `{ip, current, target, lateral_reduction, recommendation}`; `current` / `target` = `{subnet, direct_hosts, direct_subnets, risky_hosts, lateral_hosts, lateral_subnets}`. Today's reach: the host's current subnet (not filtered inside) plus every destination observed from any host of that subnet; target: its target subnet plus what the recommendation's rules let that subnet reach (deny rules first, internet rules ignored). `lateral_*` follows risky ports (or any-port rules) from subnet to subnet. 404 when the IP is not an internal endpoint seen in flows.
+- Recommendation results include `risk`: `{current_risky_crossings, current_risky_connections, target_risky_rules, target_risky_connections, current_mean_reach: {direct_hosts, lateral_hosts}, target_mean_reach}`.
 
 ### Internet exposure
 What the internet sees on the public addresses, and which load balancer rule answers (code: `lohkaus/analysis/exposure_import.py`, `lohkaus/analysis/exposure.py`). Three kinds of data are combined with the imported load balancer configurations and NAT entries.

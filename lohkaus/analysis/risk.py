@@ -1,0 +1,341 @@
+"""Risk scoring (pure, no DB access).
+
+* **Risky crossings**: observed allowed traffic on ports ransomware and attackers use to move laterally
+  (SMB, RDP, WinRM, SSH, Telnet, RPC, NetBIOS, VNC, FTP) that crosses an environment, zone or subnet
+  border, or comes from outside. Each gets a score from the port's weight, the border it crosses, its
+  volume and the destination's known vulnerabilities.
+* **Host scores** (0-100): vulnerabilities (highest CVSS, critical / high count, from an imported Tenable /
+  Qualys scan), lateral exposure (distinct hosts reaching it on risky ports across a border) and internet
+  exposure (risky ports reached from outside).
+* **Blast radius**: what a compromised host could reach, today vs. under a recommendation's target rules,
+  directly and by hopping on risky ports (lateral movement). Today's reach is estimated from the current
+  subnets (traffic inside a subnet is not filtered) plus every destination observed from any host of the
+  same subnet (firewall rules are mostly subnet-based); the target reach follows the target subnets and
+  the recommendation's allow rules (deny rules first).
+
+Inputs are an endpoint-level flow graph (``GET /api/v1/graph?level=endpoint``) and normalised vulnerability
+findings ``[{ip, cve, cvss, severity, port, protocol, title}]`` (see ``analysis/vuln_import.py``).
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import math
+from collections import defaultdict
+from typing import Any, Iterable
+
+# (protocol, port) -> (name, weight 1-10)
+RISKY_PORTS: dict[tuple[str, int], tuple[str, int]] = {
+    ("tcp", 445): ("SMB", 10),
+    ("tcp", 3389): ("RDP", 10),
+    ("udp", 3389): ("RDP", 8),
+    ("tcp", 5985): ("WinRM", 9),
+    ("tcp", 5986): ("WinRM (TLS)", 8),
+    ("tcp", 23): ("Telnet", 9),
+    ("tcp", 135): ("MS RPC", 8),
+    ("tcp", 139): ("NetBIOS session", 8),
+    ("udp", 137): ("NetBIOS name", 6),
+    ("udp", 138): ("NetBIOS datagram", 6),
+    ("tcp", 5900): ("VNC", 8),
+    ("tcp", 22): ("SSH", 6),
+    ("tcp", 21): ("FTP", 5),
+}
+CROSSING_FACTOR = {"external": 2.0, "environment": 1.6, "zone": 1.3, "subnet": 1.0}
+SEVERITY_CVSS = {"critical": 9.5, "high": 7.5, "medium": 5.0, "low": 2.5, "info": 0.0}
+MAX_ROWS = 1000
+
+
+def risky(proto: Any, port: Any) -> tuple[str, int] | None:
+    try:
+        p = int(port)
+    except (TypeError, ValueError):
+        return None
+    return RISKY_PORTS.get((str(proto or "").lower(), p))
+
+
+def vuln_summary(findings: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """ip -> {max_cvss, critical, high, medium, low, cves (top 10), count}."""
+    out: dict[str, dict[str, Any]] = {}
+    for f in findings:
+        ip = f.get("ip")
+        if not ip:
+            continue
+        s = out.setdefault(ip, {"max_cvss": 0.0, "critical": 0, "high": 0, "medium": 0, "low": 0, "count": 0,
+                                "cves": []})
+        cvss = float(f.get("cvss") or SEVERITY_CVSS.get(str(f.get("severity") or ""), 0.0))
+        s["max_cvss"] = max(s["max_cvss"], cvss)
+        sev = str(f.get("severity") or "")
+        if sev in ("critical", "high", "medium", "low"):
+            s[sev] += 1
+        s["count"] += 1
+        if f.get("cve") and f["cve"] not in s["cves"] and len(s["cves"]) < 10:
+            s["cves"].append(f["cve"])
+    return out
+
+
+def _node_ip(n: dict) -> str | None:
+    """The node's address when it is one host (endpoint level), else None."""
+    if n.get("ip"):
+        return str(n["ip"])
+    ips = n.get("ips") or []
+    return str(ips[0]) if len(ips) == 1 else None
+
+
+def _node_ips(n: dict) -> list[str]:
+    return [str(x) for x in (n.get("ips") or ([n["ip"]] if n.get("ip") else []))]
+
+
+def risky_crossings(graph: dict[str, Any], vulns: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Observed allowed traffic on risky ports that crosses a border, highest score first."""
+    vulns = vulns or {}
+    nodes = {str(n["id"]): n for n in graph.get("nodes", [])}
+    rows = []
+    for e in graph.get("edges", []):
+        s, t = nodes.get(str(e["source"])), nodes.get(str(e["target"]))
+        if s is None or t is None or e["source"] == e["target"] or t.get("type") == "external":
+            continue
+        actions = e.get("actions")
+        if actions and "allow" not in actions:
+            continue
+        external = s.get("type") == "external"
+        crossings = []
+        if external:
+            crossings.append("external")
+        else:
+            if s.get("environment") and t.get("environment") and s["environment"] != t["environment"]:
+                crossings.append("environment")
+            if s.get("zone") and t.get("zone") and s["zone"] != t["zone"]:
+                crossings.append("zone")
+            if s.get("subnet") != t.get("subnet") or not s.get("subnet"):
+                crossings.append("subnet")
+        if not crossings:
+            continue
+        for sv in e.get("services") or []:
+            r = risky(sv.get("protocol"), sv.get("port"))
+            if r is None:
+                continue
+            name, weight = r
+            conns = int(sv.get("connections") or 0)
+            dst_ip = _node_ip(t)
+            v = vulns.get(dst_ip or "", {})
+            factor = max(CROSSING_FACTOR[c] for c in crossings)
+            score = weight * factor * (1 + math.log10(1 + conns) / 3) * (1 + float(v.get("max_cvss") or 0) / 10)
+            rows.append({
+                "src": _node_ip(s) or s.get("label"), "src_label": s.get("label"), "src_application": s.get("application"),
+                "src_zone": s.get("zone"), "src_environment": s.get("environment"),
+                "dst": dst_ip or t.get("label"), "dst_label": t.get("label"), "dst_application": t.get("application"),
+                "dst_zone": t.get("zone"), "dst_environment": t.get("environment"),
+                "protocol": str(sv.get("protocol")).lower(), "port": int(sv.get("port")), "service": name,
+                "crossings": crossings, "connections": conns,
+                "dst_max_cvss": v.get("max_cvss") or None,
+                "score": round(score, 1),
+            })
+    rows.sort(key=lambda r: (-r["score"], -r["connections"], str(r["src"]), str(r["dst"])))
+    return rows
+
+
+def host_scores(graph: dict[str, Any], vulns: dict[str, dict[str, Any]] | None = None,
+                crossings: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Risk score per internal host (0-100) with the parts it is made of, highest first."""
+    vulns = vulns or {}
+    crossings = risky_crossings(graph, vulns) if crossings is None else crossings
+    lateral: dict[str, set] = defaultdict(set)
+    internet: dict[str, set] = defaultdict(set)
+    services: dict[str, set] = defaultdict(set)
+    for c in crossings:
+        (internet if "external" in c["crossings"] else lateral)[c["dst"]].add(c["src"])
+        services[c["dst"]].add(c["service"])
+    out = []
+    for n in graph.get("nodes", []):
+        if n.get("type") in ("external", "group"):
+            continue
+        ip = _node_ip(n)
+        if not ip:
+            continue
+        v = vulns.get(ip, {})
+        cvss = float(v.get("max_cvss") or 0)
+        n_lat, n_int = len(lateral.get(ip, ())), len(internet.get(ip, ()))
+        parts = {
+            "vulnerabilities": round(40 * cvss / 10 + (5 if v.get("critical") else 0), 1),
+            "lateral_exposure": round(30 * min(1.0, n_lat / 10), 1),
+            "internet_exposure": 20.0 if n_int else 0.0,
+        }
+        score = min(100.0, sum(parts.values()) + (5 if n_lat and cvss >= 7 else 0))
+        if score <= 0:
+            continue
+        out.append({
+            "ip": ip, "label": n.get("label"), "application": n.get("application"), "zone": n.get("zone"),
+            "environment": n.get("environment"), "score": round(score, 1), "parts": parts,
+            "max_cvss": cvss or None, "critical": v.get("critical", 0), "high": v.get("high", 0),
+            "cves": v.get("cves", []), "risky_sources": n_lat, "internet_sources": n_int,
+            "risky_services": sorted(services.get(ip, ())),
+        })
+    out.sort(key=lambda h: (-h["score"], h["ip"]))
+    return out
+
+
+# --------------------------------------------------------------------------- blast radius
+def _risky_or_any(proto: Any, port: Any) -> bool:
+    return port is None or str(proto or "any").lower() == "any" or risky(proto, port) is not None
+
+
+class Reach:
+    """Subnet-level reachability: members per subnet, and which subnets each subnet reaches (all / risky)."""
+
+    def __init__(self) -> None:
+        self.members: dict[str, set[str]] = defaultdict(set)
+        self.subnet_of: dict[str, str] = {}
+        self.edges: dict[str, set[str]] = defaultdict(set)
+        self.risky_edges: dict[str, set[str]] = defaultdict(set)
+
+    def add_host(self, ip: str, subnet: str) -> None:
+        self.subnet_of[ip] = subnet
+        self.members[subnet].add(ip)
+
+    def add_edge(self, a: str, b: str, risky_: bool) -> None:
+        if a == b:
+            return
+        self.edges[a].add(b)
+        if risky_:
+            self.risky_edges[a].add(b)
+
+    def describe(self, ip: str) -> dict[str, Any]:
+        sn = self.subnet_of.get(ip)
+        if sn is None:
+            return {"subnet": None, "direct_hosts": 0, "direct_subnets": 0, "risky_hosts": 0, "lateral_hosts": 0,
+                    "lateral_subnets": 0}
+        hosts = lambda subnets: len(set().union(*(self.members[s] for s in subnets)) - {ip}) if subnets else 0  # noqa: E731
+        direct = {sn} | self.edges[sn]
+        risky_direct = {sn} | self.risky_edges[sn]
+        seen, queue = {sn}, [sn]
+        while queue:
+            cur = queue.pop()
+            for nxt in self.risky_edges[cur]:
+                if nxt not in seen:
+                    seen.add(nxt)
+                    queue.append(nxt)
+        return {"subnet": sn, "direct_hosts": hosts(direct), "direct_subnets": len(direct) - 1,
+                "risky_hosts": hosts(risky_direct), "lateral_hosts": hosts(seen), "lateral_subnets": len(seen) - 1}
+
+
+def current_reach(graph: dict[str, Any]) -> Reach:
+    """Today: current subnets; a subnet reaches every destination observed from any of its hosts."""
+    nodes = {str(n["id"]): n for n in graph.get("nodes", []) if n.get("type") not in ("external", "group")}
+    r = Reach()
+    first: dict[str, str] = {}
+    for nid, n in nodes.items():
+        for ip in _node_ips(n):
+            r.add_host(ip, n.get("subnet") or f"node:{nid}")
+            first.setdefault(nid, ip)
+    for e in graph.get("edges", []):
+        s, t = nodes.get(str(e["source"])), nodes.get(str(e["target"]))
+        if s is None or t is None:
+            continue
+        actions = e.get("actions")
+        if actions and "allow" not in actions:
+            continue
+        a, b = r.subnet_of.get(first.get(str(e["source"]), "")), r.subnet_of.get(first.get(str(e["target"]), ""))
+        if a and b:
+            svcs = e.get("services") or [{"protocol": "any", "port": None}]
+            r.add_edge(a, b, any(_risky_or_any(sv.get("protocol"), sv.get("port")) for sv in svcs))
+    return r
+
+
+def _cidr_contains(cidr: str | None, net: ipaddress._BaseNetwork) -> bool:
+    if not cidr or cidr == "any":
+        return cidr == "any"
+    try:
+        outer = ipaddress.ip_network(cidr, strict=False)
+    except ValueError:
+        return False
+    return net.version == outer.version and net.subnet_of(outer)
+
+
+def target_reach(result: dict[str, Any]) -> Reach:
+    """Under a recommendation: target subnets and their allow rules (deny rules first, first match wins)."""
+    r = Reach()
+    subnets = result.get("subnets") or []
+    nets = {}
+    for s in subnets:
+        for ip in s.get("endpoints") or []:
+            r.add_host(str(ip), s["name"])
+        try:
+            nets[s["name"]] = ipaddress.ip_network(s["cidr"], strict=False)
+        except (KeyError, TypeError, ValueError):
+            continue
+    names = [s["name"] for s in subnets if s["name"] in nets]
+    rules = result.get("firewall_rules") or []
+    # per (src subnet, dst subnet): denied services, then allowed services
+    for a in names:
+        for b in names:
+            if a == b:
+                continue
+            denied_all = False
+            denied: list[tuple] = []
+            allowed_any = allowed_risky = False
+            for rule in rules:
+                if "external" in (rule.get("src_subnet"), rule.get("dst_subnet")):
+                    continue  # internet traffic, not lateral movement
+                if not (_cidr_contains(rule.get("src_cidr"), nets[a]) and _cidr_contains(rule.get("dst_cidr"), nets[b])):
+                    continue
+                svc = (str(rule.get("protocol") or "any"), rule.get("port"), rule.get("port_end"))
+                if rule.get("action") == "deny":
+                    if rule.get("name") == "default-deny":
+                        break
+                    if svc[1] is None:
+                        denied_all = True
+                        break
+                    denied.append(svc)
+                    continue
+                if svc in denied:
+                    continue
+                allowed_any = True
+                if _risky_or_any(svc[0], svc[1]) or (svc[2] is not None and any(
+                        pp == svc[0] and int(svc[1]) <= port <= int(svc[2]) for pp, port in RISKY_PORTS)):
+                    allowed_risky = True
+            if allowed_any and not denied_all:
+                r.add_edge(a, b, allowed_risky)
+    return r
+
+
+def blast_radius(ip: str, graph: dict[str, Any], result: dict[str, Any] | None = None) -> dict[str, Any]:
+    cur = current_reach(graph).describe(ip)
+    out: dict[str, Any] = {"ip": ip, "current": cur, "target": None}
+    if result:
+        tgt = target_reach(result).describe(ip)
+        out["target"] = tgt
+        if cur["lateral_hosts"]:
+            out["lateral_reduction"] = round(1 - tgt["lateral_hosts"] / cur["lateral_hosts"], 4)
+    return out
+
+
+def mean_reach(reach: Reach) -> dict[str, float]:
+    """Average direct and lateral (risky multi-hop) reach over all hosts."""
+    if not reach.subnet_of:
+        return {"direct_hosts": 0.0, "lateral_hosts": 0.0}
+    per_subnet = {}
+    tot_d = tot_l = 0.0
+    for ip, sn in reach.subnet_of.items():
+        if sn not in per_subnet:
+            per_subnet[sn] = reach.describe(ip)
+        d = per_subnet[sn]
+        tot_d += d["direct_hosts"]
+        tot_l += d["lateral_hosts"]
+    n = len(reach.subnet_of)
+    return {"direct_hosts": round(tot_d / n, 1), "lateral_hosts": round(tot_l / n, 1)}
+
+
+def recommendation_risk(graph: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """Risk metrics of a recommendation vs today: risky crossings left open and mean blast radius."""
+    crossings = risky_crossings(graph)
+    tgt = target_reach(result)
+    rules = [r for r in result.get("firewall_rules") or [] if r.get("action") == "allow"]
+    open_risky = [r for r in rules if r.get("port") is not None and risky(r.get("protocol"), r.get("port"))]
+    return {
+        "current_risky_crossings": len(crossings),
+        "current_risky_connections": sum(c["connections"] for c in crossings),
+        "target_risky_rules": len(open_risky),
+        "target_risky_connections": sum(int(r.get("connections") or 0) for r in open_risky),
+        "current_mean_reach": mean_reach(current_reach(graph)),
+        "target_mean_reach": mean_reach(tgt),
+    }

@@ -2,7 +2,7 @@
 import { api, getApplications, invalidate } from '../api.js';
 import { html, setHTML, fmtNum, fmtDate, loading, emptyState, toast, toastError, openModal, confirmDialog, formData, debounce, tagList, parseTags } from '../util.js';
 
-const TABS = [['applications', 'Applications'], ['endpoints', 'Endpoints'], ['mappings', 'CIDR mappings']];
+const TABS = [['applications', 'Applications'], ['endpoints', 'Endpoints'], ['mappings', 'CIDR mappings'], ['labels', 'Labels'], ['core', 'Core services']];
 const CRITICALITY = ['', 'low', 'medium', 'high', 'critical'];
 let root = null;
 let tab = 'applications';
@@ -32,7 +32,7 @@ function switchTab(name) {
   const body = root.querySelector('#inv-body');
   body.onclick = null;
   setHTML(body, loading());
-  ({ applications: renderApps, endpoints: renderEndpoints, mappings: renderMappings })[tab](body);
+  ({ applications: renderApps, endpoints: renderEndpoints, mappings: renderMappings, labels: renderLabels, core: renderCore })[tab](body);
 }
 
 const appOptions = (apps, selected, emptyLabel = '— none —') => html`<option value="">${emptyLabel}</option>${apps.map((a) => html`<option value="${a.id}" ${String(a.id) === String(selected) ? 'selected' : ''}>${a.name}</option>`)}`;
@@ -100,7 +100,9 @@ function appForm(app, zones) {
 }
 
 /* ---------------- Endpoints ---------------- */
-const epFilter = { q: '', unmapped: false, application: '', environment: '', zone: '', offset: 0 };
+const epFilter = { q: '', unmapped: false, application: '', environment: '', zone: '', label: '', offset: 0 };
+const BUILTIN_LABELS = ['app', 'env', 'zone', 'type'];
+const customLabels = (labels) => Object.entries(labels || {}).filter(([k]) => !BUILTIN_LABELS.includes(k));
 const EP_PAGE = 50;
 
 const SERVER_TYPES = ['web', 'app', 'db', 'lb', 'cache', 'middleware', 'vm', 'k8s-node', 'bastion', 'infra', 'workstation'];
@@ -133,6 +135,7 @@ async function renderEndpoints(body) {
         <label class="field">Application<select id="ep-app"><option value="">all</option>${apps.map((a) => html`<option ${a.name === epFilter.application ? 'selected' : ''}>${a.name}</option>`)}</select></label>
         <label class="field">Environment<select id="ep-env"><option value="">all</option>${opt(envs, epFilter.environment)}</select></label>
         <label class="field">Zone<select id="ep-zone"><option value="">all</option>${opt(zones, epFilter.zone)}</select></label>
+        <label class="field">Label<input type="search" id="ep-label" placeholder="role=web" value="${epFilter.label}" style="width:130px"></label>
         <label class="check" style="padding-bottom:6px"><input type="checkbox" id="ep-unmapped" ${epFilter.unmapped ? 'checked' : ''}> Unmapped only</label>
       </div>
       <div id="ep-table">${loading()}</div>
@@ -144,6 +147,7 @@ async function renderEndpoints(body) {
   body.querySelector('#ep-env').onchange = (e) => { epFilter.environment = e.target.value; epFilter.offset = 0; reload(); };
   body.querySelector('#ep-zone').onchange = (e) => { epFilter.zone = e.target.value; epFilter.offset = 0; reload(); };
   body.querySelector('#ep-q').oninput = debounce((e) => { epFilter.q = e.target.value.trim(); epFilter.offset = 0; reload(); }, 300);
+  body.querySelector('#ep-label').oninput = debounce((e) => { epFilter.label = e.target.value.trim(); epFilter.offset = 0; reload(); }, 400);
   body.querySelector('#ep-app').onchange = (e) => { epFilter.application = e.target.value; epFilter.offset = 0; reload(); };
   body.querySelector('#ep-unmapped').onchange = (e) => { epFilter.unmapped = e.target.checked; epFilter.offset = 0; reload(); };
   body.querySelector('#bulk').onsubmit = async (e) => {
@@ -170,13 +174,13 @@ async function loadEndpoints(body, apps) {
   setHTML(box, loading());
   try {
     const res = await api.get('/endpoints', { q: epFilter.q, application: epFilter.application, unmapped: epFilter.unmapped ? 'true' : '',
-      environment: epFilter.environment, zone: epFilter.zone, limit: EP_PAGE, offset: epFilter.offset });
+      environment: epFilter.environment, zone: epFilter.zone, label: epFilter.label.includes('=') ? epFilter.label : '', limit: EP_PAGE, offset: epFilter.offset });
     const items = res.items || [];
     const total = res.total || 0;
     if (!items.length) { setHTML(box, emptyState('No endpoints', epFilter.q || epFilter.unmapped || epFilter.application || epFilter.environment || epFilter.zone ? 'Nothing matches the filters.' : 'Endpoints appear when flows or a server list are imported.')); return; }
     // value set on the endpoint itself vs inherited from its application
     const eff = (own, effective) => (own ? html`${own}` : effective ? html`<span class="faint" title="inherited from the application">${effective}</span>` : html`<span class="faint">–</span>`);
-    setHTML(box, html`<div class="table-wrap"><table class="tbl" id="ep-tbl"><thead><tr><th>IP</th><th>Hostname</th><th>Type</th><th>Environment</th><th>Zone</th><th>Application</th><th>Current subnet</th><th></th></tr></thead>
+    setHTML(box, html`<div class="table-wrap"><table class="tbl" id="ep-tbl"><thead><tr><th>IP</th><th>Hostname</th><th>Type</th><th>Environment</th><th>Zone</th><th>Application</th><th>Labels</th><th>Current subnet</th><th></th></tr></thead>
       <tbody>${items.map((ep) => html`<tr>
         <td class="mono nowrap" title="last seen ${fmtDate(ep.last_seen)}">${ep.ip}${ep.external ? html` <span class="badge">external</span>` : ''}</td>
         <td class="nowrap">${ep.hostname || ''}</td>
@@ -184,6 +188,7 @@ async function loadEndpoints(body, apps) {
         <td class="ep-env">${eff(ep.environment, ep.effective_environment)}</td>
         <td class="ep-zone">${ep.zone || ep.effective_zone ? html`<span class="badge accent">${eff(ep.zone, ep.effective_zone)}</span>` : html`<span class="faint">–</span>`}</td>
         <td><select data-ep="${ep.id}" style="max-width:200px">${appOptions(apps, ep.application_id, '— unmapped —')}</select></td>
+        <td><div class="chips">${customLabels(ep.labels).slice(0, 4).map(([k, v]) => html`<span class="badge" title="${k}=${v}">${k}=${v}</span>`)}</div></td>
         <td class="mono small">${ep.current_subnet || ''}</td>
         <td class="right"><button class="btn small" data-ep-edit="${ep.id}">Edit</button></td></tr>`)}</tbody></table></div>
       <div class="pager"><span>${fmtNum(epFilter.offset + 1)}–${fmtNum(epFilter.offset + items.length)} of ${fmtNum(total)}</span><span class="spacer"></span>
@@ -278,4 +283,169 @@ async function renderMappings(body) {
       try { await api.del(`/mappings/${b.dataset.del}`); toast('Mapping deleted', 'success'); renderMappings(body); } catch (err) { toastError(err); }
     };
   });
+}
+
+/* ---------------- Core services ---------------- */
+const CORE_SOURCE = {
+  detected: ['accent', 'detected'], confirmed: ['good', 'confirmed'], generic: ['', 'suggestion'],
+};
+
+async function renderCore(body) {
+  let res;
+  try { res = await api.get('/core-services'); } catch (e) { setHTML(body, emptyState('Could not load core services', e.message)); toastError(e); return; }
+  const items = res.items || [];
+  const roles = res.roles || [];
+  const roleOpts = (sel) => roles.map((r) => html`<option value="${r.role}" ${r.role === sel ? 'selected' : ''}>${r.label}</option>`);
+  setHTML(body, html`<div class="grid side">
+    <div class="card">
+      <h2>Mark a core service</h2>
+      <p class="small muted">Shared infrastructure that most systems talk to. The optimizer gives core services shared-services subnets and one broad-but-explicit rule per service (from every internal subnet), so they don't pull everything into one group.</p>
+      <form id="core-mark">
+        <label class="field">IP addresses<textarea name="ips" rows="3" placeholder="10.30.0.8, 10.30.0.9"></textarea></label>
+        <label class="field" style="margin-top:10px">Role<select name="role" required>${roleOpts('')}</select></label>
+        <div class="form-actions"><button class="btn primary" type="submit">Mark</button></div>
+      </form>
+      <h3 style="margin-top:16px">Well-known ports</h3>
+      <table class="tbl small"><tbody>${roles.map((r) => html`<tr><td>${r.label}</td><td class="mono">${[...r.in.map((x) => 'in ' + x), ...r.out.map((x) => 'out ' + x)].slice(0, 6).join(', ')}${r.in.length + r.out.length > 6 ? ' …' : ''}</td></tr>`)}</tbody></table>
+    </div>
+    <div class="card flush">
+      <div class="card-head" style="padding:12px 16px"><h2>${fmtNum(items.filter((i) => i.applied).length)} core services</h2>
+        <span class="muted small">detected from fan-in on well-known ports (≥ 3 client hosts and ≥ 10% of hosts); confirm or reject to override</span></div>
+      ${items.length ? html`<div class="table-wrap"><table class="tbl" id="core-table"><thead><tr><th>Host</th><th>Role</th><th>Status</th><th>Services</th><th class="num">Clients</th><th>Zone</th><th></th></tr></thead>
+        <tbody>${items.map((c, i) => {
+          const [cls, label] = c.override === 'none' ? ['bad', 'rejected'] : (CORE_SOURCE[c.source] || ['', c.source]);
+          return html`<tr class="${c.applied ? '' : 'faint'}">
+            <td class="nowrap"><b>${c.label}</b><div class="mono small muted">${(c.ips || []).slice(0, 3).join(', ')}</div></td>
+            <td>${c.role_label}${c.direction === 'out' ? html` <span class="faint small">(fan-out)</span>` : ''}</td>
+            <td><span class="badge ${cls}">${label}</span></td>
+            <td class="mono small">${(c.services || []).join(', ')}</td>
+            <td class="num" title="${fmtNum(Math.round((c.share || 0) * 100))}% of internal hosts">${fmtNum(c.clients)}</td>
+            <td>${c.zone ? html`<span class="badge accent">${c.zone}</span>` : ''}</td>
+            <td class="nowrap right">${c.source !== 'confirmed' && c.role !== 'shared' && c.override !== 'none' ? html`<button class="btn small" data-core-confirm="${i}">Confirm</button> ` : ''}${c.role === 'shared' ? html`<button class="btn small" data-core-pick="${i}">Mark…</button> ` : ''}${c.override !== 'none' && c.role !== 'shared' ? html`<button class="btn small" data-core-reject="${i}">Reject</button> ` : ''}${c.override ? html`<button class="btn small ghost" data-core-clear="${i}">Reset</button>` : ''}</td></tr>`;
+        })}</tbody></table></div>` : emptyState('No core services found', 'Import flows first. DNS, LDAP, NTP, syslog, monitoring and jump host traffic is recognised by its well-known ports.')}
+    </div></div>`);
+  const mark = async (ips, role) => {
+    try {
+      const r = await api.put('/core-services', { ips, role });
+      toast(`Updated ${fmtNum(r.updated)} endpoint(s)`, 'success');
+      renderCore(body);
+    } catch (err) { toastError(err); }
+  };
+  body.querySelector('#core-mark').onsubmit = (e) => {
+    e.preventDefault();
+    const d = formData(e.target);
+    const ips = (d.ips || '').split(/[\s,;]+/).filter(Boolean);
+    if (!ips.length) { toast('Enter at least one IP address', 'error'); return; }
+    mark(ips, d.role);
+  };
+  body.onclick = (e) => {
+    const b = e.target.closest('[data-core-confirm],[data-core-reject],[data-core-clear],[data-core-pick]');
+    if (!b) return;
+    const c = items[Number(b.dataset.coreConfirm ?? b.dataset.coreReject ?? b.dataset.coreClear ?? b.dataset.corePick)];
+    if (b.dataset.coreConfirm !== undefined) mark(c.ips, c.role);
+    else if (b.dataset.coreReject !== undefined) mark(c.ips, 'none');
+    else if (b.dataset.coreClear !== undefined) mark(c.ips, null);
+    else {
+      openModal(`Mark ${c.label} as core service`, html`<label class="field">Role<select name="role">${roleOpts('')}</select></label>`, {
+        onSubmit: (form) => mark(c.ips, form.elements.role.value),
+      });
+    }
+  };
+}
+
+/* ---------------- Labels ---------------- */
+let lastSuggestions = [];
+
+async function renderLabels(body) {
+  let res;
+  try { res = await api.get('/labels'); } catch (e) { setHTML(body, emptyState('Could not load labels', e.message)); toastError(e); return; }
+  const keys = res.keys || [];
+  setHTML(body, html`<div class="grid side">
+    <div class="stack">
+      <div class="card">
+        <h2>Set labels</h2>
+        <p class="small muted">Key/value labels such as <code>role=db</code>, <code>tier=frontend</code> or <code>location=hel</code>. <code>app</code>, <code>env</code>, <code>zone</code> and <code>type</code> are the built-in fields. Label-based firewall rules (Recommendations → export “Label-based policy”) and deny-first boundaries use them.</p>
+        <form id="lbl-set">
+          <label class="field">IP addresses<textarea name="ips" rows="3" placeholder="10.0.0.5, 10.0.0.6"></textarea></label>
+          <div class="form-grid" style="margin-top:8px"><label class="field">Key<input type="text" name="key" required placeholder="role" list="lbl-keys"></label>
+          <label class="field">Value<input type="text" name="value" placeholder="empty = remove"></label></div>
+          <div class="form-actions"><button class="btn primary" type="submit">Apply</button></div>
+        </form>
+        <datalist id="lbl-keys">${keys.map((k) => html`<option value="${k.key}">`)}</datalist>
+      </div>
+      <div class="card">
+        <h2>Import from CMDB</h2>
+        <p class="small muted">CSV, JSON or NDJSON export (ServiceNow <code>cmdb_ci_server</code> lists and Table API answers work as is). Rows match endpoints by IP, else by host name; every other column becomes a label.</p>
+        <form id="lbl-import"><input type="file" name="file" accept=".csv,.json,.ndjson,.jsonl,text/csv,application/json" required>
+          <div class="form-actions"><button class="btn" type="submit">Import</button></div></form>
+        <div id="lbl-import-result" class="small"></div>
+      </div>
+    </div>
+    <div class="stack">
+      <div class="card flush"><div class="card-head" style="padding:12px 16px"><h2>${fmtNum(keys.length)} label keys</h2><span class="muted small">on ${fmtNum(res.endpoint_count)} internal endpoints</span></div>
+        ${keys.length ? html`<div class="table-wrap" style="max-height:360px"><table class="tbl" id="lbl-table"><thead><tr><th>Key</th><th class="num">Endpoints</th><th>Values</th></tr></thead>
+          <tbody>${keys.map((k) => html`<tr><td class="nowrap"><b>${k.key}</b>${k.builtin ? html` <span class="badge">built-in</span>` : ''}</td><td class="num">${fmtNum(k.endpoints)}</td>
+            <td><div class="chips">${k.values.slice(0, 12).map((v) => html`<a class="badge" href="#/inventory/endpoints" data-lbl-filter="${k.key}=${v.value}" title="${fmtNum(v.count)} endpoints">${v.value} <span class="faint">${fmtNum(v.count)}</span></a>`)}${k.value_count > 12 ? html`<span class="faint small">+${k.value_count - 12} more</span>` : ''}</div></td></tr>`)}</tbody></table></div>`
+          : emptyState('No labels yet', 'Import a server list or a CMDB export, or accept suggestions below.')}
+      </div>
+      <div class="card flush">
+        <div class="card-head" style="padding:12px 16px"><h2>Suggestions</h2><span class="spacer"></span></div>
+        <form id="lbl-suggest" class="toolbar" style="padding:0 16px 12px">
+          <label class="field" style="flex:1">Host name pattern (optional)<input type="text" name="pattern" placeholder="(?P<location>[a-z]{3})-(?P<env>[a-z]+)-(?P<role>[a-z]+)\d*" style="width:100%"></label>
+          <label class="check"><input type="checkbox" name="naming" checked> names</label>
+          <label class="check"><input type="checkbox" name="traffic" checked> traffic</label>
+          <button class="btn" type="submit">Suggest</button>
+        </form>
+        <p class="small muted" style="padding:0 16px">Without a pattern, host name tokens are recognised (<code>prd</code> → <code>env=prod</code>, <code>web01</code> → <code>role=web</code>, <code>sql</code> → <code>role=db</code>…). Traffic: an endpoint without an application that talks mostly (≥ 80%) to one application gets <code>app</code>.</p>
+        <div id="lbl-sugg"></div>
+      </div>
+    </div></div>`);
+  body.onclick = (e) => {
+    const a = e.target.closest('[data-lbl-filter]');
+    if (a) { epFilter.label = a.dataset.lblFilter; epFilter.offset = 0; }
+  };
+  body.querySelector('#lbl-set').onsubmit = async (e) => {
+    e.preventDefault();
+    const d = formData(e.target);
+    const ips = (d.ips || '').split(/[\s,;]+/).filter(Boolean);
+    if (!ips.length) { toast('Enter at least one IP address', 'error'); return; }
+    const payload = d.value ? { ips, set: { [d.key]: d.value } } : { ips, remove: [d.key] };
+    try { const r = await api.put('/labels', payload); toast(`Updated ${fmtNum(r.updated)} of ${fmtNum(r.matched)} endpoints`, 'success'); invalidate('apps'); renderLabels(body); } catch (err) { toastError(err); }
+  };
+  body.querySelector('#lbl-import').onsubmit = async (e) => {
+    e.preventDefault();
+    const file = e.target.elements.file.files[0];
+    if (!file) { toast('Choose a file', 'error'); return; }
+    try {
+      const r = await api.upload('/labels/import', file);
+      toast(`Labels imported: ${fmtNum(r.matched)} endpoints matched`, 'success');
+      renderLabels(body).then(() => {
+        const box = body.querySelector('#lbl-import-result');
+        if (box) setHTML(box, html`<p>${fmtNum(r.rows)} rows · ${fmtNum(r.matched)} matched · ${fmtNum(r.updated)} updated · ${fmtNum(r.unmatched)} unmatched</p>${r.errors && r.errors.length ? html`<ul>${r.errors.slice(0, 5).map((x) => html`<li>${x}</li>`)}</ul>` : ''}`);
+      });
+    } catch (err) { toastError(err); }
+  };
+  body.querySelector('#lbl-suggest').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const sources = ['naming', 'traffic'].filter((k) => f.elements[k].checked);
+    const box = body.querySelector('#lbl-sugg');
+    setHTML(box, loading());
+    try {
+      const r = await api.post('/labels/suggest', { pattern: f.elements.pattern.value.trim() || null, sources });
+      lastSuggestions = r.items || [];
+      if (!lastSuggestions.length) { setHTML(box, emptyState('No suggestions', 'Everything already carries the labels the names and traffic suggest.')); return; }
+      setHTML(box, html`<div class="table-wrap" style="max-height:420px"><table class="tbl" id="lbl-sugg-table"><thead><tr><th><input type="checkbox" id="lbl-all" checked aria-label="Select all"></th><th>Endpoint</th><th>Suggested labels</th></tr></thead>
+        <tbody>${lastSuggestions.map((sg, i) => html`<tr><td><input type="checkbox" data-sg="${i}" checked aria-label="Select"></td>
+          <td class="nowrap"><span class="mono">${sg.ip}</span>${sg.hostname ? html`<div class="small muted">${sg.hostname}</div>` : ''}</td>
+          <td><div class="chips">${Object.entries(sg.labels).map(([k, v]) => html`<span class="badge ${sg.sources[k] === 'traffic' ? 'warn' : 'accent'}" title="from ${sg.sources[k]}${sg.current[k] ? `; now ${sg.current[k]}` : ''}">${k}=${v}</span>`)}</div></td></tr>`)}</tbody></table></div>
+        <div class="pager"><span>${fmtNum(r.total)} endpoints</span><span class="spacer"></span><button class="btn primary small" id="lbl-apply">Apply selected</button></div>`);
+      box.querySelector('#lbl-all').onchange = (ev) => box.querySelectorAll('[data-sg]').forEach((c) => { c.checked = ev.target.checked; });
+      box.querySelector('#lbl-apply').onclick = async () => {
+        const items = Array.from(box.querySelectorAll('[data-sg]:checked')).map((c) => lastSuggestions[Number(c.dataset.sg)]).map((sg) => ({ ip: sg.ip, labels: sg.labels }));
+        if (!items.length) { toast('Nothing selected', 'error'); return; }
+        try { const res2 = await api.post('/labels/apply', { items }); toast(`Labelled ${fmtNum(res2.updated)} endpoints`, 'success'); invalidate('apps'); renderLabels(body); } catch (err) { toastError(err); }
+      };
+    } catch (err) { setHTML(box, ''); toastError(err); }
+  };
 }

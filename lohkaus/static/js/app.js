@@ -15,6 +15,7 @@ import * as egressView from './views/egress.js';
 import * as lbView from './views/loadbalancers.js';
 import * as exposureView from './views/exposure.js';
 import * as regionsView from './views/regions.js';
+import * as riskView from './views/risk.js';
 import { initAuth } from './auth.js';
 
 const VIEWS = { overview, map: flowmap, flows, import: importer, inventory, policies, recommendations };
@@ -23,6 +24,7 @@ VIEWS.rules = rulesView;  // existing firewall ruleset analysis (views/rules.js)
 VIEWS.plans = plansView;  // user-driven re-subnetting (views/plans.js)
 VIEWS.loadbalancers = lbView;  // load balancer / reverse proxy configs (views/loadbalancers.js)
 VIEWS.regions = regionsView;  // data centres / cloud regions and region migration (views/regions.js)
+VIEWS.risk = riskView;  // risky ports crossing borders, host scores, vulnerability scans, blast radius (views/risk.js)
 VIEWS.exposure = exposureView;  // internet exposure mapped to load balancer rules (views/exposure.js)
 VIEWS.egress = egressView;  // internet egress by FQDN (views/egress.js); hidden when the server turns it off
 let cleanup = null;

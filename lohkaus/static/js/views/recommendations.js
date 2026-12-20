@@ -5,8 +5,8 @@ import { hasCytoscape, createCy, buildElements, runLayout, exportPng, collapseEx
 import { renderMigration } from './migration.js';
 import { openChatReview } from './chatreview.js';
 
-const FORMATS = [['json', 'JSON'], ['csv', 'CSV'], ['iptables', 'iptables'], ['nftables', 'nftables'], ['paloalto', 'Palo Alto (set)'], ['fortigate', 'FortiGate'], ['cisco-asa', 'Cisco ASA'], ['aerleon', 'Aerleon policy (zip)']];
-const EXT = { json: 'json', csv: 'csv', iptables: 'sh', nftables: 'nft', paloalto: 'txt', fortigate: 'txt', 'cisco-asa': 'txt', aerleon: 'zip' };
+const FORMATS = [['json', 'JSON'], ['csv', 'CSV'], ['iptables', 'iptables'], ['nftables', 'nftables'], ['paloalto', 'Palo Alto (set)'], ['fortigate', 'FortiGate'], ['cisco-asa', 'Cisco ASA'], ['labels', 'Label-based policy (JSON)'], ['aerleon', 'Aerleon policy (zip)']];
+const EXT = { json: 'json', csv: 'csv', iptables: 'sh', nftables: 'nft', paloalto: 'txt', fortigate: 'txt', 'cisco-asa': 'txt', labels: 'json', aerleon: 'zip' };
 
 let root = null;
 let topoCy = null;
@@ -34,6 +34,7 @@ export async function render(el, args) {
             <label class="field">Smallest subnet (min prefix)<input type="number" name="min_prefix" min="8" max="30" value="28"></label>
             <label class="field">Headroom<input type="number" name="headroom" min="0" max="5" step="0.05" value="0.5"><span class="hint">0.5 = 50% spare addresses for growth</span></label>
             <label class="field">Min connections<input type="number" name="min_connections" min="0" value="0"><span class="hint">ignore smaller flows</span></label>
+            <label class="field span-2">Core services<select name="core_services"><option value="auto">auto: detected + confirmed</option><option value="confirmed">only confirmed (labelled)</option><option value="off">off</option></select><span class="hint">DNS, AD, NTP, monitoring, jump hosts… get shared-services subnets and broad rules (<a href="#/inventory/core">review</a>)</span></label>
             <label class="check span-2"><input type="checkbox" name="use_ai" checked> Refine with AI when configured</label>
             <label class="check span-2"><input type="checkbox" name="include_deny"> Include denied flows in the analysis</label>
           </div><div class="form-actions"><button class="btn primary" type="submit" id="rec-run">✦ Run optimizer</button></div></form>
@@ -161,6 +162,8 @@ function renderDetail(box, rec) {
         ${barGroup('Connections crossing subnets (lower is better)', [{ label: 'Current', value: base.crossing_ratio || 0, cls: 'base' }, { label: 'Proposed', value: m.crossing_ratio || 0, cls: 'prop' }], (v) => fmtPct(v))}
         ${base.violation_count !== undefined ? barGroup('Segmentation violations (lower is better)', [{ label: 'Current', value: base.violation_count || 0, cls: 'base' }, { label: 'Proposed', value: violations.length, cls: 'prop' }], (v) => fmtNum(v)) : ''}
         ${base.subnet_count !== undefined ? barGroup('Subnet count', [{ label: 'Current', value: base.subnet_count || 0, cls: 'base' }, { label: 'Proposed', value: m.subnet_count ?? subnets.length, cls: 'prop' }], (v) => fmtNum(v)) : ''}
+        ${res.risk ? barGroup('Mean lateral-movement reach, hosts (lower is better)', [{ label: 'Current', value: res.risk.current_mean_reach.lateral_hosts || 0, cls: 'base' }, { label: 'Proposed', value: res.risk.target_mean_reach.lateral_hosts || 0, cls: 'prop' }], (v) => fmtNum(v)) : ''}
+        ${res.risk ? html`<p class="small muted">Risky ports (SMB, RDP, WinRM, SSH…): ${fmtNum(res.risk.current_risky_crossings)} border-crossing flows today; the proposal opens them in ${fmtNum(res.risk.target_risky_rules)} explicit rule(s). <a href="#/risk/blast?recommendation_id=${rec.id}">Blast radius</a></p>` : ''}
         ${barGroup('Proposed: connections by locality', [{ label: 'Intra', value: m.intra_subnet_connections || 0, cls: 'prop' }, { label: 'Inter', value: m.inter_subnet_connections || 0, cls: 'base' }], (v) => fmtCompact(v))}
       </div></div>
       <div class="card ai-card ${ai && ai.used ? '' : 'off'}">
@@ -186,7 +189,7 @@ function renderDetail(box, rec) {
     </div>
     <div class="card flush"><div class="card-head" style="padding:14px 16px 6px"><h2>Proposed subnets</h2><span class="spacer"></span><button class="btn small" id="subnets-csv">⇩ CSV</button></div>
       ${subnets.length ? html`<div class="table-wrap" style="max-height:440px"><table class="tbl" id="subnets-table"><thead><tr><th>Name</th><th>CIDR</th><th>Zone</th><th>Environment</th><th>Applications</th><th class="num">Endpoints</th><th>Rationale</th></tr></thead>
-        <tbody>${subnets.map((s) => html`<tr><td class="nowrap"><b>${s.name}</b></td><td class="mono nowrap">${s.cidr}</td><td>${s.zone ? html`<span class="badge accent">${s.zone}</span>` : ''}</td>
+        <tbody>${subnets.map((s) => html`<tr><td class="nowrap"><b>${s.name}</b>${s.core_services && s.core_services.length ? html`<div><span class="badge warn" title="Shared-services subnet: core services get broad-but-explicit rules">core: ${s.core_services.join(', ')}</span></div>` : ''}</td><td class="mono nowrap">${s.cidr}</td><td>${s.zone ? html`<span class="badge accent">${s.zone}</span>` : ''}</td>
           <td>${s.environment ? html`<span class="badge ${s.environments && s.environments.length > 1 ? 'warn' : ''}" title="${(s.environments || []).join(', ')}">${s.environment}${s.environments && s.environments.length > 1 ? ' +' + (s.environments.length - 1) : ''}</span>` : html`<span class="faint">–</span>`}</td>
           <td><div class="chips">${(s.applications || []).map((a) => html`<span class="badge">${a}</span>`)}</div></td><td class="num">${fmtNum(s.endpoint_count ?? (s.endpoints || []).length)}</td>
           <td class="rationale">${s.rationale || ''}</td></tr>`)}</tbody></table></div>` : emptyState('No subnets proposed', 'There may be no flows matching the run parameters.')}

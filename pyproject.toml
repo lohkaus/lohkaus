@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lohkaus"
-version = "0.7.2"
+version = "0.8.0"
 description = "Network segmentation from real traffic: flow maps, subnet design and firewall rules"
 readme = "README.md"
 license = { text = "MIT" }

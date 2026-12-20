@@ -687,8 +687,8 @@ def build_plan(
             for t in U[uid].target_subnets:
                 subnet_open.setdefault(t, k)
     for r in target_rules:
-        ks = [0 if r["src_subnet"] == "external" else subnet_open.get(r["src_subnet"]),
-              0 if r["dst_subnet"] == "external" else subnet_open.get(r["dst_subnet"])]
+        ks = [0 if r["src_subnet"] in ("external", "internal") else subnet_open.get(r["src_subnet"]),
+              0 if r["dst_subnet"] in ("external", "internal") else subnet_open.get(r["dst_subnet"])]
         if None not in ks:
             target_effective[max(ks)].append(r["id"])
 

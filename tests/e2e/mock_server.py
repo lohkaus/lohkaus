@@ -203,9 +203,14 @@ class Store:
         return {**a, "endpoint_count": sum(1 for e in self.endpoints if e["application_id"] == a["id"])}
 
     def ep_out(self, e):
+        from lohkaus.analysis import labels as label_model
         a = self.app_by_id(e["application_id"]) if e["application_id"] else None
-        return {**e, "application": a["name"] if a else None, "effective_zone": self.effective(e, "zone"),
-                "effective_environment": self.effective(e, "environment")}
+        out = {**e, "application": a["name"] if a else None, "effective_zone": self.effective(e, "zone"),
+               "effective_environment": self.effective(e, "environment")}
+        out["labels"] = label_model.effective({"app": out["application"], "environment": out["effective_environment"],
+                                               "zone": out["effective_zone"], "server_type": e.get("server_type"),
+                                               "tags": e.get("tags")}, a.get("tags") if a else None)
+        return out
 
     def next_id(self, kind, items):
         return max([x["id"] for x in items] + [0]) + 1
@@ -219,7 +224,8 @@ class Store:
             return {"id": f"ip:{ip}", "label": (e and e["hostname"]) or ip, "type": t if level == "endpoint" or not a else "endpoint",
                     "application": a["name"] if a else None, "zone": self.effective(e, "zone"), "environment": self.effective(e, "environment"),
                     "server_type": e.get("server_type") if e else None, "subnet": e["current_subnet"] if e else None,
-                    "endpoint_count": 1, "ip": ip, "connections": 0, "bytes": 0}
+                    "endpoint_count": 1, "ip": ip, "connections": 0, "bytes": 0,
+                    "core_service": ((e or {}).get("tags") or {}).get("core_service")}
         members = [x for x in self.endpoints if x["application_id"] == a["id"]]
         subnets = {x["current_subnet"] for x in members}
         node = {"id": f"app:{a['name']}", "label": a["name"], "type": "application", "application": a["name"], "zone": a["zone"],
@@ -702,8 +708,11 @@ def create_app() -> FastAPI:
 
     # endpoints
     @app.get(V + "/endpoints")
-    def endpoints(application: str = "", unmapped: bool = False, q: str = "", environment: str = "", zone: str = "", limit: int = 100, offset: int = 0):
+    def endpoints(application: str = "", unmapped: bool = False, q: str = "", environment: str = "", zone: str = "", label: str = "", limit: int = 100, offset: int = 0):
         rows = [st.ep_out(e) for e in st.endpoints]
+        if label:
+            k, _, v = label.partition("=")
+            rows = [r for r in rows if r["labels"].get(k) == v or (v == "*" and k in r["labels"])]
         rows = [r for r in rows if (not application or r["application"] == application) and (not unmapped or not r["application_id"])
                 and (not q or q in r["ip"] or q in (r["hostname"] or "")) and (not environment or r["effective_environment"] == environment)
                 and (not zone or r["effective_zone"] == zone)]
@@ -764,7 +773,7 @@ def create_app() -> FastAPI:
     async def policy_create(request: Request):
         b = await request.json()
         if b.get("kind") not in ("zone_isolation", "separate", "together", "max_hosts", "deny_flow", "isolate_application",
-                                 "environment_isolation"):
+                                 "environment_isolation", "boundary"):
             raise HTTPException(422, f"unknown policy kind {b.get('kind')!r}")
         p = {"id": st.next_id("p", st.policies), "enabled": True, "description": None, "params": {}, **b}
         st.policies.append(p)
@@ -983,7 +992,129 @@ def create_app() -> FastAPI:
     _add_lb_routes(app, st, V)
     _add_exposure_routes(app, st, V)
     _add_region_routes(app, st, V)
+    _add_core_routes(app, st, V)
+    _add_label_routes(app, st, V)
+    _add_risk_routes(app, st, V)
+
+    @app.get(V + "/policies/boundary-presets")
+    def boundary_presets():
+        from lohkaus.analysis.boundaries import PRESETS
+        return PRESETS
     return app
+
+
+def _add_label_routes(app: FastAPI, st: Store, V: str) -> None:
+    """/api/v1/labels: in-memory over the mock endpoints, using the real (pure) label helpers."""
+    from collections import Counter
+
+    from lohkaus.analysis import labels as core
+
+    def index():
+        out = {}
+        for e in st.endpoints:
+            o = st.ep_out(e)
+            out[e["ip"]] = {"hostname": e["hostname"], "app": o["application"], "external": e["external"], "labels": o["labels"]}
+        return out
+
+    def write(e, labels):
+        for k, v in labels.items():
+            k = core.norm_key(k)
+            if k == "app":
+                a = next((x for x in st.apps if x["name"] == v), None)
+                e["application_id"] = a["id"] if a else e["application_id"]
+            elif k in core.BUILTIN:
+                e[core.FIELD_OF[k]] = v
+            else:
+                e["tags"] = {**(e.get("tags") or {}), k: v}
+
+    @app.get(V + "/labels")
+    def labels_list():
+        counts = defaultdict(Counter)
+        for ep in index().values():
+            if not ep["external"]:
+                for k, v in ep["labels"].items():
+                    counts[k][v] += 1
+        return {"endpoint_count": sum(1 for e in st.endpoints if not e["external"]),
+                "keys": [{"key": k, "builtin": k in core.BUILTIN, "endpoints": sum(c.values()), "value_count": len(c),
+                          "values": [{"value": v, "count": n} for v, n in c.most_common()]}
+                         for k, c in sorted(counts.items(), key=lambda kv: (kv[0] not in core.BUILTIN, kv[0]))]}
+
+    @app.put(V + "/labels")
+    async def labels_set(request: Request):
+        b = await request.json()
+        n = 0
+        for e in st.endpoints:
+            if e["ip"] in (b.get("ips") or []):
+                write(e, b.get("set") or {})
+                for k in b.get("remove") or []:
+                    (e.get("tags") or {}).pop(k, None)
+                n += 1
+        return {"matched": n, "updated": n, "missing": []}
+
+    @app.post(V + "/labels/suggest")
+    async def labels_suggest(request: Request):
+        b = await request.json()
+        pairs = [(f["src_ip"], f["dst_ip"], f["connections"]) for f in st.flows if f["action"] == "allow"]
+        try:
+            items = core.suggest(index(), pairs, pattern=b.get("pattern"), sources=b.get("sources") or ["naming", "traffic"])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"total": len(items), "items": items}
+
+    @app.post(V + "/labels/apply")
+    async def labels_apply(request: Request):
+        b = await request.json()
+        by_ip = {i["ip"]: i["labels"] for i in b.get("items") or []}
+        n = 0
+        for e in st.endpoints:
+            if e["ip"] in by_ip:
+                write(e, by_ip[e["ip"]])
+                n += 1
+        return {"matched": n, "updated": n, "missing": []}
+
+    @app.post(V + "/labels/import")
+    async def labels_import(request: Request):
+        form = await request.form()
+        data = await form["file"].read()
+        rows, errors = core.cmdb_rows(list(csv.DictReader(io.StringIO(data.decode()))))
+        matched = 0
+        for row in rows:
+            for e in st.endpoints:
+                if e["ip"] in row["ips"] or (row["hostname"] and e["hostname"] == row["hostname"]):
+                    write(e, row["labels"])
+                    matched += 1
+        return {"rows": len(rows), "matched": matched, "updated": matched, "unmatched": len(rows) - matched,
+                "unmatched_examples": [], "errors": errors, "keys": {}}
+
+
+def _add_core_routes(app: FastAPI, st: Store, V: str) -> None:
+    """/api/v1/core-services: the real (pure) detector over the mock endpoint graph; marks live in endpoint tags."""
+    from lohkaus.analysis import core_services as core
+
+    @app.get(V + "/core-services")
+    def core_list(min_clients: int = 3, min_share: float = 0.1):
+        g = st.graph(level="endpoint", action="allow", include_external=False)
+        return {"level": "endpoint", "items": core.detect(g, min_clients=min_clients, min_share=min_share),
+                "roles": [{"role": r, "label": d["label"], "in": [f"{p}/{x}" for p, x in d["in"]],
+                           "out": [f"{p}/{x}" for p, x in d["out"]]} for r, d in core.ROLES.items()]}
+
+    @app.put(V + "/core-services")
+    async def core_mark(request: Request):
+        body = await request.json()
+        role = body.get("role") or None
+        if role is not None and role != core.NONE and role not in core.ROLES:
+            raise HTTPException(422, f"unknown role {role!r}")
+        n = 0
+        for e in st.endpoints:
+            if e["ip"] in set(body.get("ips") or []):
+                tags = dict(e.get("tags") or {})
+                if role is None:
+                    tags.pop("core_service", None)
+                else:
+                    tags["core_service"] = role
+                e["tags"] = tags
+                n += 1
+        return {"updated": n, "matched": n, "missing": [], "role": role}
 
 
 def _add_plan_routes(app: FastAPI, st: Store, V: str) -> None:
@@ -1490,3 +1621,91 @@ def _add_region_routes(app: FastAPI, st: Store, V: str) -> None:
                 "assignments": p["assignments"], "created_by": None, "created_at": now, "updated_at": now}
         st.plans.append(plan)
         return {"id": plan["id"], "name": plan["name"], "subnets": len(plan["subnets"]), "assignments": len(plan["assignments"])}
+
+
+def _add_risk_routes(app: FastAPI, st: Store, V: str) -> None:
+    """/api/v1/risk: the real (pure) risk scoring over the mock endpoint graph; scans kept in memory."""
+    from lohkaus.analysis import risk as core
+    from lohkaus.analysis import vuln_import
+
+    scans: list[dict[str, Any]] = [{
+        "id": 1, "name": "nessus-weekly.csv", "format": "tenable", "filename": "nessus-weekly.csv", "host_count": 2,
+        "created_by": "sample", "created_at": NOW.isoformat(), "warnings": [],
+        "findings": [{"ip": "10.3.0.11", "cve": "CVE-2024-6387", "cves": ["CVE-2024-6387"], "cvss": 8.1, "severity": "high",
+                      "port": 22, "protocol": "tcp", "title": "OpenSSH regreSSHion", "plugin": "201194", "hostname": None},
+                     {"ip": "10.9.0.11", "cve": "CVE-2023-21716", "cves": ["CVE-2023-21716"], "cvss": 9.8,
+                      "severity": "critical", "port": 445, "protocol": "tcp", "title": "SMB RCE", "plugin": "1", "hostname": None}],
+    }]
+    for sc in scans:
+        sc["finding_count"] = len(sc["findings"])
+
+    def graph():
+        return st.graph(level="endpoint", action="allow")
+
+    def vulns():
+        return core.vuln_summary([f for sc in scans for f in sc["findings"]])
+
+    def out(sc):
+        return {k: v for k, v in sc.items() if k != "findings"}
+
+    @app.get(V + "/risk")
+    def risk_overview():
+        g, v = graph(), vulns()
+        cr = core.risky_crossings(g, v)
+        hosts = core.host_scores(g, v, cr)
+        by: dict[str, dict[str, int]] = {}
+        for c in cr:
+            b = by.setdefault(c["service"], {"flows": 0, "connections": 0})
+            b["flows"] += 1
+            b["connections"] += c["connections"]
+        return {"summary": {"risky_crossings": len(cr), "risky_connections": sum(c["connections"] for c in cr),
+                            "from_internet": sum(1 for c in cr if "external" in c["crossings"]),
+                            "across_environments": sum(1 for c in cr if "environment" in c["crossings"]),
+                            "across_zones": sum(1 for c in cr if "zone" in c["crossings"]),
+                            "hosts_scored": len(hosts), "hosts_high_risk": sum(1 for h in hosts if h["score"] >= 60),
+                            "vulnerable_hosts": len(v), "by_service": by},
+                "crossings": cr, "hosts": hosts, "ports": []}
+
+    @app.get(V + "/risk/crossings.csv")
+    def risk_csv():
+        rows = core.risky_crossings(graph(), vulns())
+        return PlainTextResponse("score,service,src,dst\n" + "".join(f"{r['score']},{r['service']},{r['src']},{r['dst']}\n" for r in rows),
+                                 media_type="text/csv")
+
+    @app.get(V + "/risk/vulns")
+    def risk_scans():
+        return [out(sc) for sc in reversed(scans)]
+
+    @app.get(V + "/risk/vulns/hosts")
+    def risk_vuln_hosts():
+        from lohkaus.analysis.exposure import vuln_url
+        return sorted(({"ip": ip, **v, "cve_urls": {c: vuln_url(c) for c in v["cves"]}} for ip, v in vulns().items()),
+                      key=lambda h: -h["max_cvss"])
+
+    @app.post(V + "/risk/vulns/import", status_code=201)
+    async def risk_import(request: Request, format: str = "auto"):
+        form = await request.form()
+        upload = form["file"]
+        try:
+            findings, warnings, used = vuln_import.parse(await upload.read(), format)
+        except vuln_import.VulnImportError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        sc = {"id": max([x["id"] for x in scans] + [0]) + 1, "name": upload.filename, "format": used, "filename": upload.filename,
+              "finding_count": len(findings), "host_count": len({f["ip"] for f in findings}), "findings": findings,
+              "warnings": warnings, "created_by": None, "created_at": NOW.isoformat()}
+        scans.append(sc)
+        return out(sc)
+
+    @app.delete(V + "/risk/vulns/{sid}", status_code=204)
+    def risk_delete(sid: int):
+        scans[:] = [x for x in scans if x["id"] != sid]
+        return Response(status_code=204)
+
+    @app.get(V + "/risk/blast-radius")
+    def risk_blast(ip: str, recommendation_id: int | None = None):
+        rec = next((x for x in st.recs if x["id"] == recommendation_id), None) if recommendation_id else None
+        o = core.blast_radius(ip, graph(), rec["result"] if rec else None)
+        if o["current"]["subnet"] is None:
+            raise HTTPException(404, f"{ip} is not an internal endpoint seen in flows")
+        o["recommendation"] = {"id": rec["id"], "name": rec["name"]} if rec else None
+        return o

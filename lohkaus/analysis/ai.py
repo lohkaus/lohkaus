@@ -56,7 +56,9 @@ a graph-partitioning optimizer for an existing environment whose observed applic
 
 Goals, in priority order:
 1. Never break the hard constraints: zone partitions (units in different partitions can never share a \
-subnet), isolate_application, separate, together and the per-subnet host capacity. The caller rejects \
+subnet), isolate_application, separate, together, core services (units marked core_service only share \
+subnets with other core services), boundaries (units on the two sides of a deny boundary never share a \
+subnet) and the per-subnet host capacity. The caller rejects \
 any move that breaks one, so do not propose such moves.
 2. Minimise traffic crossing subnet boundaries (every crossing needs firewall rules).
 3. Make subnets reflect application tiers and ownership where this does not noticeably increase crossing.
@@ -178,6 +180,7 @@ def build_summary(problem: Problem, layout: Layout, names: dict[int, str]) -> di
                 "endpoints": u.size,
                 "subnet": names[layout.unit_group[uid]],
                 **({"isolated": True} if u.iso else {}),
+                **({"core_service": u.core} if u.core else {}),
             }
         )
     edges = []
@@ -217,6 +220,9 @@ def build_summary(problem: Problem, layout: Layout, names: dict[int, str]) -> di
         "together": [apps for _, apps in problem.together],
         "isolate_application": sorted(problem.isolate),
         "deny_flow": [{"src_zone": s, "dst_zone": d} for _, s, d in problem.deny],
+        "boundaries": [{"name": b.name, "rule": b.describe()} for b in problem.boundaries],
+        "core_services": "core service units (DNS, AD, NTP, monitoring, jump hosts...) get shared-services subnets; "
+                         "their traffic is not used for grouping and gets broad rules",
     }
     return {
         "constraints": constraints,

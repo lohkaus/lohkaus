@@ -35,6 +35,10 @@ class RecommendationRequest(BaseModel):
     min_connections: int = Field(0, ge=0)
     source: str | None = None
     resolution: float = Field(1.0, gt=0, le=10, description="Higher = more, smaller subnets")
+    core_services: Literal["auto", "confirmed", "off"] = Field(
+        "auto", description="Core services (DNS, AD, NTP, monitoring, jump hosts...): auto = detected + confirmed, "
+        "confirmed = only endpoints labelled core_service, off = no special handling",
+    )
     ai_model: str | None = Field(
         None, max_length=200, pattern=r"^[A-Za-z0-9._:/@+-]+$",
         description="Override LOHKAUS_AI_MODEL for this run (provider, base URL and key are server-side only)",
@@ -127,7 +131,7 @@ def approve_recommendation(rec_id: int, request: Request, db: Session = Depends(
 @router.get("/{rec_id}/firewall-rules")
 def get_firewall_rules(
     rec_id: int,
-    format: str = Query("json", pattern="^(json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|aerleon)$"),
+    format: str = Query("json", pattern="^(json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|labels|aerleon)$"),
     aerleon_targets: str | None = Query(
         None, description="aerleon format: comma-separated Aerleon targets (default cisco,juniper,arista)"
     ),

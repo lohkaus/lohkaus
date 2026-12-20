@@ -188,6 +188,9 @@ class SegmentationPolicy(Base):
     * ``environment_isolation`` {"environments": ["prod", "test"]} - subnets never mix environments:
       nodes of each listed environment (empty list = all environments) only share a subnet with
       nodes of the same environment. Subnet names get the environment as prefix (``prod-dmz-web``).
+    * ``boundary`` {"src": {labels}, "dst": {labels}, "across": "env", "services": ["tcp/445"],
+      "bidirectional": true} - deny-first boundary by label (see ``analysis/boundaries.py``): the two sides
+      never share a subnet, covered observed traffic gets no allow rule, and explicit deny rules lead the rulebase.
     """
 
     __tablename__ = "segmentation_policies"
@@ -559,3 +562,23 @@ class RegionRange(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     region: Mapped[Region] = relationship(back_populates="ranges")
+
+
+# --------------------------------------------------------------------------- risk scoring
+class VulnScan(Base):
+    """One imported vulnerability scan (Tenable / Nessus, Qualys or generic CSV / JSON, see
+    analysis/vuln_import.py). ``findings`` = [{ip, hostname, cve, cves, cvss, severity, port, protocol, title,
+    plugin}]; used to weight risky crossings and host risk scores (analysis/risk.py)."""
+
+    __tablename__ = "vuln_scans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    format: Mapped[str] = mapped_column(String(16))  # tenable | qualys | generic
+    filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    finding_count: Mapped[int] = mapped_column(Integer, default=0)
+    host_count: Mapped[int] = mapped_column(Integer, default=0)
+    findings: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    warnings: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
