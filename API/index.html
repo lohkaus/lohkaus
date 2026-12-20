@@ -483,6 +483,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#labels" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Labels
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cidr-mappings" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -509,6 +520,17 @@
     <span class="md-ellipsis">
       
         Border crossings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#core-services" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Core services
       
     </span>
   </a>
@@ -603,6 +625,17 @@
     <span class="md-ellipsis">
       
         Load balancers / reverse proxies
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#risk-scoring" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Risk scoring
       
     </span>
   </a>
@@ -1017,6 +1050,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#labels" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Labels
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cidr-mappings" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1043,6 +1087,17 @@
     <span class="md-ellipsis">
       
         Border crossings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#core-services" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Core services
       
     </span>
   </a>
@@ -1137,6 +1192,17 @@
     <span class="md-ellipsis">
       
         Load balancers / reverse proxies
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#risk-scoring" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Risk scoring
       
     </span>
   </a>
@@ -1521,12 +1587,27 @@
 </ul>
 <h3 id="endpoints_1">Endpoints<a class="headerlink" href="#endpoints_1" title="Permanent link">&para;</a></h3>
 <ul>
-<li><code>GET /api/v1/endpoints?application=&amp;unmapped=true&amp;q=&amp;environment=&amp;zone=&amp;server_type=&amp;limit=&amp;offset=</code> -&gt; <code>{"total", "items": [Endpoint]}</code>,
-  Endpoint = <code>{id, ip, hostname, application_id, application, current_subnet, external, server_type, environment, zone, effective_environment, effective_zone, tags, first_seen, last_seen}</code>
+<li><code>GET /api/v1/endpoints?application=&amp;unmapped=true&amp;q=&amp;environment=&amp;zone=&amp;server_type=&amp;label=key=value&amp;limit=&amp;offset=</code> -&gt; <code>{"total", "items": [Endpoint]}</code>,
+  Endpoint = <code>{id, ip, hostname, application_id, application, current_subnet, external, server_type, environment, zone, effective_environment, effective_zone, tags, labels, first_seen, last_seen}</code>
+  <code>labels</code> = effective <a href="#labels">labels</a>. <code>label</code> filters by label (<code>key=value</code>, <code>key=*</code> for any value; repeat to require several).
   <code>environment</code>/<code>zone</code> are the endpoint's own values (from the server list or PATCH); <strong>effective</strong> values = endpoint value, else its application's value (else null). The <code>environment</code>/<code>zone</code> filters match effective values. <code>tags</code> is a JSON object (dict).</li>
 <li><code>PATCH /api/v1/endpoints/{id}</code> <code>{application_id?, hostname?, current_subnet?, external?, server_type?, environment?, zone?, tags?}</code> (empty string / null clears an override so the app value is inherited again)</li>
 <li><code>POST /api/v1/endpoints/bulk-assign</code> <code>{ips: [..] | cidr: "10.0.0.0/24", application_id | application: name}</code> -&gt; <code>{"updated": n}</code></li>
 </ul>
+<h3 id="labels">Labels<a class="headerlink" href="#labels" title="Permanent link">&para;</a></h3>
+<p>Key/value labels on endpoints (<code>analysis/labels.py</code>). Built-in labels: <code>app</code> (application), <code>env</code> (effective environment), <code>zone</code> (effective zone) and <code>type</code> (server type). Custom labels (<code>role</code>, <code>tier</code>, <code>location</code>, <code>owner</code>, <code>core_service</code>...) live in the endpoint's <code>tags</code> (application tags are inherited; endpoint tags win); flag tags become <code>key=true</code>; <code>description</code> is not a label. Writing a built-in label writes the field (<code>app</code> assigns, and if needed creates, the application).
+- <code>GET /api/v1/labels</code> -&gt; <code>{endpoint_count, keys: [{key, builtin, endpoints, value_count, values: [{value, count}]}]}</code>
+- <code>PUT /api/v1/labels</code> <code>{"ips": [...], "set": {"role": "db"}, "remove": ["tier"]}</code> -&gt; <code>{matched, updated, missing}</code>
+- <code>POST /api/v1/labels/suggest</code> <code>{"pattern": "(?P&lt;location&gt;[a-z]{3})-(?P&lt;env&gt;[a-z]+)-(?P&lt;role&gt;[a-z]+)\\d*", "sources": ["naming", "traffic"], "traffic_share": 0.8}</code> -&gt; <code>{total, items: [{ip, hostname, labels, current, sources}]}</code>. <code>naming</code>: a regex whose named groups are label keys, or (no pattern) built-in host name tokens (<code>prd</code>/<code>prod</code> -&gt; <code>env=prod</code>, <code>tst</code> -&gt; <code>env=test</code>, <code>web01</code> -&gt; <code>role=web</code>, <code>sql</code>/<code>db</code> -&gt; <code>role=db</code>, <code>dc</code>/<code>ldap</code> -&gt; <code>role=directory</code>, <code>jmp</code>/<code>bastion</code> -&gt; <code>role=jump</code>...). <code>traffic</code>: an endpoint without an application whose allowed traffic goes at least <code>traffic_share</code> to one application's endpoints gets <code>app=&lt;it&gt;</code>. Nothing is written.
+- <code>POST /api/v1/labels/apply</code> <code>{"items": [{"ip": "10.0.0.1", "labels": {"env": "prod"}}]}</code> -&gt; <code>{matched, updated, missing}</code>
+- <code>POST /api/v1/labels/import[?format=csv|json|ndjson]</code> (multipart <code>file</code> or raw body): CMDB / ServiceNow export (a <code>cmdb_ci_server</code> list export or a Table API answer <code>{"result": [...]}</code>). Rows match endpoints by IP (<code>ip</code>, <code>ip_address</code>...), else by host name (<code>name</code>, <code>hostname</code>, <code>fqdn</code>; short names match too). Every other column becomes a label: <code>u_</code> prefixes and <code>.display_value</code> suffixes are dropped, <code>sys_*</code> columns ignored, and common columns mapped (<code>used_for</code>/<code>environment</code> -&gt; <code>env</code>, <code>location</code> -&gt; <code>location</code>, <code>support_group</code>/<code>owned_by</code> -&gt; <code>owner</code>, <code>os</code>...). -&gt; <code>{rows, matched, updated, unmatched, unmatched_examples, errors, keys}</code></p>
+<p>Graph nodes carry <code>labels</code> (endpoint: its labels; application: the labels all its endpoints share). Recommendation subnets get <code>labels</code> (shared by every endpoint) and firewall rules get <code>src_selector</code> / <code>dst_selector</code> = <code>{"apps": [...], "addresses": [...]}</code>: the applications wholly inside the subnet, and the addresses of anything else (unmapped endpoints, applications split over several subnets). The <code>labels</code> firewall rule format renders them as a label-based policy that survives re-addressing:
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"format"</span><span class="p">:</span><span class="w"> </span><span class="s2">"lohkaus-label-policy/v1"</span><span class="p">,</span><span class="w"> </span><span class="nt">"address_fallbacks"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"action"</span><span class="p">:</span><span class="w"> </span><span class="s2">"allow"</span><span class="p">,</span><span class="w"> </span><span class="nt">"consumers"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"subnet"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dmz-web"</span><span class="p">,</span><span class="w"> </span><span class="nt">"labels"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"app"</span><span class="p">:</span><span class="w"> </span><span class="s2">"web"</span><span class="p">}]},</span>
+<span class="w">            </span><span class="nt">"providers"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"subnet"</span><span class="p">:</span><span class="w"> </span><span class="s2">"data-db"</span><span class="p">,</span><span class="w"> </span><span class="nt">"labels"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"app"</span><span class="p">:</span><span class="w"> </span><span class="s2">"db"</span><span class="p">}]},</span>
+<span class="w">            </span><span class="nt">"services"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"protocol"</span><span class="p">:</span><span class="w"> </span><span class="s2">"tcp"</span><span class="p">,</span><span class="w"> </span><span class="nt">"port"</span><span class="p">:</span><span class="w"> </span><span class="mi">5432</span><span class="p">}],</span><span class="w"> </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"dmz-web_to_data-db_tcp_5432"</span><span class="p">]}]}</span>
+</code></pre></div>
+<code>consumers</code> / <code>providers</code> can also be <code>{"scope": "any" | "external" | "internal"}</code>. Rules of re-subnet plans have no selectors and fall back to the subnet CIDR.</p>
 <h3 id="cidr-mappings">CIDR mappings<a class="headerlink" href="#cidr-mappings" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>GET|POST /api/v1/mappings</code>, <code>DELETE /api/v1/mappings/{id}</code>; Mapping = <code>{id, cidr, application_id, application, is_subnet, external, priority, description}</code></li>
@@ -1586,10 +1667,16 @@
 </code></pre></div>
   <code>rows</code> sorted by connections; <code>services</code> / <code>applications</code> = top 5 (<code>applications</code> are <code>src-&gt;dst</code> app names, hostname or IP for unmapped endpoints).</li>
 </ul>
+<h3 id="core-services">Core services<a class="headerlink" href="#core-services" title="Permanent link">&para;</a></h3>
+<p>Shared infrastructure that most systems talk to: DNS, Active Directory / LDAP / Kerberos, NTP, DHCP, logging / SIEM, monitoring, backup, patching / configuration management, web proxy, mail relay and jump hosts (<code>analysis/core_services.py</code>).
+- <code>GET /api/v1/core-services?level=endpoint|application&amp;min_clients=3&amp;min_share=0.1&amp;source=</code> -&gt; <code>{level, items, roles}</code>. A node is detected for a role when at least <code>max(min_clients, ceil(min_share * internal hosts))</code> distinct internal client hosts reach it on one of the role's fan-in ports (e.g. <code>udp/53</code>, <code>tcp/389</code>, <code>udp/123</code>, <code>udp/514</code>), or it reaches that many hosts on the role's fan-out ports (jump hosts on <code>tcp/22</code>, <code>tcp/3389</code>, <code>tcp/5985</code>; monitoring on <code>tcp/10050</code>, <code>tcp/9100</code>, <code>udp/161</code>; backup agents). Other services with a fan-in of at least 25% of the hosts are listed as <code>shared</code> suggestions and never applied automatically.
+  Item: <code>{node, label, application, ips, endpoint_count, zone, environment, role, role_label, direction (in | out), services, clients, share, source (detected | confirmed | generic), override, applied}</code>. <code>roles</code>: <code>[{role, label, in: ["udp/53"], out: [...]}]</code>.
+- <code>PUT /api/v1/core-services</code> <code>{"ips": [...], "role": "dns"}</code> sets the endpoint label <code>core_service</code>: a role confirms (applied even when not detected), <code>"none"</code> rejects a detection, <code>null</code> clears the mark. -&gt; <code>{updated, matched, missing, role}</code>. At application level an application carries the mark when at least half of its endpoints do.</p>
 <h3 id="segmentation-policies">Segmentation policies<a class="headerlink" href="#segmentation-policies" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>GET|POST /api/v1/policies</code>, <code>GET|PATCH|DELETE /api/v1/policies/{id}</code>; Policy = <code>{id, name, kind, params, enabled, description}</code>. Kinds and params are documented on <code>models.SegmentationPolicy</code>. POST validates <code>kind</code> and <code>params</code>.
-  Kinds: <code>zone_isolation {"zones": [...]}</code> ([] = all), <code>separate</code>/<code>together {"applications": [a, b, ...]}</code>, <code>max_hosts {"max_hosts": n}</code>, <code>deny_flow {"src_zone", "dst_zone"}</code>, <code>isolate_application {"application"}</code>, <code>environment_isolation {"environments": [...]}</code> ([] = all).
+  Kinds: <code>zone_isolation {"zones": [...]}</code> ([] = all), <code>separate</code>/<code>together {"applications": [a, b, ...]}</code>, <code>max_hosts {"max_hosts": n}</code>, <code>deny_flow {"src_zone", "dst_zone"}</code>, <code>isolate_application {"application"}</code>, <code>environment_isolation {"environments": [...]}</code> ([] = all), <code>boundary</code> (below).
+  <code>boundary {"src": {labels}, "dst": {labels}, "across": "env", "services": ["tcp/445", "udp/137-139"], "bidirectional": true}</code>: a <strong>deny-first boundary</strong> by <a href="#labels">label</a>. <code>src</code> / <code>dst</code> are label selectors (key -&gt; value or list; <code>*</code> any value, <code>!x</code> not x; an empty side = anything internal that does not match the other side); <code>across</code> limits it to endpoints whose values of that label differ (both known); <code>services</code> = <code>proto/port</code>, <code>proto/lo-hi</code> or <code>proto</code> (empty = all traffic); <code>bidirectional</code> (default true) also covers dst -&gt; src. Examples: <code>{"across": "env", "services": ["tcp/445", "tcp/3389", "tcp/5985-5986"]}</code> (no SMB / RDP / WinRM between environments), <code>{"src": {"env": "prod"}, "dst": {"env": ["dev", "test"]}}</code> (prod never talks to dev or test). The optimizer (and re-subnet plans) honour it three ways: endpoints on the two sides never share a subnet (traffic inside a subnet cannot be filtered; current subnets that mix them are baseline violations), covered observed traffic gets no allow rule and is reported as a <code>boundary</code> violation, and the rulebase starts with explicit deny rules (<code>deny_&lt;src&gt;_to_&lt;dst&gt;_&lt;proto&gt;_&lt;port&gt;</code>) between the affected subnets, before every allow rule (so broad core service rules cannot open them). <code>metrics.boundary_deny_rule_count</code> counts them. <code>GET /api/v1/policies/boundary-presets</code> lists ready-made boundaries.
   <code>environment_isolation</code>: subnets never mix environments — nodes of each listed environment only share subnets with the same environment (nodes with other/unknown environments stay together, apart from every isolated one). The optimizer partition key becomes (environment-if-isolated, zone-if-isolated) and subnet names get the environment as prefix, e.g. <code>prod-dmz-web</code>. Graph nodes provide the (effective) environment.</li>
 </ul>
 <h3 id="recommendations-subnet-optimizer-ai">Recommendations (subnet optimizer + AI)<a class="headerlink" href="#recommendations-subnet-optimizer-ai" title="Permanent link">&para;</a></h3>
@@ -1597,8 +1684,9 @@
 <li><code>POST /api/v1/recommendations</code> body:
   <div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"proposal 1"</span><span class="p">,</span><span class="w"> </span><span class="nt">"base_cidr"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10.0.0.0/16"</span><span class="p">,</span><span class="w"> </span><span class="nt">"level"</span><span class="p">:</span><span class="w"> </span><span class="s2">"application"</span><span class="p">,</span>
 <span class="w"> </span><span class="nt">"max_hosts_per_subnet"</span><span class="p">:</span><span class="w"> </span><span class="mi">250</span><span class="p">,</span><span class="w"> </span><span class="nt">"min_prefix"</span><span class="p">:</span><span class="w"> </span><span class="mi">28</span><span class="p">,</span><span class="w"> </span><span class="nt">"headroom"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.5</span><span class="p">,</span>
-<span class="w"> </span><span class="nt">"use_ai"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"include_deny"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="nt">"min_connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"ai_model"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">}</span>
+<span class="w"> </span><span class="nt">"use_ai"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"include_deny"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="nt">"min_connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"ai_model"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"core_services"</span><span class="p">:</span><span class="w"> </span><span class="s2">"auto"</span><span class="p">}</span>
 </code></pre></div>
+  <code>core_services</code>: <code>auto</code> (default; detected and confirmed <a href="#core-services">core services</a>), <code>confirmed</code> (only endpoints labelled <code>core_service=&lt;role&gt;</code>) or <code>off</code>. Core service units only share subnets with other core services (named <code>&lt;zone&gt;-core-&lt;role&gt;</code> or <code>&lt;zone&gt;-core-services</code>), their traffic is not used for grouping, and their well-known ports get one broad-but-explicit rule from (fan-in) or to (fan-out) the pseudo subnet <code>internal</code> (CIDR = <code>base_cidr</code>) instead of one rule per subnet. A <code>deny_flow</code> policy that names the core service's zone keeps per-subnet rules. Subnets get <code>core_services: [roles]</code>; the result lists every candidate in <code>core_services</code> and <code>metrics</code> adds <code>core_service_count</code> and <code>core_service_connections</code>.
   <code>ai_model</code> (optional) overrides <code>LOHKAUS_AI_MODEL</code> for this run. The AI provider, base URL and API key are server-side configuration only.
   -&gt; Recommendation (201) <code>{id, name, status, params, result, error, created_at, approved_by, approved_at}</code> (approval: see <a href="#recommendation-approval">Recommendation approval</a>). Result:
   <div class="highlight"><pre><span></span><code><span class="p">{</span>
@@ -1618,7 +1706,7 @@
   <code>ai.provider</code> is <code>anthropic</code> or <code>openai</code> (OpenAI-compatible endpoint); <code>provider</code>/<code>model</code> are null when AI was not requested or is disabled. When <code>used</code> is false, <code>error</code> says why (missing credentials or model, unreachable endpoint, unparseable answer, ...) and the deterministic result is returned. For <code>openai</code>, <code>changes</code> may start with notes such as <code>endpoint does not support response_format 'schema'; fell back to 'json_object'</code>.
   Subnet <code>environment</code> = dominant environment of its members (null if unknown); <code>environments</code> is added when a subnet holds several. <code>notes</code> may report applications whose endpoints span isolated environments (use <code>level=endpoint</code> to separate them).</li>
 <li><code>GET /api/v1/recommendations</code> (list, without full result: <code>{id, name, status, created_at, metrics}</code>), <code>GET /api/v1/recommendations/{id}</code>, <code>DELETE /api/v1/recommendations/{id}</code></li>
-<li><code>GET /api/v1/recommendations/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|aerleon[&amp;aerleon_targets=cisco,juniper]</code> -&gt; rules in that syntax (text/plain except json/csv). <code>aerleon</code> returns a zip with an <a href="../INTEGRATIONS/#aerleon-policy-export">Aerleon</a> policy (<code>policies/</code>, <code>def/</code>) for <code>aclgen</code>; <code>aerleon_targets</code> picks the header targets (default <code>cisco,juniper,arista</code>, unknown targets -&gt; 422).</li>
+<li><code>GET /api/v1/recommendations/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|labels|aerleon[&amp;aerleon_targets=cisco,juniper]</code> -&gt; rules in that syntax (text/plain except json/csv). <code>aerleon</code> returns a zip with an <a href="../INTEGRATIONS/#aerleon-policy-export">Aerleon</a> policy (<code>policies/</code>, <code>def/</code>) for <code>aclgen</code>; <code>aerleon_targets</code> picks the header targets (default <code>cisco,juniper,arista</code>, unknown targets -&gt; 422).</li>
 </ul>
 <h3 id="migration-plan">Migration plan<a class="headerlink" href="#migration-plan" title="Permanent link">&para;</a></h3>
 <p>Phased plan from the current addresses to a recommendation's subnets. It is stored in the recommendation's <code>result.migration_plan</code>, and generating a new plan replaces it. The planner rebuilds the flow graph with the recommendation's parameters and uses the currently enabled policies.
@@ -1686,7 +1774,7 @@
 - <code>GET /api/v1/plans/{id}</code>, <code>PUT /api/v1/plans/{id}</code> (any subset of the plan fields), <code>DELETE /api/v1/plans/{id}</code> (admin)
 - <code>GET /api/v1/plans/{id}/compare[?recommendation_id=]</code> (defaults to the plan's <code>recommendation_id</code>)
 - <code>POST /api/v1/plans/compare</code> <code>{"plan": {...plan fields}, "recommendation_id"}</code> - same result for an unsaved plan (live preview; viewer role, not audited)
-- <code>GET /api/v1/plans/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|aerleon[&amp;aerleon_targets=]</code> - allow rules the plan needs (deny_flow traffic gets none) + default deny</p>
+- <code>GET /api/v1/plans/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|labels|aerleon[&amp;aerleon_targets=]</code> - allow rules the plan needs (deny_flow traffic gets none) + default deny</p>
 <p>Compare result:
 <div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"layouts"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"current"</span><span class="p">:</span><span class="w"> </span><span class="err">L</span><span class="p">,</span><span class="w"> </span><span class="nt">"recommendation"</span><span class="p">:</span><span class="w"> </span><span class="err">L</span><span class="w"> </span><span class="err">|</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"plan"</span><span class="p">:</span><span class="w"> </span><span class="err">L</span><span class="p">},</span>
 <span class="w"> </span><span class="nt">"recommendation"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="s2">"id"</span><span class="p">,</span><span class="w"> </span><span class="s2">"name"</span><span class="p">}</span><span class="w"> </span><span class="err">|</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"endpoint_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">60</span><span class="p">,</span>
@@ -1765,6 +1853,16 @@ Each layout <code>L</code>: <code>metrics</code> (<code>total_connections</code>
 <li><code>GET /api/v1/loadbalancers/{id}/dns.csv</code> (<code>fqdn,origin,vip,ports,protocol,paths,frontend,chain,pool,members,snat,enabled</code>), <code>GET /api/v1/loadbalancers/{id}/rules.csv</code> (<code>leg,frontends,pool,sources,source_apps,destinations,destination_apps,protocol,ports,connections,observed</code>).</li>
 <li><code>POST /api/v1/loadbalancers/{id}/apply</code> <code>{"dns_records": true, "tag_endpoints": true, "assign_vips": false, "overwrite": false}</code> -&gt; <code>{"dns_records", "endpoints_tagged", "vips_assigned", "hostnames_set"}</code>. Idempotent. <code>dns_records</code>: concrete names -&gt; VIP (and FQDN pool members -&gt; IP) as DNS evidence with origin <code>loadbalancer</code>, so the egress view and DNS lookups know them; <code>tag_endpoints</code>: <code>tags.lb</code> = <code>{"role": "vip"|"snat"|"member", ...}</code> on existing endpoints and the first name as hostname of VIPs without one; <code>assign_vips</code>: VIPs that serve exactly one application are assigned to it (only unassigned ones unless <code>overwrite</code>), so the subnet recommendation keeps them with their application.</li>
 </ul>
+<h3 id="risk-scoring">Risk scoring<a class="headerlink" href="#risk-scoring" title="Permanent link">&para;</a></h3>
+<p>Ransomware-risky ports crossing borders, host risk scores, imported vulnerability scans and blast radius (<code>analysis/risk.py</code>, <code>analysis/vuln_import.py</code>). Risky ports: SMB <code>tcp/445</code>, RDP <code>tcp|udp/3389</code>, WinRM <code>tcp/5985-5986</code>, Telnet <code>tcp/23</code>, MS RPC <code>tcp/135</code>, NetBIOS <code>tcp/139</code>, <code>udp/137-138</code>, VNC <code>tcp/5900</code>, SSH <code>tcp/22</code>, FTP <code>tcp/21</code> (each with a weight).
+- <code>GET /api/v1/risk?source=&amp;limit=500</code> -&gt; <code>{summary, crossings, hosts, ports}</code> from the endpoint-level graph of allowed flows.
+  <code>crossings</code>: observed allowed flows on risky ports that cross an <code>environment</code>, <code>zone</code> or (current) <code>subnet</code> border, or come from outside (<code>external</code>), <code>{score, service, protocol, port, src, src_label, src_application, src_zone, src_environment, dst, ..., crossings, connections, dst_max_cvss}</code>, highest score first. Score = port weight × border factor (external 2, environment 1.6, zone 1.3, subnet 1) × (1 + log10(1 + connections) / 3) × (1 + destination max CVSS / 10).
+  <code>hosts</code>: <code>{ip, label, application, zone, environment, score (0-100), parts: {vulnerabilities, lateral_exposure, internet_exposure}, max_cvss, critical, high, cves, risky_sources, internet_sources, risky_services}</code>. Vulnerabilities = 40 × max CVSS / 10 (+5 with a critical finding), lateral exposure = 30 × min(1, distinct hosts reaching it on risky ports across a border / 10), internet exposure = 20 when a risky port is reached from outside, +5 when an exposed host has CVSS ≥ 7.
+  <code>summary</code>: <code>{risky_crossings, risky_connections, from_internet, across_environments, across_zones, hosts_scored, hosts_high_risk (score &gt;= 60), vulnerable_hosts, by_service}</code>.
+- <code>GET /api/v1/risk/crossings.csv</code> - the crossings as CSV.
+- <code>POST /api/v1/risk/vulns/import?format=auto|tenable|qualys|generic&amp;name=</code> (multipart <code>file</code> or raw body) -&gt; 201 scan <code>{id, name, format, filename, finding_count, host_count, warnings, created_by, created_at}</code>. Tenable / Nessus CSV (<code>Plugin ID, CVE, CVSS v3.0 Base Score, Risk, Host / IP Address, Protocol, Port, Name</code>), Qualys CSV reports (preamble skipped; <code>IP, DNS, QID, Title, Severity 1-5, Port, Protocol, CVE ID, CVSS3.1 Base</code>) or a generic CSV / JSON / NDJSON (<code>ip, hostname, cve, cvss, severity, port, protocol, title</code>). Informational findings are dropped. <code>GET /api/v1/risk/vulns</code> lists scans, <code>GET /api/v1/risk/vulns/hosts</code> summarises all of them per host (<code>{ip, max_cvss, critical, high, medium, low, count, cves, cve_urls}</code>), <code>DELETE /api/v1/risk/vulns/{id}</code> (admin).
+- <code>GET /api/v1/risk/blast-radius?ip=&amp;recommendation_id=</code> -&gt; <code>{ip, current, target, lateral_reduction, recommendation}</code>; <code>current</code> / <code>target</code> = <code>{subnet, direct_hosts, direct_subnets, risky_hosts, lateral_hosts, lateral_subnets}</code>. Today's reach: the host's current subnet (not filtered inside) plus every destination observed from any host of that subnet; target: its target subnet plus what the recommendation's rules let that subnet reach (deny rules first, internet rules ignored). <code>lateral_*</code> follows risky ports (or any-port rules) from subnet to subnet. 404 when the IP is not an internal endpoint seen in flows.
+- Recommendation results include <code>risk</code>: <code>{current_risky_crossings, current_risky_connections, target_risky_rules, target_risky_connections, current_mean_reach: {direct_hosts, lateral_hosts}, target_mean_reach}</code>.</p>
 <h3 id="internet-exposure">Internet exposure<a class="headerlink" href="#internet-exposure" title="Permanent link">&para;</a></h3>
 <p>What the internet sees on the public addresses, and which load balancer rule answers (code: <code>lohkaus/analysis/exposure_import.py</code>, <code>lohkaus/analysis/exposure.py</code>). Three kinds of data are combined with the imported load balancer configurations and NAT entries.</p>
 <ul>
