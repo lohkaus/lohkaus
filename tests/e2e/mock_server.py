@@ -931,6 +931,7 @@ def create_app() -> FastAPI:
     _add_ruleset_routes(app, st, V)
     _add_plan_routes(app, st, V)
     _add_lb_routes(app, st, V)
+    _add_exposure_routes(app, st, V)
     return app
 
 
@@ -1133,6 +1134,7 @@ def _add_lb_routes(app: FastAPI, st: Store, V: str) -> None:
     from netflowviz.analysis.loadbalancers import LbError, ParsedLb, parse_lb
 
     configs: list[dict[str, Any]] = []
+    st.lb_configs = configs  # the exposure routes map to these
 
     def _get(cid: int) -> dict:
         c = next((x for x in configs if x["id"] == cid), None)
@@ -1219,6 +1221,90 @@ def _add_lb_routes(app: FastAPI, st: Store, V: str) -> None:
         res = _analysis(_get(cid))
         return {"dns_records": len([r for r in res["dns"] if "*" not in r["fqdn"]]), "endpoints_tagged": 0,
                 "vips_assigned": 0, "hostnames_set": 0}
+
+
+def _add_exposure_routes(app: FastAPI, st: Store, V: str) -> None:
+    """/api/v1/exposure: in-memory, using the real parsers and analysis engine."""
+    from netflowviz.analysis.exposure import analyze
+    from netflowviz.analysis.exposure_import import KIND_LABELS, ExposureError, parse_exposure
+    from netflowviz.analysis.loadbalancers import ParsedLb
+
+    imports: list[dict[str, Any]] = []
+    nat: list[dict[str, Any]] = []
+
+    def _out(i: dict) -> dict:
+        return {k: v for k, v in i.items() if k not in ("records", "warnings")}
+
+    def _analysis() -> dict:
+        data: dict[str, list] = {"internetdb": [], "scan": [], "dns": []}
+        for i in imports:
+            data[i["kind"]].extend(i["records"])
+        lbs = [{"id": c["id"], "name": c["name"], "vendor": c["vendor"], "parsed": ParsedLb.from_dict(c["config"])}
+               for c in getattr(st, "lb_configs", [])]
+        eps = {e["ip"]: {"app": (st.app_of_ip(e["ip"]) or {}).get("name")} for e in st.endpoints}
+        res = analyze(data["internetdb"], data["scan"], data["dns"], lbs, nat, eps, [st.flow_out(f) for f in st.flows])
+        res["imports"] = [_out(i) for i in imports]
+        res["load_balancers"] = [{"id": x["id"], "name": x["name"], "vendor": x["vendor"]} for x in lbs]
+        res["fetch"] = {"internetdb": False, "dnsdumpster": False}
+        return res
+
+    @app.post(V + "/exposure/import", status_code=201)
+    async def ex_import(request: Request, kind: str = "auto", name: str = ""):
+        filename = None
+        if request.headers.get("content-type", "").startswith("multipart/form-data"):
+            form = await request.form()
+            up = form.get("file")
+            if up is None or isinstance(up, str):
+                raise HTTPException(422, "multipart field 'file' is required")
+            filename, data = up.filename, await up.read()
+        else:
+            data = await request.body()
+        try:
+            k, recs, warnings, fmt = parse_exposure(data.decode("utf-8", "replace"), kind or "auto")
+        except ExposureError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        i = {"id": st.next_id("exposure", imports), "kind": k, "kind_label": KIND_LABELS[k],
+             "name": name or filename or KIND_LABELS[k], "format": fmt, "origin": "upload", "filename": filename,
+             "record_count": len(recs), "warning_count": len(warnings), "created_by": None,
+             "created_at": NOW.isoformat(), "records": recs, "warnings": warnings}
+        imports.insert(0, i)
+        return _out(i)
+
+    @app.get(V + "/exposure")
+    def ex_get():
+        return _analysis()
+
+    @app.delete(V + "/exposure/imports/{iid}", status_code=204)
+    def ex_delete(iid: int):
+        imports[:] = [i for i in imports if i["id"] != iid]
+        return Response(status_code=204)
+
+    @app.post(V + "/exposure/nat", status_code=201)
+    def ex_nat(body: dict):
+        n = {"id": st.next_id("nat", nat), "public_ip": body["public_ip"], "public_port": body.get("public_port"),
+             "private_ip": body["private_ip"], "private_port": body.get("private_port"),
+             "description": body.get("description")}
+        nat[:] = [x for x in nat if (x["public_ip"], x["public_port"]) != (n["public_ip"], n["public_port"])] + [n]
+        return n
+
+    @app.delete(V + "/exposure/nat/{nid}", status_code=204)
+    def ex_nat_delete(nid: int):
+        nat[:] = [x for x in nat if x["id"] != nid]
+        return Response(status_code=204)
+
+    @app.post(V + "/exposure/apply")
+    def ex_apply(body: dict):
+        res = _analysis()
+        added = 0
+        if body.get("accept_nat"):
+            wanted = set(body.get("nat") or [])
+            for n in res["nat"]:
+                if n["kind"] == "inferred" and not n["ambiguous"] and (not wanted or n["public_ip"] in wanted):
+                    nat.append({"id": st.next_id("nat", nat), "public_ip": n["public_ip"], "public_port": None,
+                                "private_ip": n["private_ip"], "private_port": None, "description": n["description"]})
+                    added += 1
+        dns = sum(len(n["ips"]) for n in res["names"]) if body.get("dns_records", True) else 0
+        return {"dns_records": dns, "nat_added": added}
 
 if __name__ == "__main__":
     import uvicorn

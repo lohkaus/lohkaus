@@ -737,6 +737,105 @@ function Export-NfvLoadBalancer {
     Export-NfvDocument -Cmdlet $PSCmdlet -Endpoint $endpoint -Path $Path -Force:$Force -Kind $format
 }
 
+function Import-NfvExposure {
+    <#
+    .SYNOPSIS
+        Imports internet exposure data: Shodan InternetDB, HTTP/HTTPS scan results or public DNS names.
+    .DESCRIPTION
+        POST /api/v1/exposure/import with the file. Kinds: auto (default), internetdb (JSON from
+        internetdb.shodan.io/<ip>: one response, an array or NDJSON), scan (scripts/exposure_scan.py output,
+        httpx -json or nmap -oX with http-title / ssl-cert), dns (DNSDumpster API JSON, CSV with a host
+        column or a list of names). The data is mapped to the imported load balancer rules.
+    .EXAMPLE
+        '94.237.10.10','94.237.10.11' | ForEach-Object { Invoke-RestMethod "https://internetdb.shodan.io/$_" } |
+            ConvertTo-Json -Depth 5 | Set-Content idb.json
+        Import-NfvExposure .\idb.json
+    .EXAMPLE
+        Import-NfvExposure .\scan.ndjson -Kind scan -Name 'edge scan 2026-12'
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, Position = 0, ValueFromPipelineByPropertyName)][Alias('PSPath')][string[]]$Path,
+        [string]$Name,
+        [ValidateSet('auto', 'internetdb', 'scan', 'dns')][string]$Kind = 'auto'
+    )
+    process {
+        foreach ($file in (Resolve-NfvInputFile -Cmdlet $PSCmdlet -LiteralPath $Path)) {
+            $importName = if ($Name) { $Name } else { [IO.Path]::GetFileName($file) }
+            if (-not $PSCmdlet.ShouldProcess($file, "Import exposure data '$importName' ($Kind)")) { continue }
+            $query = [ordered]@{ name = $importName; kind = $Kind }
+            $response = Invoke-NfvRequest -Method POST -Endpoint 'exposure/import' -Query $query -InFile $file -ContentType 'text/plain'
+            $result = (Get-NfvResponseText $response) | ConvertFrom-Json
+            $result | Add-Member -NotePropertyName path -NotePropertyValue $file
+            $result
+        }
+    }
+}
+
+function Export-NfvExposure {
+    <#
+    .SYNOPSIS
+        Exports the internet exposure findings, the public services or the full analysis.
+    .DESCRIPTION
+        -Kind findings (default): severity, kind, title, detail, ip, port, name.
+        -Kind services: every public ip:port with what answers without a host name, the NAT / VIP it maps to
+        and the load balancer rule behind it.
+        -Kind analysis: everything as JSON (services, public names, load balancer names, NAT, findings).
+        With -Path the CSV / JSON is written to the file, otherwise objects are returned.
+    .EXAMPLE
+        Export-NfvExposure | Where-Object severity -eq high
+    .EXAMPLE
+        Export-NfvExposure -Kind services -Path .\exposure-services.csv
+    #>
+    [CmdletBinding()]
+    param(
+        [ValidateSet('findings', 'services', 'analysis')][string]$Kind = 'findings',
+        [string]$Path,
+        [switch]$Force
+    )
+    $endpoint = switch ($Kind) { 'findings' { 'exposure/findings.csv' } 'services' { 'exposure/services.csv' } default { 'exposure' } }
+    $format = if ($Kind -eq 'analysis') { 'json' } else { 'csv' }
+    Export-NfvDocument -Cmdlet $PSCmdlet -Endpoint $endpoint -Path $Path -Force:$Force -Kind $format
+}
+
+function Add-NfvExposureNat {
+    <#
+    .SYNOPSIS
+        Adds (or replaces) a destination NAT entry: public address[:port] -> private address[:port].
+    .DESCRIPTION
+        Public addresses of the exposure view are mapped to load balancer VIPs through these entries.
+        Without ports the whole address is translated. -AcceptInferred instead stores every NAT translation
+        the view inferred from public names served by load balancer rules.
+    .EXAMPLE
+        Add-NfvExposureNat -PublicIp 94.237.10.12 -PrivateIp 172.16.10.12 -Description 'status page'
+    .EXAMPLE
+        Add-NfvExposureNat -AcceptInferred
+    #>
+    [CmdletBinding(SupportsShouldProcess, DefaultParameterSetName = 'Entry')]
+    param(
+        [Parameter(Mandatory, ParameterSetName = 'Entry', ValueFromPipelineByPropertyName)][Alias('public_ip')][string]$PublicIp,
+        [Parameter(ParameterSetName = 'Entry', ValueFromPipelineByPropertyName)][Alias('public_port')][Nullable[int]]$PublicPort,
+        [Parameter(Mandatory, ParameterSetName = 'Entry', ValueFromPipelineByPropertyName)][Alias('private_ip')][string]$PrivateIp,
+        [Parameter(ParameterSetName = 'Entry', ValueFromPipelineByPropertyName)][Alias('private_port')][Nullable[int]]$PrivatePort,
+        [Parameter(ParameterSetName = 'Entry', ValueFromPipelineByPropertyName)][string]$Description,
+        [Parameter(Mandatory, ParameterSetName = 'Inferred')][switch]$AcceptInferred
+    )
+    process {
+        if ($AcceptInferred) {
+            if ($PSCmdlet.ShouldProcess('exposure NAT', 'Store inferred NAT translations')) {
+                Invoke-NfvJson -Method POST -Endpoint 'exposure/apply' -Body @{ dns_records = $false; accept_nat = $true }
+            }
+            return
+        }
+        if (-not $PSCmdlet.ShouldProcess("$PublicIp -> $PrivateIp", 'Add NAT entry')) { return }
+        $body = [ordered]@{ public_ip = $PublicIp; private_ip = $PrivateIp }
+        if ($null -ne $PublicPort) { $body.public_port = $PublicPort }
+        if ($null -ne $PrivatePort) { $body.private_port = $PrivatePort }
+        if ($Description) { $body.description = $Description }
+        Invoke-NfvJson -Method POST -Endpoint 'exposure/nat' -Body $body
+    }
+}
+
 function Export-NfvFirewallRule {
     <#
     .SYNOPSIS
@@ -1114,6 +1213,7 @@ Export-ModuleMember -Function @(
     'Import-NfvFlow', 'Export-NfvFlow', 'Get-NfvImport',
     'Import-NfvServer', 'Export-NfvServer',
     'Import-NfvRuleset', 'Import-NfvLoadBalancer', 'Export-NfvLoadBalancer',
+    'Import-NfvExposure', 'Export-NfvExposure', 'Add-NfvExposureNat',
     'Export-NfvFirewallRule', 'Export-NfvMigrationPlan', 'Export-NfvRuleAnalysis',
     'Get-NfvEgressDestination', 'Get-NfvEgressRange', 'Add-NfvEgressRange', 'Remove-NfvEgressRange',
     'Get-NfvEgressRule', 'Add-NfvEgressRule', 'Remove-NfvEgressRule', 'Get-NfvEgressCategory', 'Add-NfvEgressCategory',

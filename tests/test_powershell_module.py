@@ -253,3 +253,28 @@ Assert ((Import-Csv $f.FullName).Count -eq $dns.Count) 'dns csv file'
 """,
         tmp_path,
     )
+
+
+def test_exposure_cmdlets(server_url, tmp_path):
+    fix = Path(__file__).parent / "fixtures"
+    run_ps(
+        f"""
+$null = Connect-NetflowViz '{server_url}'
+function Assert($cond, $msg) {{ if (-not $cond) {{ throw "assert failed: $msg" }} }}
+$null = Import-NfvLoadBalancer -Path '{fix / "loadbalancers" / "netscaler_ns.conf"}'
+$i = @(Get-ChildItem '{fix / "exposure"}' -Include *.json, *.ndjson -Recurse | Import-NfvExposure)
+Assert ($i.Count -eq 3 -and ($i.kind -join ',') -match 'internetdb') 'imports'
+$n = Add-NfvExposureNat -PublicIp 94.237.10.12 -PrivateIp 172.16.10.12 -Description 'status page'
+Assert ($n.private_ip -eq '172.16.10.12' -and $null -eq $n.public_port) 'nat'
+$acc = Add-NfvExposureNat -AcceptInferred
+Assert ($acc.nat_added -eq 2) 'accept inferred'
+$f = @(Export-NfvExposure)
+Assert (@($f | Where-Object {{ $_.severity -eq 'high' -and $_.kind -eq 'ip-only-content' }}).Count -ge 2) 'findings'
+$s = @(Export-NfvExposure -Kind services)
+Assert (@($s | Where-Object {{ $_.ip -eq '94.237.10.10' -and $_.port -eq '443' -and $_.frontends -match 'cs_www_https' }}).Count -eq 1) 'services'
+Assert ((Export-NfvExposure -Kind analysis).summary.load_balancers -eq 1) 'analysis'
+$file = Export-NfvExposure -Kind services -Path svc.csv
+Assert ((Import-Csv $file.FullName).Count -eq $s.Count) 'csv file'
+""",
+        tmp_path,
+    )

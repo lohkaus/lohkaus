@@ -1,0 +1,8 @@
+[
+  {"ip": "94.237.10.10", "ports": [22, 80, 443], "hostnames": ["shop.example.com", "www.example.com"],
+   "cpes": ["cpe:/h:citrix:netscaler_adc"], "tags": [], "vulns": ["CVE-2023-4966", "CVE-2023-3519"]},
+  {"ip": "94.237.10.11", "ports": [443], "hostnames": ["partners.example.com"], "cpes": [], "tags": [], "vulns": []},
+  {"ip": "94.237.10.12", "ports": [80], "hostnames": [], "cpes": [], "tags": [], "vulns": []},
+  {"ip": "94.237.10.20", "ports": [3389, 8443], "hostnames": ["vpn.example.com"],
+   "cpes": ["cpe:/o:microsoft:windows"], "tags": ["self-signed"], "vulns": []}
+]

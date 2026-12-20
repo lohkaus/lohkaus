@@ -506,3 +506,54 @@ def test_load_balancers(page):
     page.click("#lb-apply button[type=submit]")
     page.wait_for_selector(".toast.success >> text=DNS names")
     no_errors(page)
+
+
+def test_internet_exposure(page):
+    from pathlib import Path
+
+    fix = Path(__file__).resolve().parents[1] / "fixtures"
+    goto(page, "loadbalancers")
+    page.wait_for_selector("#lb-detail #lb-drop, #lb-frontends")
+    if page.locator("#lb-detail #lb-drop").count():  # the load balancer test may have imported it already
+        page.set_input_files("#lb-detail #lb-file", str(fix / "loadbalancers" / "netscaler_ns.conf"))
+        page.click("#lb-inline-import")
+        page.wait_for_selector("#lb-frontends tbody tr[data-expand]")
+    goto(page, "exposure")
+    page.wait_for_selector("#ex-detail #ex-drop")  # empty state with inline import
+    page.set_input_files("#ex-detail #ex-file", str(fix / "exposure" / "internetdb.json"))
+    page.click("#ex-inline-import")
+    page.wait_for_selector("#ex-findings")
+    for name in ("scan.ndjson", "dnsdumpster_example.com.json"):
+        page.click("#ex-new")
+        page.set_input_files("dialog #ex-file", str(fix / "exposure" / name))
+        page.click("dialog button[type=submit]")
+        page.wait_for_selector(f".toast.success >> text={'scan' if 'scan' in name else 'DNS'}")
+    page.wait_for_function("() => document.querySelector('[data-tab=imports] .ra-count').textContent === '3'")
+    assert page.locator(".ra-tiles .tile").count() == 6
+    assert "serves content without a host name" in page.inner_text("#ex-findings")
+    page.click("[data-tab=services]")
+    page.click("#ex-services tr[data-expand='94.237.10.10:443']")
+    page.wait_for_selector("#ex-probes")
+    assert "cs_www_https" in page.inner_text("#ex-services") and "lb_shop" in page.inner_text("#ex-services")
+    page.click("[data-tab=nat]")
+    page.wait_for_selector("#ex-nat")
+    page.click("#ex-nat-add")
+    page.fill("dialog input[name=public_ip]", "94.237.10.12")
+    page.fill("dialog input[name=private_ip]", "172.16.10.12")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#ex-nat [data-del-nat]")
+    page.click("[data-accept-nat='*']")
+    page.wait_for_function("() => document.querySelectorAll('#ex-nat [data-del-nat]').length === 3")
+    page.click("[data-tab=names]")
+    page.wait_for_selector("#ex-names")
+    page.fill("#ex-filter", "status.example")
+    page.wait_for_function("() => document.querySelectorAll('#ex-names tbody tr').length === 1")
+    assert "default pool" in page.inner_text("#ex-names")
+    page.fill("#ex-filter", "")
+    page.click("#ex-apply button[type=submit]")
+    page.wait_for_selector(".toast.success >> text=public DNS names")
+    page.click("[data-tab=lbnames]")
+    page.wait_for_selector("#ex-lbnames tbody tr")
+    page.click("[data-tab=imports]")
+    page.wait_for_selector("#ex-imports tbody tr")
+    no_errors(page)

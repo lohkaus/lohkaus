@@ -63,6 +63,15 @@ class Settings:
     # Internet egress (FQDN) view and its /api/v1/egress API. "0" hides the view and the API.
     egress_enabled: bool = field(default_factory=lambda: os.environ.get("NETFLOWVIZ_EGRESS_ENABLED", "1") != "0")
 
+    # Internet exposure view: let the server fetch Shodan InternetDB / DNSDumpster data itself. Off by
+    # default because it sends our public addresses and domains to those services.
+    exposure_fetch: bool = field(default_factory=lambda: os.environ.get("NETFLOWVIZ_EXPOSURE_FETCH", "0") == "1")
+    internetdb_url: str = field(
+        default_factory=lambda: _env("NETFLOWVIZ_INTERNETDB_URL", "https://internetdb.shodan.io").rstrip("/"))
+    dnsdumpster_url: str = field(
+        default_factory=lambda: _env("NETFLOWVIZ_DNSDUMPSTER_URL", "https://api.dnsdumpster.com").rstrip("/"))
+    dnsdumpster_api_key: str = field(default_factory=lambda: _env("NETFLOWVIZ_DNSDUMPSTER_API_KEY"), repr=False)
+
     # --- authentication (see README "Authentication" and netflowviz/auth.py) ---------------------
     # "none" (default: reads open, optional NETFLOWVIZ_API_KEY for writes) or "oidc" (login required).
     auth_mode: str = field(default_factory=lambda: _env("NETFLOWVIZ_AUTH_MODE", "none").lower())
