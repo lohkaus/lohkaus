@@ -773,7 +773,7 @@ def create_app() -> FastAPI:
     async def policy_create(request: Request):
         b = await request.json()
         if b.get("kind") not in ("zone_isolation", "separate", "together", "max_hosts", "deny_flow", "isolate_application",
-                                 "environment_isolation"):
+                                 "environment_isolation", "boundary"):
             raise HTTPException(422, f"unknown policy kind {b.get('kind')!r}")
         p = {"id": st.next_id("p", st.policies), "enabled": True, "description": None, "params": {}, **b}
         st.policies.append(p)
@@ -994,6 +994,11 @@ def create_app() -> FastAPI:
     _add_region_routes(app, st, V)
     _add_core_routes(app, st, V)
     _add_label_routes(app, st, V)
+
+    @app.get(V + "/policies/boundary-presets")
+    def boundary_presets():
+        from lohkaus.analysis.boundaries import PRESETS
+        return PRESETS
     return app
 
 

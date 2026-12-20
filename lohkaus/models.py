@@ -188,6 +188,9 @@ class SegmentationPolicy(Base):
     * ``environment_isolation`` {"environments": ["prod", "test"]} - subnets never mix environments:
       nodes of each listed environment (empty list = all environments) only share a subnet with
       nodes of the same environment. Subnet names get the environment as prefix (``prod-dmz-web``).
+    * ``boundary`` {"src": {labels}, "dst": {labels}, "across": "env", "services": ["tcp/445"],
+      "bidirectional": true} - deny-first boundary by label (see ``analysis/boundaries.py``): the two sides
+      never share a subnet, covered observed traffic gets no allow rule, and explicit deny rules lead the rulebase.
     """
 
     __tablename__ = "segmentation_policies"

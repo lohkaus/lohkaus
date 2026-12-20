@@ -682,3 +682,23 @@ def test_labels(page, tmp_path):
     assert page.locator("#ep-tbl tbody tr").count() == 1
     assert "location=hel" in page.inner_text("#ep-tbl")
     no_errors(page)
+
+
+def test_boundary_policy(page):
+    goto(page, "policies")
+    page.wait_for_selector("#pol-table tbody tr")
+    page.click("#pol-new")
+    page.select_option("dialog select[name=kind]", "boundary")
+    page.click("#bnd-presets [data-preset='0']")
+    assert page.input_value("dialog input[name=b_across]") == "env"
+    assert "tcp/3389" in page.input_value("dialog input[name=b_services]")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#pol-table >> text=across different env")
+    page.click("#pol-new")
+    page.fill("dialog input[name=name]", "prod never test")
+    page.select_option("dialog select[name=kind]", "boundary")
+    page.fill("dialog input[name=b_src]", "env=prod")
+    page.fill("dialog input[name=b_dst]", "env=test|dev")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#pol-table >> text=env=prod ✕↔ env=test|dev")
+    no_errors(page)

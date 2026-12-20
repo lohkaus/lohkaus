@@ -9,13 +9,21 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..analysis import boundaries
 from ..models import SegmentationPolicy
 from .common import DB, not_found, policy_out
 
 router = APIRouter(prefix="/api/v1/policies", tags=["policies"])
 
+
+@router.get("/boundary-presets")
+def boundary_presets() -> list[dict[str, Any]]:
+    """Ready-made deny-first boundaries (e.g. no RDP / SMB between environments)."""
+    return boundaries.PRESETS
+
 POLICY_KINDS = (
     "zone_isolation", "separate", "together", "max_hosts", "deny_flow", "isolate_application", "environment_isolation",
+    "boundary",
 )
 
 
@@ -55,6 +63,8 @@ def validate_policy(kind: str, params: dict[str, Any] | None) -> dict[str, Any]:
         params["application"] = _str(params, "application")
     elif kind == "environment_isolation":
         params["environments"] = _str_list(params, "environments")  # [] = all environments
+    elif kind == "boundary":
+        params = boundaries.normalise(params)
     return params
 
 

@@ -99,6 +99,7 @@ def build_rules(
     collapse_ports: bool = True,
     default_deny: bool = True,
     selectors: dict[str, dict] | None = None,
+    deny: list[dict] | None = None,
 ) -> list[dict]:
     """Aggregate flows into allow rules (+ default deny).
 
@@ -174,6 +175,22 @@ def build_rules(
             -1 if r["port"] is None else r["port"],
         )
     )
+    # explicit deny rules (deny-first boundaries) go before every allow rule
+    denies = []
+    seen: set = set()
+    for d in deny or []:
+        key = (d["src_subnet"], d["dst_subnet"], d["protocol"], d.get("port"), d.get("port_end"))
+        if key in seen:
+            continue
+        seen.add(key)
+        denies.append({
+            "src_subnet": d["src_subnet"], "src_cidr": cidrs.get(d["src_subnet"], ANY),
+            "dst_subnet": d["dst_subnet"], "dst_cidr": cidrs.get(d["dst_subnet"], ANY),
+            "protocol": str(d.get("protocol") or ANY).lower(), "port": d.get("port"), "port_end": d.get("port_end"),
+            "action": "deny", "connections": 0, "applications": [], "external_addresses": [],
+            "deny_comment": d.get("comment") or "deny",
+        })
+    raw = denies + raw
     rules = []
     for i, r in enumerate(raw, start=1):
         port = _port_str(r)
@@ -183,6 +200,9 @@ def build_rules(
         r["comment"] = f"observed {r['connections']} connections" + (
             f": {', '.join(apps[:5])}{' ...' if len(apps) > 5 else ''}" if apps else ""
         )
+        if r["action"] == "deny":
+            r["name"] = "deny_" + r["name"]
+            r["comment"] = r.pop("deny_comment")
         if INTERNAL in (r["src_subnet"], r["dst_subnet"]):
             r["comment"] = "core service, every internal subnet; " + r["comment"]
         out = {k: r[k] for k in RULE_KEYS}
@@ -246,10 +266,6 @@ def _is_portproto(proto: str) -> bool:
 
 def _icmp(proto: str) -> bool:
     return proto in ("icmp", "icmpv6", "ipv6-icmp")
-
-
-def _allow_rules(rules: list[dict]) -> list[dict]:
-    return [r for r in rules if r["action"] == "allow"]
 
 
 # --------------------------------------------------------------------------- renderers
@@ -329,9 +345,6 @@ def render_nftables(rules: list[dict]) -> str:
         return f"{fam} {direction} @{_safe(name).replace('-', '_').replace('.', '_')} "
 
     for r in rules:
-        if r["action"] != "allow":
-            out.append(f'    counter drop comment "{r["name"]}"')
-            continue
         line = "    " + addr(r["src_cidr"], r["src_subnet"], "saddr") + addr(r["dst_cidr"], r["dst_subnet"], "daddr")
         proto = r["protocol"]
         if _is_portproto(proto):
@@ -340,7 +353,8 @@ def render_nftables(rules: list[dict]) -> str:
             line += "meta l4proto { icmp, ipv6-icmp } "
         elif proto != ANY:
             line += f"meta l4proto {proto} "
-        line += f'accept comment "{r["name"][:120]}"'
+        line += (f'accept comment "{r["name"][:120]}"' if r["action"] == "allow"
+                 else f'counter drop comment "{r["name"][:120]}"')
         out.append(line)
     out += ["  }", "}"]
     return "\n".join(out) + "\n"
@@ -351,7 +365,7 @@ def render_paloalto(rules: list[dict]) -> str:
     for name, cidr in _objects(rules).items():
         out.append(f'set address {_safe(name)} ip-netmask {cidr}')
     services: dict[str, dict] = {}
-    for r in _allow_rules(rules):
+    for r in rules:  # deny rules (boundaries) reference services too
         if _is_portproto(r["protocol"]) and r["port"] is not None:
             services[_service_name(r)] = r
     for sname, r in sorted(services.items()):
@@ -398,7 +412,7 @@ def render_fortigate(rules: list[dict]) -> str:
             out += [f'    edit "{name[:79]}"', f"        set ip6 {cidr}", "    next"]
         out.append("end")
     services: dict[str, dict] = {}
-    for r in _allow_rules(rules):
+    for r in rules:  # deny rules (boundaries) reference services too
         if _is_portproto(r["protocol"]) and r["port"] is not None:
             services[_service_name(r)] = r
     if services:
