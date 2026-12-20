@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from ..auth import authorize
@@ -80,3 +80,15 @@ def resolve_application(db: Session, application_id: int | None, application: st
             db.flush()
         return app
     return None
+
+
+def aerleon_response(rules: list[dict], name: str, targets: str | None, filename: Callable[[str], str]) -> Response:
+    """Firewall rules as an Aerleon policy zip (policies/, def/), see analysis/aerleon_export."""
+    from ..analysis import aerleon_export
+
+    try:
+        body = aerleon_export.render_zip(rules, name, aerleon_export.parse_targets(targets))
+    except aerleon_export.AerleonExportError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    headers = {"Content-Disposition": f'attachment; filename="{filename(name)}"'}
+    return Response(content=body, media_type="application/zip", headers=headers)

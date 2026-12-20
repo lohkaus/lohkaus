@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..analysis import firewall
+from .common import aerleon_response
 from ..analysis.plans import PlanError, compare, plan_layout, endpoint_index, seed_plan
 from ..analysis.service import load_policies
 from ..auth import current_principal
@@ -264,7 +265,10 @@ def compare_plan(plan_id: int, recommendation_id: int | None = Query(None), db: 
 @router.get("/{plan_id}/firewall-rules")
 def plan_firewall_rules(
     plan_id: int,
-    format: str = Query("json", pattern="^(json|csv|iptables|nftables|paloalto|fortigate|cisco-asa)$"),
+    format: str = Query("json", pattern="^(json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|aerleon)$"),
+    aerleon_targets: str | None = Query(
+        None, description="aerleon format: comma-separated Aerleon targets (default cisco,juniper,arista)"
+    ),
     db: Session = Depends(get_db),
 ):
     p = _get(db, plan_id)
@@ -275,6 +279,8 @@ def plan_firewall_rules(
     rules = res["layouts"]["plan"]["firewall_rules"]
     if format == "json":
         return rules
+    if format == "aerleon":
+        return aerleon_response(rules, re.sub(r"[^A-Za-z0-9_.-]+", "-", p.name).strip("-") or "plan", aerleon_targets, lambda slug: f"{slug}-plan-{plan_id}-aerleon.zip")
     media, ext = firewall.FORMAT_INFO[format]
     body = firewall.render(rules, format)
     slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", p.name).strip("-") or "plan"

@@ -72,6 +72,16 @@ class Settings:
         default_factory=lambda: _env("NETFLOWVIZ_DNSDUMPSTER_URL", "https://api.dnsdumpster.com").rstrip("/"))
     dnsdumpster_api_key: str = field(default_factory=lambda: _env("NETFLOWVIZ_DNSDUMPSTER_API_KEY"), repr=False)
 
+    # Akvorado (https://github.com/akvorado/akvorado) as a flow source: its ClickHouse HTTP interface,
+    # e.g. http://clickhouse:8123. Empty = the "Import from Akvorado" action is off. Use a read-only user.
+    akvorado_clickhouse_url: str = field(
+        default_factory=lambda: _env("NETFLOWVIZ_AKVORADO_CLICKHOUSE_URL").rstrip("/"))
+    akvorado_clickhouse_user: str = field(default_factory=lambda: _env("NETFLOWVIZ_AKVORADO_CLICKHOUSE_USER"))
+    akvorado_clickhouse_password: str = field(
+        default_factory=lambda: _env("NETFLOWVIZ_AKVORADO_CLICKHOUSE_PASSWORD"), repr=False)
+    akvorado_clickhouse_database: str = field(
+        default_factory=lambda: _env("NETFLOWVIZ_AKVORADO_CLICKHOUSE_DATABASE", "default"))
+
     # --- authentication (see README "Authentication" and netflowviz/auth.py) ---------------------
     # "none" (default: reads open, optional NETFLOWVIZ_API_KEY for writes) or "oidc" (login required).
     auth_mode: str = field(default_factory=lambda: _env("NETFLOWVIZ_AUTH_MODE", "none").lower())

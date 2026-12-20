@@ -186,6 +186,14 @@ def test_plans_api_roundtrip(client, session):
     assert rules and rules[-1]["action"] == "deny"
     txt = client.get(f"/api/v1/plans/{plan['id']}/firewall-rules", params={"format": "iptables"})
     assert txt.status_code == 200 and "iptables" in txt.text
+    z = client.get(f"/api/v1/plans/{plan['id']}/firewall-rules", params={"format": "aerleon", "aerleon_targets": "cisco,nokiasrl"})
+    assert z.status_code == 200 and z.headers["content-type"] == "application/zip"
+    import io
+    import zipfile
+    names = zipfile.ZipFile(io.BytesIO(z.content)).namelist()
+    assert "def/networks.yaml" in names and "def/services.yaml" in names and any(n.startswith("policies/") for n in names)
+    bad_t = client.get(f"/api/v1/plans/{plan['id']}/firewall-rules", params={"format": "aerleon", "aerleon_targets": "nope"})
+    assert bad_t.status_code == 422 and "unknown Aerleon target" in bad_t.text
 
     lst = client.get("/api/v1/plans").json()
     assert lst[0]["id"] == plan["id"] and lst[0]["assignment_count"] >= 1
