@@ -121,6 +121,16 @@ class Boundary:
             return True
         return self.bidirectional and self.in_src(b) and self.in_dst(a)
 
+    def side(self, labels: dict[str, str]) -> tuple[bool, bool, str | None]:
+        """(in src, in dst, across value): everything ``blocks_pair`` needs, for deduplication."""
+        return (self.in_src(labels), self.in_dst(labels), self.value(labels))
+
+    def blocks_sides(self, a: tuple[bool, bool, str | None], b: tuple[bool, bool, str | None]) -> bool:
+        """``blocks_pair`` on precomputed ``side`` tuples."""
+        if self.across and (not a[2] or not b[2] or a[2] == b[2]):
+            return False
+        return (a[0] and b[1]) or (self.bidirectional and b[0] and a[1])
+
     def blocks_service(self, proto: Any, port: Any) -> bool:
         if not self.services:
             return True

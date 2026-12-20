@@ -339,14 +339,14 @@ def _boundary_denies(lay: Layout, index: dict[str, dict[str, Any]], prob: Proble
     """Explicit deny rules between subnets on the two sides of each boundary."""
     if not prob.boundaries:
         return []
-    sets: dict[str, set[tuple]] = defaultdict(set)
-    for ip, sn in lay.subnet_of.items():
-        sets[sn].add(tuple(sorted((index[ip].get("labels") or {}).items())))
     out: list[dict[str, Any]] = []
     for b in prob.boundaries:
+        sets: dict[str, set[tuple]] = defaultdict(set)
+        for ip, sn in lay.subnet_of.items():
+            sets[sn].add(b.side(index[ip].get("labels") or {}))
         for sa in sorted(sets):
             for sb in sorted(sets):
-                if sa == sb or not any(b.blocks_pair(dict(x), dict(y)) for x in sets[sa] for y in sets[sb]):
+                if sa == sb or not any(b.blocks_sides(x, y) for x in sets[sa] for y in sets[sb]):
                     continue
                 for proto, lo, hi in b.services or [("any", None, None)]:
                     out.append({"src_subnet": sa, "dst_subnet": sb, "protocol": proto, "port": lo,

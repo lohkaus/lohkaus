@@ -1237,13 +1237,13 @@ class Problem:
         if not self.boundaries:
             return out
         groups = lay.groups()
-        labels_of = {g: {tuple(sorted(self.units[u].labels.items())) for u in lay.members[g]} for g in groups}
         for b in self.boundaries:
+            sides = {g: {b.side(self.units[u].labels) for u in lay.members[g]} for g in groups}
             for ga in groups:
                 for gb in groups:
                     if ga == gb:
                         continue
-                    if not any(b.blocks_pair(dict(la), dict(lb)) for la in labels_of[ga] for lb in labels_of[gb]):
+                    if not any(b.blocks_sides(x, y) for x in sides[ga] for y in sides[gb]):
                         continue
                     for svc in b.services or [("any", None, None)]:
                         out.append({"src_subnet": gname[ga], "dst_subnet": gname[gb], "protocol": svc[0],
