@@ -94,6 +94,8 @@ def create_app(database_url: str | None = None) -> FastAPI:
     app.include_router(regions_router)  # /api/v1/regions (data centre / cloud regions, region migration)
     from .api.exposure import router as exposure_router
     app.include_router(exposure_router)  # /api/v1/exposure (internet exposure, mapped to load balancer rules)
+    from .api.summary import router as summary_router
+    app.include_router(summary_router)  # /api/v1/summary (management summary: requirements today vs planned target)
     if get_settings().egress_enabled:
         from .api.egress import router as egress_router
         app.include_router(egress_router)  # /api/v1/egress (internet egress by FQDN)

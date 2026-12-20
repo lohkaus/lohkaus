@@ -3,7 +3,7 @@ import { html, setHTML, fmtNum, fmtBytes, fmtCompact, fmtDate, loading, emptySta
 
 export async function render(el) {
   setHTML(el, html`
-    <div class="page-head"><h1>Overview</h1><span class="sub">What has been collected so far</span>
+    <div class="page-head"><h1>Collected data</h1><span class="sub">Flows, endpoints and imports collected so far</span>
       <span class="spacer"></span><a class="btn" href="#/import">⇧ Import flows</a><a class="btn primary" href="#/map">Open flow map</a></div>
     <div id="ov-tiles" class="tiles">${loading()}</div>
     <div class="grid cols-2">

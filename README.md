@@ -22,10 +22,13 @@ Lohkaus shows the network flows between applications in an existing environment.
                                       │                     │                                 │
                                       │                     └─► firewall rules (7 formats)    │
                                       │ regions (DC / cloud) ─► region migration + re-subnet   │
-                                      │ web UI (flow map, inventory, policies, recommendations)│
+                                      │ web UI (summary, flow map, inventory, recommendations) │
                                       └────────────────────────────────────────────────────────┘
 ```
 
+* **Management summary** ([API](docs/API.md#management-summary), the UI front page). One page for managers and directors: how many segmentation requirements production meets today and how many the planned target (a re-subnet plan or a recommendation) would meet, each requirement side by side with what breaks it, what the target fixes or still leaves open, and the security posture of both (risky-port traffic across borders, blast radius, traffic crossing firewalls, rules needed). Production hygiene from the other views (inventory coverage, high-risk hosts, internet exposure, unapproved egress, overly broad firewall rules) sits below. The page prints cleanly for a report.
+
+  ![Management summary: production today vs the planned target](docs/screenshots/summary.png)
 * **Generic flow database and API.** Every source is converted into one [canonical flow record](docs/API.md#canonical-flow-record). Only `src_ip` and `dst_ip` are required. Flows are stored aggregated per (source, src, dst, protocol, port, action), so importing the same traffic again only adds to the counters. Endpoints are mapped to applications from app hints in the flows, from CIDR mapping rules, or from an imported server list.
 * **Visualization.** An interactive map at application or endpoint level. Nodes can be coloured or grouped by zone, environment or current subnet. Connections that cross **security zone** or **environment** borders are highlighted, and there is a border-crossings table. You can filter by environment, zone or selected applications (with or without their neighbours). Group view collapses each zone, environment or subnet into one node, so only group-to-group connections are drawn; servers without a group stay as individual nodes. You can expand a group to drill into it. On busy maps the smallest connections are hidden until you click "show".
 * **Subnet recommendation.** Hard segmentation requirements are applied first: zone isolation, environment isolation, apps kept together or apart, isolated apps, max hosts per subnet, denied zone pairs, and **deny-first boundaries** by label (for example "no RDP / SMB / WinRM between environments" or "prod never talks to dev"; the two sides never share a subnet, covered traffic gets no allow rule, and the exported rulebase starts with explicit deny rules). Within those limits, apps are grouped to minimise traffic crossing subnets. Address blocks are then allocated from your base range, with each zone kept contiguous so it can be summarised. An LLM then reviews the proposal: the Anthropic API (default) or any OpenAI-compatible model, including self-hosted ones (see [AI backends](#ai-backends)). It can propose moves between subnets, names and rationales. Every move is checked against the hard constraints, and the AI version is only kept if cross-subnet traffic doesn't get worse. If no API credentials are configured, the deterministic result is used.
@@ -249,7 +252,7 @@ python3 -m syslog_exporter ... --source fw-dc1 --api-key nfv_...      # sent as 
 
 ## Docker
 
-Released images are published to `ghcr.io/lohkaus/lohkaus` (tags `latest`, `0.8`, `0.8.0`, for linux/amd64 and linux/arm64). Each [GitHub release](https://github.com/lohkaus/lohkaus/releases) ships a `docker-compose.yml` pinned to its image, the Swarm stack and the syslog exporter `.pyz`. To publish a release, push a `vX.Y.Z` tag (see `.github/workflows/release.yml`).
+Released images are published to `ghcr.io/lohkaus/lohkaus` (tags `latest`, `0.9`, `0.9.0`, for linux/amd64 and linux/arm64). Each [GitHub release](https://github.com/lohkaus/lohkaus/releases) ships a `docker-compose.yml` pinned to its image, the Swarm stack and the syslog exporter `.pyz`. To publish a release, push a `vX.Y.Z` tag (see `.github/workflows/release.yml`).
 
 The image includes the SQLite, PostgreSQL and SQL Server (ODBC Driver 18) drivers, both AI providers and OIDC support. Every `LOHKAUS_*`, `ANTHROPIC_*` and `OPENAI_*` setting can also be read from a file by setting `<NAME>_FILE`, for example from Docker secrets: `LOHKAUS_DATABASE_URL_FILE=/run/secrets/lohkaus_db_url`.
 
@@ -273,7 +276,7 @@ SQL Server needs about 2 GB of RAM. To run only the app on SQLite instead, use `
 printf '%s' 'mssql+pyodbc://lohkaus:PASSWORD@sql01.example.com:1433/lohkaus?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes' \
   | docker secret create lohkaus_db_url -
 openssl rand -hex 32 | docker secret create lohkaus_session_secret -
-LOHKAUS_IMAGE=ghcr.io/lohkaus/lohkaus:0.8.0 docker stack deploy -c deploy/swarm/stack.yml lohkaus
+LOHKAUS_IMAGE=ghcr.io/lohkaus/lohkaus:0.9.0 docker stack deploy -c deploy/swarm/stack.yml lohkaus
 ```
 
 The database must already exist. The SQL login needs `db_ddladmin`, because tables are created and upgraded on startup, plus `db_datareader` and `db_datawriter`. Sessions and OIDC login state live in signed cookies, so any replica can serve any request. Put a TLS-terminating proxy in front and set `LOHKAUS_PUBLIC_URL` when you use OIDC.

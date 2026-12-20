@@ -1,6 +1,7 @@
 // Entry point: hash router, theme + API key handling.
 import { $, $$, html, setHTML, toast, toastError, openModal } from './util.js';
 import { getApiKey, setApiKey, featureOn } from './api.js';
+import * as summary from './views/summary.js';
 import * as overview from './views/overview.js';
 import * as flowmap from './views/flowmap.js';
 import * as flows from './views/flows.js';
@@ -18,7 +19,7 @@ import * as regionsView from './views/regions.js';
 import * as riskView from './views/risk.js';
 import { initAuth } from './auth.js';
 
-const VIEWS = { overview, map: flowmap, flows, import: importer, inventory, policies, recommendations };
+const VIEWS = { summary, overview, map: flowmap, flows, import: importer, inventory, policies, recommendations };
 VIEWS.admin = admin;  // API tokens + audit log (admins; see auth.js)
 VIEWS.rules = rulesView;  // existing firewall ruleset analysis (views/rules.js)
 VIEWS.plans = plansView;  // user-driven re-subnetting (views/plans.js)
@@ -35,14 +36,14 @@ function parseHash() {
   const [pathPart, queryPart] = h.split('?');
   const parts = pathPart.split('/').filter(Boolean).map(decodeURIComponent);
   const query = Object.fromEntries(new URLSearchParams(queryPart || ''));
-  return { name: parts[0] || 'overview', args: parts.slice(1), query };
+  return { name: parts[0] || 'summary', args: parts.slice(1), query };
 }
 
 async function route() {
   const { name, args, query } = parseHash();
   const enabled = name in VIEWS && !(name === 'egress' && !featureOn('egress'));
-  const view = enabled ? VIEWS[name] : overview;
-  const key = enabled ? name : 'overview';
+  const view = enabled ? VIEWS[name] : summary;
+  const key = enabled ? name : 'summary';
   $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === key));
   // views may handle sub-route changes in place (e.g. recommendation id)
   if (current === view && view.update && view.update(args, query) !== false) return;

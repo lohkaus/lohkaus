@@ -995,6 +995,7 @@ def create_app() -> FastAPI:
     _add_core_routes(app, st, V)
     _add_label_routes(app, st, V)
     _add_risk_routes(app, st, V)
+    _add_summary_routes(app, st, V)
 
     @app.get(V + "/policies/boundary-presets")
     def boundary_presets():
@@ -1709,3 +1710,34 @@ def _add_risk_routes(app: FastAPI, st: Store, V: str) -> None:
             raise HTTPException(404, f"{ip} is not an internal endpoint seen in flows")
         o["recommendation"] = {"id": rec["id"], "name": rec["name"]} if rec else None
         return o
+
+
+def _add_summary_routes(app: FastAPI, st: Store, V: str) -> None:
+    """/api/v1/summary: the real (pure) management summary over the mock endpoint graph, plans and recommendations."""
+    from lohkaus.analysis.summary import summarize
+
+    @app.get(V + "/summary")
+    def summary(target: str = "auto", target_id: int | None = None):
+        plans = sorted(getattr(st, "plans", []), key=lambda p: -p["id"])
+        recs = [r for r in sorted(st.recs, key=lambda r: -r["id"]) if r.get("status", "completed") == "completed"]
+        targets = ([{"type": "plan", "id": p["id"], "name": p["name"], "updated_at": None} for p in plans]
+                   + [{"type": "recommendation", "id": r["id"], "name": r["name"], "approved": bool(r.get("approved_at")),
+                       "updated_at": None} for r in recs])
+        if target == "auto":
+            chosen = targets[0] if targets else None
+        elif target == "none":
+            chosen = None
+        else:
+            chosen = next((t for t in targets if t["type"] == target and t["id"] == target_id), None)
+            if chosen is None:
+                raise HTTPException(404, f"{target} {target_id} not found")
+        plan = rec = None
+        if chosen and chosen["type"] == "plan":
+            plan = next(p for p in plans if p["id"] == chosen["id"])
+        elif chosen:
+            rec = next(r for r in recs if r["id"] == chosen["id"])["result"]
+        out = summarize(st.graph(level="endpoint", action="allow"), st.policies, plan=plan, recommendation=rec)
+        out.update(disabled_requirements=sum(1 for p in st.policies if not p.get("enabled", True)), target_info=chosen,
+                   targets=targets, hygiene={"inventory": {"endpoints": out["endpoints"], "unmapped": 0, "mapped_ratio": 1.0},
+                                             "risk": None, "exposure": None, "egress": None, "rules": None})
+        return out
