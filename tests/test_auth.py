@@ -383,3 +383,17 @@ def test_login_is_audited(oc, idp):
     items = oc.get("/api/v1/audit", headers=bearer(idp, "admin")).json()["items"]
     assert [e["action"] for e in items[:2]] == ["auth.logout", "auth.login"]
     assert items[1]["actor"] == "a@example.com" and items[1]["role"] == "viewer"
+
+
+def test_read_only_mode(client, monkeypatch):
+    assert client.post("/api/v1/flows/import", json={"flows": FLOWS}).status_code == 200
+    monkeypatch.setenv("LOHKAUS_READ_ONLY", "1")
+    me = client.get("/api/v1/auth/me").json()
+    assert me["read_only"] is True and me["role"] == "viewer"
+    assert client.get("/api/v1/stats").status_code == 200
+    assert client.get("/api/v1/flows").status_code == 200
+    r = client.post("/api/v1/flows/import", json={"flows": FLOWS})
+    assert r.status_code == 403 and "read-only" in r.text
+    assert client.delete("/api/v1/flows").status_code == 403
+    assert client.get("/api/v1/tokens").status_code == 403  # admin views too
+    assert client.post("/api/v1/plans/compare", json={}).status_code != 403  # viewer preview stays open

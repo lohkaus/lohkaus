@@ -1,0 +1,84 @@
+name: Demo
+
+# Builds the read-only demo image (latest release + sample data, deploy/demo/) and deploys it to Cloud Run.
+# Every deploy is a new revision with a fresh copy of the data, so the nightly run resets the demo.
+# One-time Google Cloud setup: docs/demo-gcp.md. Repository variables used: GCP_PROJECT_ID, GCP_REGION,
+# GCP_WIF_PROVIDER, GCP_DEPLOY_SA (the job is skipped until GCP_WIF_PROVIDER is set).
+on:
+  schedule:
+    - cron: "17 2 * * *"  # nightly reset, 02:17 UTC
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      base_image:
+        description: Image to put the demo data on
+        default: ghcr.io/lohkaus/lohkaus:latest
+
+permissions:
+  contents: read
+  packages: read
+  id-token: write  # Workload Identity Federation
+
+concurrency:
+  group: demo
+  cancel-in-progress: false
+
+env:
+  SERVICE: lohkaus-demo
+  REPOSITORY: lohkaus
+
+jobs:
+  deploy:
+    if: vars.GCP_WIF_PROVIDER != '' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    environment:
+      name: demo
+      url: ${{ steps.deploy.outputs.url }}
+    env:
+      REGION: ${{ vars.GCP_REGION || 'europe-north1' }}
+      BASE_IMAGE: ${{ github.event.inputs.base_image || 'ghcr.io/lohkaus/lohkaus:latest' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Build the demo image
+        run: |
+          IMAGE="${REGION}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${REPOSITORY}/${SERVICE}:$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          docker pull "$BASE_IMAGE"
+          DOCKER_BUILDKIT=1 docker build -f deploy/demo/Dockerfile --build-arg BASE_IMAGE="$BASE_IMAGE" -t "$IMAGE" .
+      - name: Smoke test
+        run: |
+          docker run -d --name demo -p 8000:8000 "$IMAGE"
+          for i in $(seq 1 30); do curl -fsS http://localhost:8000/api/v1/health && break; sleep 2; done
+          curl -fsS http://localhost:8000/api/v1/stats
+          curl -fsS http://localhost:8000/api/v1/auth/me | grep -q '"read_only":true'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE http://localhost:8000/api/v1/flows)" = 403
+          docker rm -f demo
+      - name: Push
+        run: |
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          docker push "$IMAGE"
+      - name: Deploy to Cloud Run
+        id: deploy
+        run: |
+          gcloud run deploy "$SERVICE" \
+            --project "${{ vars.GCP_PROJECT_ID }}" --region "$REGION" \
+            --image "$IMAGE" --port 8000 \
+            --service-account "lohkaus-demo-run@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
+            --allow-unauthenticated --cpu 1 --memory 1Gi --concurrency 40 \
+            --min-instances 0 --max-instances 3 --timeout 60 \
+            --labels app=lohkaus,env=demo --quiet
+          echo "url=$(gcloud run services describe "$SERVICE" --project "${{ vars.GCP_PROJECT_ID }}" --region "$REGION" --format='value(status.url)')" >> "$GITHUB_OUTPUT"
+      - name: Check the deployed demo
+        run: curl -fsS "${{ steps.deploy.outputs.url }}/api/v1/health"

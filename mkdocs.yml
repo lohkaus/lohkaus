@@ -1,0 +1,47 @@
+# Documentation site (https://lohkaus.eu), published to the gh-pages branch by .github/workflows/docs.yml.
+# Local preview: pip install mkdocs-material && python scripts/build_docs.py && mkdocs serve
+site_name: Lohkaus
+site_description: Network segmentation from real traffic - flow maps, subnet design and firewall rules
+site_url: https://lohkaus.eu/
+repo_url: https://github.com/lohkaus/lohkaus
+repo_name: lohkaus/lohkaus
+edit_uri: ""
+docs_dir: build/docs-src
+site_dir: build/site
+strict: false
+
+theme:
+  name: material
+  logo: assets/favicon.svg
+  favicon: assets/favicon.svg
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: blue
+      toggle: {icon: material/brightness-7, name: Dark mode}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: blue
+      toggle: {icon: material/brightness-4, name: Light mode}
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.highlight
+
+nav:
+  - Home: index.md
+  - Live demo: https://demo.lohkaus.eu/
+  - API: API.md
+  - Integrations (Akvorado, Aerleon): INTEGRATIONS.md
+  - PowerShell module: powershell.md
+  - Syslog exporters: exporters.md
+  - Demo on Google Cloud: demo-gcp.md
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.highlight
+  - pymdownx.superfences

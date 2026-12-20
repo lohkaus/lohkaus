@@ -162,7 +162,8 @@ def me(request: Request) -> dict[str, Any]:
     return {
         "mode": settings.auth_mode, "authenticated": authenticated,
         "user": p.name or p.subject if p else None, "email": p.email if p else None,
-        "role": p.role if p else None, "kind": p.kind if p else None,
+        "role": ("viewer" if p else None) if settings.read_only else (p.role if p else None),
+        "kind": p.kind if p else None, "read_only": settings.read_only,
         "source_scope": p.source_scope if p else None,
         "api_key_required": bool(settings.api_key) and settings.auth_mode == "none",
         "login_url": "/auth/login" if settings.auth_mode == "oidc" else None,

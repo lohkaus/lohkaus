@@ -87,6 +87,14 @@ jobs:
           curl -fsS http://localhost:8000/api/v1/stats
           curl -fsS http://localhost:8000/ | grep -q "Lohkaus"
           docker exec nfv python -c "import pyodbc; print([d for d in pyodbc.drivers()])" | grep -q "ODBC Driver 18"
+      - name: Build and smoke test the read-only demo image
+        run: |
+          DOCKER_BUILDKIT=1 docker build -f deploy/demo/Dockerfile --build-arg BASE_IMAGE=lohkaus:ci -t lohkaus-demo:ci .
+          docker run -d --name demo -p 8001:8000 lohkaus-demo:ci
+          for i in $(seq 1 30); do curl -fsS http://localhost:8001/api/v1/health && break; sleep 2; done
+          curl -fsS http://localhost:8001/api/v1/stats | python3 -c "import json,sys; s=json.load(sys.stdin); print(s); assert s['flows'] > 0 and s['recommendations'] > 0"
+          curl -fsS http://localhost:8001/api/v1/auth/me | grep -q '"read_only":true'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE http://localhost:8001/api/v1/flows)" = 403
       - name: Validate compose and stack files
         run: |
           cp deploy/compose/.env.example .env

@@ -1,5 +1,7 @@
 # Lohkaus
 
+**[Documentation](https://lohkaus.eu/) · [Live demo](https://demo.lohkaus.eu/) (read-only, reset nightly)**
+
 Lohkaus shows the network flows between applications in an existing environment. It then recommends a subnet structure that keeps as much traffic as possible inside subnets while still meeting your segmentation requirements, and generates the firewall rules that design needs. Claude can review and refine the recommendation.
 
 ![Flow map with zone and environment border crossings highlighted](docs/screenshots/flow-map.png)
@@ -96,6 +98,7 @@ python3 -m syslog_exporter '/var/log/firewalls/*.log' --state /var/lib/lohkaus/e
 | `LOHKAUS_SESSION_SECRET` | | oidc: **required**, random string used to sign session cookies |
 | `LOHKAUS_SESSION_MAX_AGE` | `28800` | oidc: session lifetime in seconds |
 | `LOHKAUS_PUBLIC_URL` | request URL | External base URL; redirect URI = `<url>/auth/callback`; https makes cookies `Secure` |
+| `LOHKAUS_READ_ONLY` | `0` | `1` = read-only server (public demo): every request that would change data gets 403 and the UI treats every visitor as a viewer |
 | `LOHKAUS_EGRESS_ENABLED` | `1` | Set to `0` to hide the Internet egress view and its `/api/v1/egress` API |
 | `LOHKAUS_EXPOSURE_FETCH` | `0` | Set to `1` to let the Internet exposure view fetch Shodan InternetDB and DNSDumpster data itself (sends your public addresses / domain to those services) |
 | `LOHKAUS_DNSDUMPSTER_API_KEY` | empty | DNSDumpster API key for the fetch; `LOHKAUS_INTERNETDB_URL` / `LOHKAUS_DNSDUMPSTER_URL` override the service URLs |
