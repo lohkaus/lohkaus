@@ -18,7 +18,10 @@ The public demo at <https://demo.lohkaus.eu> is the released container image wit
 
 ## One-time setup
 
-Run these commands in [Cloud Shell](https://shell.cloud.google.com/) or anywhere with `gcloud` installed. Change `PROJECT_ID` if the name is taken, because project IDs are global.
+Run these commands in [Cloud Shell](https://shell.cloud.google.com/) or anywhere with `gcloud` installed, all in the same shell session, because later steps reuse the variables.
+
+!!! note "Project ID"
+    `PROJECT_ID` is the project **ID**, which can differ from its name: a project created in the console often gets a suffix, such as `lohkaus-demo-518310`. Cloud Shell shows the ID in its prompt, and `gcloud projects list` lists them. If the project already exists, set `PROJECT_ID` to its ID and skip `gcloud projects create` and the billing commands.
 
 ### 1. Project and APIs
 
