@@ -406,6 +406,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#management-summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Management summary
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#sources" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -973,6 +984,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#management-summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Management summary
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#sources" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1489,6 +1511,13 @@
 <li><code>GET /api/v1/stats</code> -&gt; <code>{"flows", "endpoints", "applications", "sources", "policies", "recommendations", "total_connections", "total_bytes", "unmapped_endpoints", "zone_crossing_connections", "environment_crossing_connections", "zone_crossing_pairs", "environment_crossing_pairs"}</code>
   Crossing counts cover all actions and use the endpoints' effective zone / environment (see <code>/crossings</code>).</li>
 </ul>
+<h3 id="management-summary">Management summary<a class="headerlink" href="#management-summary" title="Permanent link">&para;</a></h3>
+<p>The UI front page ("Summary"): how well today's production network and a planned target meet the segmentation requirements (<code>analysis/summary.py</code>, <code>api/summary.py</code>).
+- <code>GET /api/v1/summary?target=auto|plan|recommendation|none&amp;target_id=</code> -&gt; <code>{endpoints, current, target, requirements, changes, notes, disabled_requirements, target_info, targets, hygiene}</code>.
+  <code>target=auto</code> (default) picks the most recently saved re-subnet plan, else the approved (or newest) completed recommendation; <code>plan</code> / <code>recommendation</code> need <code>target_id</code> (404 when it doesn't exist); <code>none</code> evaluates today only. <code>targets</code> lists every plan and completed recommendation that can be picked.
+  <code>requirements</code>: one row per enabled segmentation policy, each checked on its own on the endpoint-level graph of allowed flows: <code>{name, kind, kind_label, description, current: {met, findings, details, forbidden_connections}, target: {met, findings, details, blocked_connections} | null, change: fixed|broken|still_open|kept|null}</code>. Subnet findings are the plan evaluator's violations (mixed zones / environments, apps apart or together, isolated apps, subnet size, both sides of a boundary in one subnet). Today, observed allowed traffic that a <code>deny_flow</code> policy or a deny-first boundary forbids is a finding too; in the target that traffic is denied by the generated rules (<code>blocked_connections</code>).
+  <code>current</code> / <code>target</code>: <code>{requirements_total, requirements_met, score (met / total), status: good|warning|bad|unknown, findings, warnings, security: {total_connections, crossing_connections, crossing_ratio, subnets, firewall_rules, risky_connections, risky_paths, mean_reach: {direct_hosts, lateral_hosts}, endpoints_moved}}</code>. Today's risky numbers are observed flows on risky ports crossing a border (as <code>/risk</code>); the target's are its allow rules on risky ports. <code>mean_reach</code> is the mean blast radius (see <code>/risk/blast-radius</code>).
+  <code>hygiene</code>: production numbers from the other views, each <code>null</code> without data: <code>inventory {endpoints, unmapped, mapped_ratio}</code>, <code>risk {hosts_scored, hosts_high_risk, vulnerable_hosts}</code>, <code>exposure {public_ips, services, open_vulns, findings_high, findings, risky_services}</code>, <code>egress {destinations, unapproved, denied, allowed}</code>, <code>rules {rulesets, rules, unused, broad_high, shadowed}</code> (latest analysis of each ruleset).</p>
 <h3 id="sources">Sources<a class="headerlink" href="#sources" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>GET /api/v1/sources</code> -&gt; <code>[Source]</code> where Source = <code>{id, name, kind, description, created_at, flow_count}</code></li>
