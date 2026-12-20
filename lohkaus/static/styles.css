@@ -100,7 +100,9 @@ p { margin: 0 0 8px; }
   background: var(--surface); border-right: 1px solid var(--border);
   display: flex; flex-direction: column; padding: 14px 10px; gap: 14px; min-height: 0;
 }
-.brand { display: flex; gap: 10px; align-items: center; padding: 2px 8px 8px; }
+.brand { display: flex; gap: 10px; align-items: center; padding: 2px 8px 8px; color: var(--text); }
+.brand:hover { text-decoration: none; }
+.brand:hover .brand-name { color: var(--accent-strong); }
 .brand-name { font-weight: 680; font-size: 14.5px; }
 .brand-sub { font-size: 11px; color: var(--text-3); }
 .nav { display: flex; flex-direction: column; gap: 2px; }
