@@ -3,13 +3,15 @@
 The public demo at <https://demo.lohkaus.eu> is the released container image with a pre-filled SQLite database, running read-only on Cloud Run.
 
 - **Image:** [`deploy/demo/Dockerfile`](https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/Dockerfile) puts the demo data on top of `ghcr.io/lohkaus/lohkaus:latest`. [`deploy/demo/seed.py`](https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/seed.py) fills it with:
-    - about 5000 flows between 25 applications in deliberately messy subnets (PCI systems next to ordinary app servers, test databases next to production ones), plus 6 segmentation policies;
+    - about 5000 flows between 25 applications in deliberately messy subnets (PCI systems next to ordinary app servers, test databases next to production ones), plus 6 segmentation policies and a deny-first boundary (no RDP / SMB / WinRM / SSH between environments);
     - a subnet recommendation from the optimizer and a second one reviewed by an AI model, both with migration plans. The review was written by the model for this data and is kept in [`deploy/demo/claude_review.json`](https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/claude_review.json), so the demo needs no API key. The seed replays it through the same validation as a live review;
-    - two re-subnet plans: one copied from the best recommendation, and a hand-made "quick wins" plan that only moves the PCI and test systems out of the flat network;
+    - three re-subnet plans: one copied from the best recommendation, a hand-made "quick wins" plan that only moves the PCI and test systems out of the flat network, and one from a region migration of the web tier to Azure;
     - seven analysed firewall rulesets (PAN-OS, FortiGate, Cisco ASA, NSX, Azure Firewall, iptables, NVIDIA Onyx);
     - four load balancer configurations (NetScaler, F5 BIG-IP, NSX Advanced LB, Azure App Gateway / Front Door / Load Balancer);
     - internet exposure data (InternetDB, a scan without host names, public DNS, NAT);
-    - internet egress traffic with categories and an allowlist that leaves some destinations unapproved.
+    - internet egress traffic with categories and an allowlist that leaves some destinations unapproved;
+    - labels from host names and a ServiceNow CMDB export ([`tests/fixtures/labels/`](https://github.com/lohkaus/lohkaus/tree/main/tests/fixtures/labels)), and the detected core services (DNS, AD, syslog, monitoring, jump hosts);
+    - a synthetic Tenable vulnerability scan ([`tests/fixtures/vulns/`](https://github.com/lohkaus/lohkaus/tree/main/tests/fixtures/vulns)) for risk scoring and blast radius.
 - **Read-only:** `LOHKAUS_READ_ONLY=1` refuses every request that would change data (HTTP 403) and the UI treats every visitor as a viewer. AI is turned off.
 - **Deploys:** [`.github/workflows/demo.yml`](https://github.com/lohkaus/lohkaus/blob/main/.github/workflows/demo.yml) builds the image and deploys a new Cloud Run revision after every successful release and on demand (*Actions → Demo → Run workflow*). Because the demo is read-only, its data never changes, so it needs no scheduled reset; every new revision starts from the same clean copy anyway.
 - **No keys in GitHub:** the workflow signs in to Google Cloud with [Workload Identity Federation](https://cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines). Only tokens issued to workflows on the `main` branch of `lohkaus/lohkaus` are accepted.

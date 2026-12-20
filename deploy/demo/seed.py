@@ -7,8 +7,9 @@ data from ``lohkaus.sample``. The result: ~5000 flows between ~25 applications i
 segmentation policies, an optimizer recommendation and one reviewed by Claude (claude_review.json), both with
 migration plans, three re-subnet plans (one copied from a recommendation, one designed by hand, one from a
 region migration to Azure), data centre and cloud regions, seven analysed
-firewall rulesets, four load balancer configurations, internet exposure data and internet egress data with
-an allowlist.
+firewall rulesets, four load balancer configurations, internet exposure data, internet egress data with
+an allowlist, labels from host names and a ServiceNow CMDB export, a deny-first boundary between environments and
+a (synthetic) Tenable vulnerability scan for risk scoring.
 """
 
 from __future__ import annotations
@@ -66,6 +67,10 @@ REGION_MIGRATION = {"name": "Migrate web tier to Azure", "target_region": "azure
                     "applications": ["edge-lb", "web-portal", "web-shop", "api-gateway", "order-service", "redis-cache"]}
 REC_PARAMS = {"base_cidr": "10.100.0.0/16", "level": "application", "max_hosts_per_subnet": 250, "min_prefix": 28,
               "headroom": 0.5}
+BOUNDARY = {"name": "No RDP / SMB / WinRM / SSH between environments", "kind": "boundary",
+            "params": {"across": "env", "services": ["tcp/445", "tcp/139", "tcp/135", "tcp/3389", "tcp/5985-5986",
+                                                     "tcp/22", "tcp/23"], "bidirectional": True},
+            "description": "Ransomware moves laterally on these ports; production and test never share them."}
 EXPOSURE = [("internetdb.json", "internetdb", "Shodan InternetDB"), ("scan.ndjson", "scan", "HTTP scan without host name"),
             ("dnsdumpster_example.com.json", "dns", "DNSDumpster example.com")]
 
@@ -129,6 +134,20 @@ def main() -> None:
     with TestClient(app) as c:
         with dbmod.SessionLocal() as session:
             print("sample:", load_sample(session, count=args.count, seed=42))
+
+        # Labels: role from host names, owner / criticality / location from a ServiceNow CMDB export.
+        sugg = check(c.post("/api/v1/labels/suggest", json={"sources": ["naming"]}), "label suggestions")
+        if sugg["items"]:
+            check(c.post("/api/v1/labels/apply", json={"items": [{"ip": i["ip"], "labels": i["labels"]}
+                                                                 for i in sugg["items"]]}), "apply labels")
+        r = check(c.post("/api/v1/labels/import", content=(fx / "labels" / "servicenow_cmdb.csv").read_bytes(),
+                         headers={"Content-Type": "text/csv"}), "CMDB labels")
+        print("labels:", len(sugg["items"]), "suggested,", r["matched"], "from CMDB")
+        check(c.post("/api/v1/policies", json=BOUNDARY), "boundary policy")
+        r = check(c.post("/api/v1/risk/vulns/import", params={"name": "Nessus weekly scan (synthetic)"},
+                         content=(fx / "vulns" / "tenable.csv").read_bytes(), headers={"Content-Type": "text/csv"}),
+                  "vulnerability scan")
+        print("vulnerabilities:", r["finding_count"], "findings on", r["host_count"], "hosts")
 
         rec = check(c.post("/api/v1/recommendations", json={
             "name": "Proposal A: optimizer only", **REC_PARAMS, "use_ai": False}), "recommendation")

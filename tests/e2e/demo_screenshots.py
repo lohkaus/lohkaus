@@ -30,6 +30,7 @@ def main() -> None:
 
         def shot(name: str) -> None:
             pg.evaluate("() => document.querySelectorAll('.toast').forEach((t) => t.remove())")
+            pg.mouse.move(1430, 890)  # no hover highlight left from an earlier click
             pg.wait_for_timeout(400)
             pg.screenshot(path=str(out / f"{name}.png"))
             print("saved", name)
@@ -131,6 +132,36 @@ def main() -> None:
             pg.wait_for_selector("#ra-broad [data-expand]")
             pg.locator("#ra-broad [data-expand]").first.click()
             shot("rule-analysis")
+        if want("labels"):
+            pg.goto(f"{a.base}/#/inventory/labels")
+            pg.wait_for_selector("#lbl-table tbody tr")
+            pg.click("#lbl-suggest button[type=submit]")
+            pg.wait_for_selector("#lbl-sugg-table tbody tr")
+            shot("labels")
+        if want("core-services"):
+            pg.goto(f"{a.base}/#/inventory/core")
+            pg.wait_for_selector("#core-table tbody tr")
+            shot("core-services")
+        if want("boundary-policy"):
+            pg.goto(f"{a.base}/#/policies")
+            pg.wait_for_selector("#pol-table tbody tr")
+            pg.locator("#pol-table tbody tr", has_text="between environments").locator("[data-edit]").click()
+            pg.wait_for_selector("dialog[open] input[name=b_services]")
+            shot("boundary-policy")
+            pg.keyboard.press("Escape")
+        if want("risk"):
+            pg.goto(f"{a.base}/#/risk")
+            pg.wait_for_selector("#rk-cross tbody tr")
+            shot("risk")
+            pg.click("#rk-tabs [data-tab=hosts]")
+            pg.wait_for_selector("#rk-hosts tbody tr")
+            shot("risk-hosts")
+        if want("blast-radius"):
+            recs = pg.request.get(f"{a.base}/api/v1/recommendations").json()
+            rec = max(recs, key=lambda r: r["id"])
+            pg.goto(f"{a.base}/#/risk/blast?ip=10.10.0.46&recommendation_id={rec['id']}")  # legacy-srv01, MS17-010
+            pg.wait_for_selector("#rk-blast-result")
+            shot("blast-radius")
         b.close()
 
 

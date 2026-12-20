@@ -70,8 +70,8 @@ def valid_key(key: str) -> bool:
 
 
 def label_value(v: Any) -> str | None:
-    if v is None or v is False:
-        return None
+    if v is None or v is False or isinstance(v, (dict, list, tuple, set)):
+        return None  # structured tags (e.g. the load balancer roles under "lb") are metadata, not labels
     if v is True:
         return "true"
     s = str(v).strip()
