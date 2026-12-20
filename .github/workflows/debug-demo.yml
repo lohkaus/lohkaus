@@ -1,0 +1,28 @@
+name: Debug demo domain (temporary)
+on:
+  push:
+    branches: [claude/debug-demo]
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq dnsutils >/dev/null
+      - name: DNS
+        run: |
+          for r in 1.1.1.1 8.8.8.8; do
+            echo "== resolver $r"
+            for t in CNAME A AAAA; do echo "-- demo.lohkaus.eu $t"; dig +short @$r demo.lohkaus.eu $t; done
+            for t in A AAAA NS TXT; do echo "-- lohkaus.eu $t"; dig +short @$r lohkaus.eu $t; done
+          done
+          echo "== ghs.googlehosted.com"; dig +short ghs.googlehosted.com A
+      - name: HTTP
+        run: |
+          curl -sv -m 20 -o /dev/null http://demo.lohkaus.eu/ 2>&1 | tail -25 || true
+          echo "-------- https"
+          curl -sv -m 20 -o /dev/null https://demo.lohkaus.eu/api/v1/health 2>&1 | tail -40 || true
+      - name: TLS certificate
+        run: echo | timeout 20 openssl s_client -connect demo.lohkaus.eu:443 -servername demo.lohkaus.eu 2>&1 | head -30 || true
+      - name: Cloud Run URL directly
+        run: curl -s -m 20 -w '\nHTTP %{http_code}\n' https://lohkaus-demo-610408462884.europe-north1.run.app/api/v1/health || true
