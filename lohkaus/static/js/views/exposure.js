@@ -9,20 +9,22 @@ const SEV = { high: 'bad', medium: 'warn', low: '', info: '' };
 const VERDICT = { serves: ['serves content', 'bad'], redirect: ['redirects', 'warn'], auth: ['asks to log in', ''], forbidden: ['403 forbidden', 'good'], rejected: ['rejected', 'good'], 'no-response': ['no response', ''] };
 const VIA = { nat: 'NAT', direct: 'VIP', inferred: 'inferred NAT', inventory: 'inventory' };
 const NAME_STATUS = { 'host-rule': ['host rule', 'good'], default: ['default pool', 'warn'], rejected: ['no rule', ''], 'no-lb': ['not on a load balancer', ''], 'lb-elsewhere': ['LB rule, address not mapped', 'warn'] };
-const TABS = [['findings', 'Findings'], ['services', 'Services'], ['names', 'Public names'], ['lbnames', 'Load balancer names'], ['nat', 'NAT'], ['imports', 'Imports']];
+const TABS = [['findings', 'Findings'], ['vulns', 'Vulnerabilities'], ['services', 'Services'], ['names', 'Public names'], ['lbnames', 'Load balancer names'], ['nat', 'NAT'], ['imports', 'Imports']];
 const TAB_HINT = {
   findings: 'What needs a look, most severe first.',
+  vulns: 'Known CVEs Shodan reports per public address. Mark each one solved or risk accepted; who marked it and when is kept.',
   services: 'Every public ip:port seen by Shodan or the scan, what answers without a host name, and the load balancer rule behind it. Click a row for details.',
   names: 'Publicly known names (DNSDumpster, Shodan, certificates, redirects) and the load balancer rule each one reaches.',
   lbnames: 'Host names in load balancer rules, and whether they are publicly known.',
   nat: 'Public address → private address (load balancer VIP). Inferred entries come from public names that load balancer rules answer for.',
   imports: 'Imported data. Everything is combined; delete an import to drop its data.',
 };
+const VULN_STATUS = { open: ['open', 'bad'], solved: ['solved', 'good'], risk_accepted: ['risk accepted', 'warn'] };
 const MAX_ROWS = 500;
 
 let root = null;
 let file = null;
-const st = { data: null, tab: 'findings', filter: '', expanded: new Set() };
+const st = { data: null, tab: 'findings', filter: '', expanded: new Set(), vulnStatus: '' };
 
 export async function render(el) {
   root = el;
@@ -139,7 +141,7 @@ function renderDetail() {
     return;
   }
   const tile = (label, value, title, cls = '', tab = '') => html`<button type="button" class="tile ra-tile ${cls}" ${tab ? html`data-goto="${tab}"` : ''} title="${title || ''}"><div class="label">${label}</div><div class="value">${value}</div></button>`;
-  const counts = { findings: a.findings.length, services: a.services.length, names: a.names.length, lbnames: a.lb_names.length, nat: a.nat.length, imports: a.imports.length };
+  const counts = { findings: a.findings.length, vulns: a.vulns.length, services: a.services.length, names: a.names.length, lbnames: a.lb_names.length, nat: a.nat.length, imports: a.imports.length };
   const kinds = {};
   a.imports.forEach((i) => { kinds[i.kind] = (kinds[i.kind] || 0) + 1; });
   setHTML(box, html`<div class="card">
@@ -148,7 +150,8 @@ function renderDetail() {
         <span class="faint small">${fmtNum(a.load_balancers.length)} load balancer config${a.load_balancers.length === 1 ? '' : 's'}</span>
         <span class="spacer"></span>
         <a class="btn small" href="/api/v1/exposure/findings.csv" download>⇩ Findings CSV</a>
-        <a class="btn small" href="/api/v1/exposure/services.csv" download>⇩ Services CSV</a></div>
+        <a class="btn small" href="/api/v1/exposure/services.csv" download>⇩ Services CSV</a>
+        <a class="btn small" href="/api/v1/exposure/vulns.csv" download>⇩ Vulnerabilities CSV</a></div>
     </div>
     <div class="tiles ra-tiles">
       ${tile('Public services', html`${fmtNum(s.services)}<span class="ra-of"> · ${fmtNum(s.public_ips)} IPs</span>`, 'open ip:port seen by InternetDB or the scan', '', 'services')}
@@ -190,10 +193,31 @@ function wireTab(box) {
   box.querySelectorAll('[data-del-import]').forEach((b) => { b.onclick = () => deleteImport(Number(b.dataset.delImport)); });
   box.querySelectorAll('[data-del-nat]').forEach((b) => { b.onclick = () => deleteNat(Number(b.dataset.delNat)); });
   box.querySelectorAll('[data-accept-nat]').forEach((b) => { b.onclick = () => acceptNat(b.dataset.acceptNat, b); });
+  box.querySelectorAll('#ex-tab [data-goto]').forEach((b) => { b.onclick = () => { st.tab = b.dataset.goto; renderDetail(); }; });
+  box.querySelectorAll('[data-vuln]').forEach((b) => { b.onclick = () => markVuln(b.dataset.ip, b.dataset.cve, b.dataset.vuln); });
+  const vs = box.querySelector('#ex-vuln-status');
+  if (vs) vs.onchange = () => { st.vulnStatus = vs.value; refreshTab(); };
   const add = box.querySelector('#ex-nat-add');
   if (add) add.onclick = () => natDialog();
   const ap = box.querySelector('#ex-apply');
   if (ap) ap.onsubmit = applyNames;
+}
+
+function markVuln(ip, cve, status) {
+  const v = st.data.vulns.find((x) => x.ip === ip && x.cve === cve);
+  const save = async (note) => {
+    await api.put('/exposure/vulns', { items: [{ ip, cve, status, note }] });
+    toast(status === 'open' ? `${cve} on ${ip} reopened` : `${cve} on ${ip} marked ${VULN_STATUS[status][0]}`, 'success');
+    await load();
+  };
+  if (status === 'open') { save(null).catch(toastError); return; }
+  const accept = status === 'risk_accepted';
+  openModal(`${accept ? 'Accept the risk of' : 'Mark as solved:'} ${cve} on ${ip}`, html`
+    <p class="muted small">${accept ? 'Say why the risk is acceptable (compensating control, not reachable, vendor statement…).' : 'Optionally say how it was solved (patched version, mitigation, false positive…).'} Your name and the time are stored with the mark.</p>
+    <label class="field">${accept ? 'Reason' : 'Note'}<textarea name="note" rows="3" maxlength="2000" ${accept ? 'required' : ''}>${(v && v.note) || ''}</textarea></label>`, {
+    submitLabel: accept ? 'Accept risk' : 'Mark solved',
+    onSubmit: (form) => save(form.elements.note.value.trim() || null),
+  });
 }
 
 async function deleteImport(id) {
@@ -269,6 +293,7 @@ const ipPort = (ip, port) => (ip ? `${ip.includes(':') ? `[${ip}]` : ip}${port ?
 
 function renderTab(a) {
   switch (st.tab) {
+    case 'vulns': return vulnsTab(a);
     case 'services': return servicesTab(a);
     case 'names': return namesTab(a);
     case 'lbnames': return lbNamesTab(a);
@@ -283,7 +308,35 @@ function findingsTab(a) {
   if (!m.total) return noRows('No findings.');
   return html`<div class="table-wrap"><table class="tbl ra-tbl" id="ex-findings"><thead><tr><th>Severity</th><th>Finding</th><th>Details</th></tr></thead>
     <tbody>${m.rows.map((f) => html`<tr><td><span class="badge ${SEV[f.severity]}">${f.severity}</span></td>
-      <td><b>${f.title}</b><div class="faint small">${f.kind}</div></td><td class="small">${f.detail}</td></tr>`)}</tbody></table></div>${more(m)}`;
+      <td><b>${f.title}</b><div class="faint small">${f.kind}</div></td><td class="small">${f.kind === 'vulns' ? vulnDetail(f) : f.detail}</td></tr>`)}</tbody></table></div>${more(m)}`;
+}
+
+const cveLink = (cve, url) => (url ? html`<a class="mono nowrap" href="${url}" target="_blank" rel="noopener noreferrer" title="Description in the NVD">${cve} ↗</a>` : html`<span class="mono nowrap">${cve}</span>`);
+
+function vulnDetail(f) {
+  const links = f.links || {};
+  const rest = f.detail.includes(' (') ? f.detail.slice(f.detail.indexOf(' (')) : '';
+  return html`${f.vulns.slice(0, 15).map((c, i) => html`${i ? ', ' : ''}${cveLink(c, links[c])}`)}${f.vulns.length > 15 ? html` <span class="faint">+${f.vulns.length - 15}</span>` : ''}<span class="faint">${rest}</span>
+    <div><button class="btn small ghost" type="button" data-goto="vulns">Mark solved or accept risk →</button></div>`;
+}
+
+function vulnsTab(a) {
+  const m = limited(a.vulns.filter((v) => !st.vulnStatus || v.status === st.vulnStatus));
+  const n = (k) => a.vulns.filter((v) => v.status === k).length;
+  const bar = html`<div class="toolbar"><label class="small">Status <select id="ex-vuln-status" aria-label="Status">
+      ${[['', `all (${a.vulns.length})`], ['open', `open (${n('open')})`], ['solved', `solved (${n('solved')})`], ['risk_accepted', `risk accepted (${n('risk_accepted')})`]].map(([v, l]) => html`<option value="${v}" ${st.vulnStatus === v ? 'selected' : ''}>${l}</option>`)}</select></label></div>`;
+  if (!m.total) return html`${bar}${noRows(a.vulns.length ? 'No vulnerabilities with this status.' : 'No known vulnerabilities: Shodan InternetDB reports none for the imported addresses.')}`;
+  return html`${bar}<div class="table-wrap"><table class="tbl ra-tbl" id="ex-vulns"><thead><tr><th>CVE</th><th>Public address</th><th>Status</th><th>Marked by</th><th>Note</th><th class="write-only"></th></tr></thead>
+    <tbody>${m.rows.map((v) => {
+      const [sl, sc] = VULN_STATUS[v.status] || [v.status, ''];
+      const btn = (status, label, title) => html`<button class="btn small ${status === 'open' ? 'ghost' : ''}" type="button" data-vuln="${status}" data-ip="${v.ip}" data-cve="${v.cve}" title="${title}">${label}</button> `;
+      return html`<tr data-vuln-row="${v.ip} ${v.cve}"><td>${cveLink(v.cve, v.url)}</td>
+        <td class="nowrap"><span class="mono">${v.ip}</span>${v.hostnames.length ? html`<div class="faint small" title="${v.hostnames.join(', ')}">${v.hostnames[0]}${v.hostnames.length > 1 ? ` +${v.hostnames.length - 1}` : ''}</div>` : ''}</td>
+        <td><span class="badge ${sc}">${sl}</span></td>
+        <td class="small">${v.marked_by ? html`${v.marked_by}<div class="faint">${fmtDate(v.marked_at)}</div>` : html`<span class="faint">–</span>`}</td>
+        <td class="small">${v.note || ''}</td>
+        <td class="nowrap write-only">${v.status === 'open' ? html`${btn('solved', 'Solved', 'Mark as solved')}${btn('risk_accepted', 'Accept risk', 'Accept the risk, with a reason')}` : btn('open', 'Reopen', 'Clear the mark')}</td></tr>`;
+    })}</tbody></table></div>${more(m)}`;
 }
 
 function verdictBadge(v) {
