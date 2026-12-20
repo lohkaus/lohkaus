@@ -2,7 +2,7 @@
 # app at your existing SQL Server through a Docker secret holding the SQLAlchemy URL.
 #
 # 1. Image: defaults to ghcr.io/lohkaus/lohkaus:latest (set LOHKAUS_IMAGE to pin a
-#    version, e.g. ghcr.io/lohkaus/lohkaus:0.7.0, or to use your own registry mirror).
+#    version, e.g. ghcr.io/lohkaus/lohkaus:0.7.1, or to use your own registry mirror).
 # 2. Create secrets (values never appear in the stack file):
 #      printf '%s' 'mssql+pyodbc://lohkaus:PASSWORD@sql01.example.com:1433/lohkaus?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes' \
 #        | docker secret create lohkaus_db_url -
