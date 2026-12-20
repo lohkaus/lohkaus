@@ -38,6 +38,9 @@ For scheduled tasks, skip `Connect-NetflowViz` and set `NETFLOWVIZ_URL` plus `NE
 | `Import-NfvRuleset` | Imports a firewall configuration for rule analysis (`-Vendor auto`, paloalto, fortigate, asa, iptables, nftables, mellanox, nsx, azure). `-Analyze` runs the analysis straight away |
 | `Import-NfvLoadBalancer` | Imports a load balancer / reverse proxy configuration (`-Vendor auto`, netscaler, f5, avi, azure). `-Apply` writes its DNS names and endpoint tags into the inventory |
 | `Export-NfvLoadBalancer` | Exports the DNS name → VIP → backend map (`-Kind dns`), the firewall rules for both legs (`-Kind rules`) or the full analysis (`-Kind analysis`) to a file or as objects |
+| `Import-NfvExposure` | Imports internet exposure data (`-Kind auto`, internetdb, scan, dns): Shodan InternetDB JSON, scan results (`scripts/exposure_scan.py`, `httpx -json`, `nmap -oX`), DNSDumpster JSON or a name list |
+| `Export-NfvExposure` | Exports the internet exposure findings (`-Kind findings`), the public services with the load balancer rule behind each (`-Kind services`) or the full analysis (`-Kind analysis`) to a file or as objects |
+| `Add-NfvExposureNat` | Adds a NAT entry public address[:port] → private address (VIP); `-AcceptInferred` stores the NAT entries inferred from public names |
 | `Export-NfvRuleAnalysis` | Latest rule analysis findings as CSV (file or objects), or `-Format json` for the full result |
 | `Export-NfvFirewallRule` | Firewall rules of a recommendation (`-RecommendationId`) or subnet plan (`-PlanId`) in json, csv, iptables, nftables, paloalto, fortigate or cisco-asa |
 | `Export-NfvMigrationPlan` | Migration plan of a recommendation as Markdown or CSV |
@@ -112,6 +115,11 @@ Rulesets, load balancers, recommendations and migration plans:
 $rs = Import-NfvRuleset .\pa-dc1.xml -Vendor paloalto -Source fw-dc1 -Analyze
 $lb = Import-NfvLoadBalancer .\ns.conf -Vendor netscaler -Apply
 Export-NfvLoadBalancer $lb.id -Path .\lb-dns.csv
+'94.237.10.10', '94.237.10.11' | ForEach-Object { Invoke-RestMethod "https://internetdb.shodan.io/$_" } |
+    ConvertTo-Json -Depth 5 | Set-Content .\internetdb.json
+Import-NfvExposure .\internetdb.json, .\scan.ndjson, .\dnsdumpster.json
+Add-NfvExposureNat -AcceptInferred
+Export-NfvExposure | Where-Object severity -eq high
 $rs.analysis_summary
 Export-NfvRuleAnalysis $rs.id | Where-Object type -eq unused
 

@@ -78,6 +78,8 @@ def create_app(database_url: str | None = None) -> FastAPI:
     app.include_router(plans_router)  # /api/v1/plans (user-driven re-subnetting)
     from .api.loadbalancers import router as lb_router
     app.include_router(lb_router)  # /api/v1/loadbalancers (load balancer / reverse proxy configs)
+    from .api.exposure import router as exposure_router
+    app.include_router(exposure_router)  # /api/v1/exposure (internet exposure, mapped to load balancer rules)
     if get_settings().egress_enabled:
         from .api.egress import router as egress_router
         app.include_router(egress_router)  # /api/v1/egress (internet egress by FQDN)

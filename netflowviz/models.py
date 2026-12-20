@@ -442,3 +442,43 @@ class LoadBalancerConfig(Base):
     meta: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# --------------------------------------------------------------------------- internet exposure view
+class ExposureImport(Base):
+    """One import of internet exposure data (see analysis/exposure_import.py).
+
+    ``kind``: ``internetdb`` (Shodan InternetDB), ``scan`` (HTTP / HTTPS probes without a host name) or
+    ``dns`` (public DNS names, DNSDumpster). ``records`` holds the normalised records.
+    """
+
+    __tablename__ = "exposure_imports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    format: Mapped[str | None] = mapped_column(String(32), nullable=True)  # json | csv | httpx | nmap | dnsdumpster ...
+    origin: Mapped[str | None] = mapped_column(String(32), nullable=True)  # upload | fetch
+    filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    record_count: Mapped[int] = mapped_column(Integer, default=0)
+    records: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    warnings: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ExposureNat(Base):
+    """Destination NAT: a public address (and port, empty = every port) translated to a private one,
+    typically a load balancer VIP behind the internet firewall."""
+
+    __tablename__ = "exposure_nat"
+    __table_args__ = (UniqueConstraint("public_ip", "public_port", name="uq_exposure_nat"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    public_ip: Mapped[str] = mapped_column(String(64), index=True)
+    public_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    private_ip: Mapped[str] = mapped_column(String(64))
+    private_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

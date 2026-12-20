@@ -1,0 +1,6 @@
+{"ip": "94.237.10.10", "port": 443, "scheme": "https", "probe": "no-host", "status": 200, "server": "nginx", "title": "Example Shop", "tls_names": ["shop.example.com", "www.shop.example.com"]}
+{"ip": "94.237.10.10", "port": 443, "scheme": "https", "probe": "ip-host", "status": 200, "server": "nginx", "title": "Example Shop", "tls_names": ["shop.example.com", "www.shop.example.com"]}
+{"ip": "94.237.10.10", "port": 80, "scheme": "http", "probe": "no-host", "status": 301, "location": "https://shop.example.com/"}
+{"ip": "94.237.10.11", "port": 443, "scheme": "https", "probe": "no-host", "status": 503, "title": "Service Unavailable", "tls_names": ["partners.example.com", "b2b.example.com", "extranet.example.com"]}
+{"ip": "94.237.10.12", "port": 80, "scheme": "http", "probe": "ip-host", "status": 200, "title": "Example Shop"}
+{"ip": "94.237.10.20", "port": 8443, "scheme": "https", "probe": "no-host", "status": 200, "title": "Admin console", "tls_names": ["fw-mgmt01.corp.example.com"]}

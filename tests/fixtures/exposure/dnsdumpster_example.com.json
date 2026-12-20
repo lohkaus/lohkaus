@@ -1,0 +1,21 @@
+{
+  "a": [
+    {"host": "shop.example.com", "ips": [{"asn": "64500", "asn_name": "EXAMPLE-NET", "asn_range": "94.237.10.0/24",
+      "banners": {"https": {"alt_n": ["shop.example.com", "www.shop.example.com"], "apps": [], "cn": "shop.example.com",
+                            "server": "nginx", "title": "Example Shop"}, "ip": "94.237.10.10"},
+      "country": "Finland", "country_code": "FI", "ip": "94.237.10.10", "ptr": "edge1.example.com"}]},
+    {"host": "www.shop.example.com", "ips": [{"ip": "94.237.10.10", "ptr": "edge1.example.com"}]},
+    {"host": "portal.example.com", "ips": [{"ip": "94.237.10.10"}]},
+    {"host": "www.example.com", "ips": [{"ip": "94.237.10.10"}]},
+    {"host": "api.example.com", "ips": [{"ip": "94.237.10.10"}]},
+    {"host": "partners.example.com", "ips": [{"ip": "94.237.10.11"}]},
+    {"host": "b2b.example.com", "ips": [{"ip": "94.237.10.11"}]},
+    {"host": "status.example.com", "ips": [{"ip": "94.237.10.12"}]},
+    {"host": "vpn.example.com", "ips": [{"ip": "94.237.10.20"}]}
+  ],
+  "cname": [],
+  "mx": [{"host": "mail.example.com", "ips": [{"ip": "94.237.10.30", "ptr": "mail.example.com"}]}],
+  "ns": [{"host": "ns1.example.net", "ips": [{"ip": "94.237.20.53"}]}],
+  "total_a_recs": 9,
+  "txt": ["v=spf1 mx -all"]
+}

@@ -151,6 +151,7 @@ p { margin: 0 0 8px; }
 .tile .delta.good { color: var(--good); }
 .tile .delta.bad { color: var(--bad); }
 .tile.warn .value { color: var(--warn); }
+.tile.bad .value { color: var(--bad); }
 
 /* Buttons / forms */
 .btn {
@@ -488,3 +489,7 @@ body.role-viewer #nav a[data-view="import"] { display: none; }
 .lb-members { display: flex; flex-direction: column; gap: 2px; }
 .lb-mapping .toolbar { padding: 12px 14px; border-bottom: 1px solid var(--border); flex-wrap: wrap; gap: 14px; align-items: center; }
 .lb-mapping .toolbar .btn { margin-left: auto; }
+/* Internet exposure view */
+#ex-tab > .toolbar { padding: 10px 14px; border-bottom: 1px solid var(--border); align-items: center; }
+#ex-probes { width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+#ex-probes td, #ex-probes th { padding: 6px 8px; vertical-align: top; }

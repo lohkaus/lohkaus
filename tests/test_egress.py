@@ -261,13 +261,13 @@ def test_feature_flag_off_hides_api(tmp_path, monkeypatch):
     try:
         with TestClient(app) as c:
             assert c.get("/api/v1/egress/destinations").status_code == 404
-            assert c.get("/api/v1/auth/me").json()["features"] == {"egress": False}
+            assert c.get("/api/v1/auth/me").json()["features"]["egress"] is False
     finally:
         dbmod._engine.dispose()
 
 
 def test_feature_flag_on_by_default(client):
-    assert client.get("/api/v1/auth/me").json()["features"] == {"egress": True}
+    assert client.get("/api/v1/auth/me").json()["features"]["egress"] is True
 
 
 # --------------------------------------------------------------------------- categories

@@ -1,0 +1,2 @@
+public_ip,public_port,private_ip,private_port,description
+94.237.10.12,,172.16.10.12,,edge firewall DNAT status page
