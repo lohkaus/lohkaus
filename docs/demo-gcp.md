@@ -2,7 +2,15 @@
 
 The public demo at <https://demo.lohkaus.eu> is the released container image with a pre-filled SQLite database, running read-only on Cloud Run.
 
-- **Image:** [`deploy/demo/Dockerfile`](https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/Dockerfile) puts the demo data on top of `ghcr.io/lohkaus/lohkaus:latest`. [`deploy/demo/seed.py`](https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/seed.py) fills it with about 5000 flows between 25 applications, segmentation policies, a subnet recommendation with a migration plan, a re-subnet plan, three analysed firewall rulesets, two load balancer configurations, internet exposure data and internet egress data.
+- **Image:** [`deploy/demo/Dockerfile`](https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/Dockerfile) puts the demo data on top of `ghcr.io/lohkaus/lohkaus:latest`. [`deploy/demo/seed.py`](https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/seed.py) fills it with:
+    - about 5000 flows between 25 applications in deliberately messy subnets (PCI systems next to ordinary app servers, test databases next to production ones), plus 6 segmentation policies;
+    - a subnet recommendation from the optimizer and, when the `ANTHROPIC_API_KEY` secret is set, a second one reviewed by Claude, both with migration plans;
+    - two re-subnet plans: one copied from the best recommendation, and a hand-made "quick wins" plan that only moves the PCI and test systems out of the flat network;
+    - seven analysed firewall rulesets (PAN-OS, FortiGate, Cisco ASA, NSX, Azure Firewall, iptables, NVIDIA Onyx);
+    - four load balancer configurations (NetScaler, F5 BIG-IP, NSX Advanced LB, Azure App Gateway / Front Door / Load Balancer);
+    - internet exposure data (InternetDB, a scan without host names, public DNS, NAT);
+    - internet egress traffic with categories and an allowlist that leaves some destinations unapproved.
+- **Claude recommendation:** add the repository secret `ANTHROPIC_API_KEY` (*Settings → Secrets and variables → Actions → Secrets*). The nightly build then asks Claude to review one recommendation, which is one API call a night. The key is passed to the build as a BuildKit secret and is not stored in the image. Without the secret the demo still works, but has only the optimizer's recommendation.
 - **Read-only:** `LOHKAUS_READ_ONLY=1` refuses every request that would change data (HTTP 403) and the UI treats every visitor as a viewer. AI is turned off.
 - **Nightly reset:** [`.github/workflows/demo.yml`](https://github.com/lohkaus/lohkaus/blob/main/.github/workflows/demo.yml) rebuilds the image and deploys a new Cloud Run revision every night at 02:17 UTC, after every release, and on demand (*Actions → Demo → Run workflow*). Each revision starts from a clean copy of the data.
 - **No keys in GitHub:** the workflow signs in to Google Cloud with [Workload Identity Federation](https://cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines). Only tokens issued to workflows on the `main` branch of `lohkaus/lohkaus` are accepted.
@@ -10,7 +18,10 @@ The public demo at <https://demo.lohkaus.eu> is the released container image wit
 
 ## One-time setup
 
-Run these commands in [Cloud Shell](https://shell.cloud.google.com/) or anywhere with `gcloud` installed. Change `PROJECT_ID` if the name is taken, because project IDs are global.
+Run these commands in [Cloud Shell](https://shell.cloud.google.com/) or anywhere with `gcloud` installed, all in the same shell session, because later steps reuse the variables.
+
+!!! note "Project ID"
+    `PROJECT_ID` is the project **ID**, which can differ from its name: a project created in the console often gets a suffix, such as `lohkaus-demo-518310`. Cloud Shell shows the ID in its prompt, and `gcloud projects list` lists them. If the project already exists, set `PROJECT_ID` to its ID and skip `gcloud projects create` and the billing commands.
 
 ### 1. Project and APIs
 
