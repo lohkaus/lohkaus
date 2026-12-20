@@ -508,6 +508,22 @@ class ExposureNat(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ExposureVulnStatus(Base):
+    """A known vulnerability (CVE from Shodan InternetDB) on a public address marked as solved or risk accepted,
+    with who marked it and when. No row = open."""
+
+    __tablename__ = "exposure_vuln_status"
+    __table_args__ = (UniqueConstraint("ip", "cve", name="uq_exposure_vuln_status"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ip: Mapped[str] = mapped_column(String(64), index=True)
+    cve: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16))  # solved | risk_accepted
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    marked_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    marked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 # --------------------------------------------------------------------------- regions (data centres, clouds)
 class Region(Base):
     """A data centre or private / public cloud region workloads run in (see analysis/regions.py).

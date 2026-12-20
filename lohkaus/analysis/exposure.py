@@ -28,6 +28,7 @@ Everything here is pure (no database access): the API passes the data in.
 from __future__ import annotations
 
 import ipaddress
+import re
 from collections import Counter, defaultdict
 from typing import Any
 
@@ -105,10 +106,13 @@ def merge_names(records: list[dict]) -> dict[str, dict]:
 
 
 def analyze(internetdb: list[dict], scans: list[dict], names: list[dict], lbs: list[dict[str, Any]],
-            nat: list[dict[str, Any]], endpoints: dict[str, dict[str, Any]], flows: list[dict[str, Any]]) -> dict:
+            nat: list[dict[str, Any]], endpoints: dict[str, dict[str, Any]], flows: list[dict[str, Any]],
+            vuln_status: dict[tuple[str, str], dict[str, Any]] | None = None) -> dict:
     """``lbs``: ``[{"id", "name", "vendor", "parsed": ParsedLb}]``; ``nat``: ``[{"id", "public_ip", "public_port",
-    "private_ip", "private_port", "description"}]``; ``endpoints``: ip -> {"app", ...}."""
+    "private_ip", "private_port", "description"}]``; ``endpoints``: ip -> {"app", ...}; ``vuln_status``:
+    (ip, cve) -> {"status" (solved | risk_accepted), "note", "marked_by", "marked_at"}."""
     idb = merge_internetdb(internetdb)
+    vuln_status = vuln_status or {}
     pub_names = merge_names(names)
 
     def app_of(ip: str | None) -> str | None:
@@ -320,11 +324,20 @@ def analyze(internetdb: list[dict], scans: list[dict], names: list[dict], lbs: l
                         "an address no load balancer or NAT entry maps",
                         "Add a NAT entry or import the configuration that owns this address.", ip, port)
 
+    vulns: list[dict] = []
     for ip, r in idb.items():
-        if r["vulns"]:
-            finding("high", "vulns", f"{ip}: {len(r['vulns'])} known vulnerabilit{'y' if len(r['vulns']) == 1 else 'ies'}",
-                    ", ".join(r["vulns"][:15]) + (f" +{len(r['vulns']) - 15}" if len(r["vulns"]) > 15 else ""), ip,
-                    vulns=r["vulns"])
+        for cve in r["vulns"]:
+            m = vuln_status.get((ip, cve)) or {}
+            vulns.append({"ip": ip, "cve": cve, "url": vuln_url(cve), "status": m.get("status") or "open",
+                          "note": m.get("note"), "marked_by": m.get("marked_by"), "marked_at": m.get("marked_at"),
+                          "hostnames": r["hostnames"], "cpes": r["cpes"]})
+        open_ = [c for c in r["vulns"] if (ip, c) not in vuln_status]
+        if open_:
+            handled = len(r["vulns"]) - len(open_)
+            finding("high", "vulns", f"{ip}: {len(open_)} known vulnerabilit{'y' if len(open_) == 1 else 'ies'}",
+                    ", ".join(open_[:15]) + (f" +{len(open_) - 15}" if len(open_) > 15 else "")
+                    + (f" ({handled} more marked solved or risk accepted)" if handled else ""), ip,
+                    vulns=open_, links={c: vuln_url(c) for c in open_ if vuln_url(c)})
         bad = [t for t in r["tags"] if t in BAD_TAGS]
         if bad:
             finding("medium", "tags", f"{ip} tagged {', '.join(bad)} by Shodan", ", ".join(r["cpes"][:5]), ip)
@@ -423,13 +436,25 @@ def analyze(internetdb: list[dict], scans: list[dict], names: list[dict], lbs: l
         "risky": sum(1 for s in services if s["risky"]),
         "public_names": len(pub_names), "lb_names": len(lb_names_out),
         "lb_names_public": sum(1 for x in lb_names_out if x["publicly_known"]),
-        "vulns": sum(len(r["vulns"]) for r in idb.values()),
+        "vulns": sum(1 for v in vulns if v["status"] == "open"),
+        "vulns_solved": sum(1 for v in vulns if v["status"] == "solved"),
+        "vulns_risk_accepted": sum(1 for v in vulns if v["status"] == "risk_accepted"),
         "nat_inferred": sum(1 for s in nat_suggestions if not s["ambiguous"]),
         "findings": len(findings), "high": sev["high"], "medium": sev["medium"], "low": sev["low"],
         "load_balancers": len(lbs),
     }
     return {"summary": summary, "findings": findings, "services": services, "hosts": hosts, "names": names_out,
-            "lb_names": lb_names_out, "nat": nat_out}
+            "lb_names": lb_names_out, "nat": nat_out,
+            "vulns": sorted(vulns, key=lambda v: (v["status"] != "open", _ip_key(v["ip"]), v["cve"]))}
+
+
+VULN_STATUSES = ("solved", "risk_accepted")
+_CVE = re.compile(r"CVE-\d{4}-\d{4,}", re.IGNORECASE)
+
+
+def vuln_url(vuln_id: str) -> str | None:
+    """Description page of a vulnerability id: NVD for CVE ids, None for anything else."""
+    return f"https://nvd.nist.gov/vuln/detail/{vuln_id.upper()}" if _CVE.fullmatch(vuln_id or "") else None
 
 
 def _ip_key(ip: str) -> tuple:
@@ -441,6 +466,7 @@ def _ip_key(ip: str) -> tuple:
 
 
 FINDING_FIELDS = ["severity", "kind", "title", "detail", "ip", "port", "name"]
+VULN_FIELDS = ["cve", "ip", "status", "note", "marked_by", "marked_at", "url", "hostnames"]
 SERVICE_FIELDS = ["ip", "port", "risky", "sources", "verdict", "lb_ip_only", "target", "frontends", "names", "flags"]
 
 

@@ -1283,6 +1283,7 @@ def _add_exposure_routes(app: FastAPI, st: Store, V: str) -> None:
 
     imports: list[dict[str, Any]] = []
     nat: list[dict[str, Any]] = []
+    marks: dict[tuple[str, str], dict[str, Any]] = {}
 
     def _out(i: dict) -> dict:
         return {k: v for k, v in i.items() if k not in ("records", "warnings")}
@@ -1294,7 +1295,8 @@ def _add_exposure_routes(app: FastAPI, st: Store, V: str) -> None:
         lbs = [{"id": c["id"], "name": c["name"], "vendor": c["vendor"], "parsed": ParsedLb.from_dict(c["config"])}
                for c in getattr(st, "lb_configs", [])]
         eps = {e["ip"]: {"app": (st.app_of_ip(e["ip"]) or {}).get("name")} for e in st.endpoints}
-        res = analyze(data["internetdb"], data["scan"], data["dns"], lbs, nat, eps, [st.flow_out(f) for f in st.flows])
+        res = analyze(data["internetdb"], data["scan"], data["dns"], lbs, nat, eps, [st.flow_out(f) for f in st.flows],
+                      marks)
         res["imports"] = [_out(i) for i in imports]
         res["load_balancers"] = [{"id": x["id"], "name": x["name"], "vendor": x["vendor"]} for x in lbs]
         res["fetch"] = {"internetdb": False, "dnsdumpster": False}
@@ -1325,6 +1327,22 @@ def _add_exposure_routes(app: FastAPI, st: Store, V: str) -> None:
     @app.get(V + "/exposure")
     def ex_get():
         return _analysis()
+
+    @app.put(V + "/exposure/vulns")
+    def ex_vulns(body: dict):
+        out = []
+        for m in body["items"]:
+            k = (m["ip"], m["cve"].upper())
+            if m["status"] == "risk_accepted" and not (m.get("note") or "").strip():
+                raise HTTPException(422, "give a reason for accepting the risk")
+            if m["status"] == "open":
+                marks.pop(k, None)
+                out.append({"ip": k[0], "cve": k[1], "status": "open"})
+            else:
+                marks[k] = {"status": m["status"], "note": m.get("note"), "marked_by": "admin@example.com",
+                            "marked_at": NOW.isoformat()}
+                out.append({"ip": k[0], "cve": k[1], **marks[k]})
+        return out
 
     @app.delete(V + "/exposure/imports/{iid}", status_code=204)
     def ex_delete(iid: int):
