@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Recommendation, SegmentationPolicy
-from . import ai
+from . import ai, risk
 from .optimizer import OptimizerError, Problem
 
 log = logging.getLogger(__name__)
@@ -99,6 +99,10 @@ def compute_result(
         )
     result = problem.finalize(outcome.layout, outcome.names, outcome.rationales)
     result["ai"] = outcome.block
+    try:
+        result["risk"] = risk.recommendation_risk(graph, result)
+    except Exception:  # noqa: BLE001 - risk metrics are informational; never fail the recommendation
+        log.exception("risk metrics failed")
     result["graph_summary"] = {
         "level": graph.get("level"),
         "nodes": len(graph.get("nodes", [])),

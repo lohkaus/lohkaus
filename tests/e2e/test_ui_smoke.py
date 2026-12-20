@@ -702,3 +702,27 @@ def test_boundary_policy(page):
     page.click("dialog button[type=submit]")
     page.wait_for_selector("#pol-table >> text=env=prod ✕↔ env=test|dev")
     no_errors(page)
+
+
+def test_risk(page, tmp_path):
+    goto(page, "risk")
+    page.wait_for_selector("#rk-cross tbody tr")
+    assert "SSH" in page.inner_text("#rk-cross")
+    assert page.locator("#rk-tiles .tile").count() == 5
+    page.click("#rk-tabs [data-tab=hosts]")
+    page.wait_for_selector("#rk-hosts tbody tr")
+    page.click("#rk-tabs [data-tab=vulns]")
+    page.wait_for_selector("#rk-vhosts tbody tr")
+    scan = tmp_path / "nessus.csv"
+    scan.write_text("Plugin ID,CVE,CVSS v3.0 Base Score,Risk,Host,Protocol,Port,Name\n"
+                    "1,CVE-2019-0708,9.8,Critical,10.2.0.11,tcp,3389,BlueKeep\n")
+    page.set_input_files("#rk-import input[type=file]", str(scan))
+    page.click("#rk-import button[type=submit]")
+    page.wait_for_selector("#rk-scans >> text=nessus.csv")
+    assert "10.2.0.11" in page.inner_text("#rk-vhosts")
+    page.click("#rk-tabs [data-tab=blast]")
+    page.wait_for_selector("#rk-blast-result")
+    assert "Lateral movement" in page.inner_text("#rk-blast-result")
+    goto(page, "risk/blast?ip=10.2.0.11")
+    page.wait_for_selector("#rk-blast-result")
+    no_errors(page)

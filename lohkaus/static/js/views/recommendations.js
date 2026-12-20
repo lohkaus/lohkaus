@@ -162,6 +162,8 @@ function renderDetail(box, rec) {
         ${barGroup('Connections crossing subnets (lower is better)', [{ label: 'Current', value: base.crossing_ratio || 0, cls: 'base' }, { label: 'Proposed', value: m.crossing_ratio || 0, cls: 'prop' }], (v) => fmtPct(v))}
         ${base.violation_count !== undefined ? barGroup('Segmentation violations (lower is better)', [{ label: 'Current', value: base.violation_count || 0, cls: 'base' }, { label: 'Proposed', value: violations.length, cls: 'prop' }], (v) => fmtNum(v)) : ''}
         ${base.subnet_count !== undefined ? barGroup('Subnet count', [{ label: 'Current', value: base.subnet_count || 0, cls: 'base' }, { label: 'Proposed', value: m.subnet_count ?? subnets.length, cls: 'prop' }], (v) => fmtNum(v)) : ''}
+        ${res.risk ? barGroup('Mean lateral-movement reach, hosts (lower is better)', [{ label: 'Current', value: res.risk.current_mean_reach.lateral_hosts || 0, cls: 'base' }, { label: 'Proposed', value: res.risk.target_mean_reach.lateral_hosts || 0, cls: 'prop' }], (v) => fmtNum(v)) : ''}
+        ${res.risk ? html`<p class="small muted">Risky ports (SMB, RDP, WinRM, SSH…): ${fmtNum(res.risk.current_risky_crossings)} border-crossing flows today; the proposal opens them in ${fmtNum(res.risk.target_risky_rules)} explicit rule(s). <a href="#/risk/blast?recommendation_id=${rec.id}">Blast radius</a></p>` : ''}
         ${barGroup('Proposed: connections by locality', [{ label: 'Intra', value: m.intra_subnet_connections || 0, cls: 'prop' }, { label: 'Inter', value: m.inter_subnet_connections || 0, cls: 'base' }], (v) => fmtCompact(v))}
       </div></div>
       <div class="card ai-card ${ai && ai.used ? '' : 'off'}">

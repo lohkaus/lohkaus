@@ -1,0 +1,167 @@
+"""Risk scoring: risky ports crossing borders, host risk scores, imported vulnerability scans and the blast
+radius of a compromised host today vs. under a recommendation (see ``analysis/risk.py``)."""
+
+from __future__ import annotations
+
+import csv
+import io
+from typing import Any, Literal
+
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..analysis import exposure
+from ..analysis import risk as core
+from ..analysis import vuln_import
+from ..audit import record
+from ..auth import current_principal
+from ..models import Recommendation, VulnScan
+from ..services.formats import iso
+from ..services.graph import build_graph
+from .common import DB, not_found
+
+router = APIRouter(prefix="/api/v1/risk", tags=["risk"])
+
+CROSSING_FIELDS = ["score", "service", "protocol", "port", "src", "src_label", "src_application", "src_zone",
+                   "src_environment", "dst", "dst_label", "dst_application", "dst_zone", "dst_environment",
+                   "crossings", "connections", "dst_max_cvss"]
+
+
+def _graph(db: Session, source: str | None = None) -> dict[str, Any]:
+    return build_graph(db, level="endpoint", action="allow", source=source, include_external=True, facets=False)
+
+
+def _findings(db: Session) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for scan in db.scalars(select(VulnScan).order_by(VulnScan.id)):
+        out.extend(scan.findings or [])
+    return out
+
+
+def _scan_out(s: VulnScan) -> dict[str, Any]:
+    return {"id": s.id, "name": s.name, "format": s.format, "filename": s.filename, "finding_count": s.finding_count,
+            "host_count": s.host_count, "warnings": (s.warnings or [])[:20], "created_by": s.created_by,
+            "created_at": iso(s.created_at)}
+
+
+@router.get("")
+def risk_overview(source: str | None = None, limit: int = Query(500, ge=1, le=core.MAX_ROWS), db: Session = DB):
+    """Risky crossings and host scores, highest first, with a summary."""
+    graph = _graph(db, source)
+    vulns = core.vuln_summary(_findings(db))
+    crossings = core.risky_crossings(graph, vulns)
+    hosts = core.host_scores(graph, vulns, crossings)
+    by_service: dict[str, dict[str, int]] = {}
+    for c in crossings:
+        s = by_service.setdefault(c["service"], {"flows": 0, "connections": 0})
+        s["flows"] += 1
+        s["connections"] += c["connections"]
+    return {
+        "summary": {
+            "risky_crossings": len(crossings),
+            "risky_connections": sum(c["connections"] for c in crossings),
+            "from_internet": sum(1 for c in crossings if "external" in c["crossings"]),
+            "across_environments": sum(1 for c in crossings if "environment" in c["crossings"]),
+            "across_zones": sum(1 for c in crossings if "zone" in c["crossings"]),
+            "hosts_scored": len(hosts),
+            "hosts_high_risk": sum(1 for h in hosts if h["score"] >= 60),
+            "vulnerable_hosts": len(vulns),
+            "by_service": by_service,
+        },
+        "crossings": crossings[:limit],
+        "hosts": hosts[:limit],
+        "ports": [{"protocol": p, "port": port, "service": n, "weight": w} for (p, port), (n, w) in core.RISKY_PORTS.items()],
+    }
+
+
+@router.get("/crossings.csv")
+def risky_crossings_csv(source: str | None = None, db: Session = DB) -> Response:
+    graph = _graph(db, source)
+    rows = core.risky_crossings(graph, core.vuln_summary(_findings(db)))
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=CROSSING_FIELDS, extrasaction="ignore", lineterminator="\n")
+    w.writeheader()
+    for r in rows:
+        w.writerow({**r, "crossings": ";".join(r["crossings"])})
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="risky-crossings.csv"'})
+
+
+@router.get("/blast-radius")
+def blast_radius(ip: str, recommendation_id: int | None = None, db: Session = DB) -> dict[str, Any]:
+    """What a compromised ``ip`` could reach today and under a recommendation's target rules."""
+    graph = _graph(db)
+    result = None
+    rec_info = None
+    if recommendation_id is not None:
+        rec = db.get(Recommendation, recommendation_id)
+        if rec is None:
+            raise not_found("recommendation", recommendation_id)
+        if rec.status != "completed":
+            raise HTTPException(409, f"recommendation {recommendation_id} has status {rec.status}")
+        result, rec_info = rec.result or {}, {"id": rec.id, "name": rec.name}
+    out = core.blast_radius(ip.strip(), graph, result)
+    if out["current"]["subnet"] is None:
+        raise HTTPException(404, f"{ip} is not an internal endpoint seen in flows")
+    out["recommendation"] = rec_info
+    return out
+
+
+@router.get("/vulns")
+def list_scans(db: Session = DB) -> list[dict[str, Any]]:
+    return [_scan_out(s) for s in db.scalars(select(VulnScan).order_by(VulnScan.id.desc()))]
+
+
+@router.get("/vulns/hosts")
+def vulnerable_hosts(db: Session = DB) -> list[dict[str, Any]]:
+    """Per host summary of all imported scans, highest CVSS first."""
+    s = core.vuln_summary(_findings(db))
+    rows = sorted(({"ip": ip, **v} for ip, v in s.items()), key=lambda h: (-h["max_cvss"], -h["count"], h["ip"]))
+    for h in rows:
+        h["cve_urls"] = {c: exposure.vuln_url(c) for c in h["cves"]}
+    return rows
+
+
+@router.post("/vulns/import", status_code=201)
+async def import_scan(
+    request: Request,
+    format: Literal["auto", "tenable", "qualys", "generic"] = Query("auto"),
+    name: str | None = Query(None, max_length=200),
+    db: Session = DB,
+) -> dict[str, Any]:
+    """Import a vulnerability scan: multipart ``file`` or the raw body (Tenable / Nessus CSV, Qualys CSV, or
+    a generic CSV / JSON with ip, cve, cvss, severity, port)."""
+    filename = None
+    if request.headers.get("content-type", "").startswith("multipart/form-data"):
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or isinstance(upload, str):
+            raise HTTPException(422, "multipart field 'file' is required")
+        filename, data = upload.filename, await upload.read()
+    else:
+        data = await request.body()
+    try:
+        findings, warnings, used = vuln_import.parse(data, format)
+    except vuln_import.VulnImportError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    p = current_principal(request)
+    scan = VulnScan(name=name or filename or f"{used} scan", format=used, filename=filename,
+                    finding_count=len(findings), host_count=len({f["ip"] for f in findings}), findings=findings,
+                    warnings=warnings[:100], created_by=(p.name or p.subject) if p is not None else None)
+    db.add(scan)
+    db.commit()
+    db.refresh(scan)
+    record(request, "risk.vulns.import", scan.id, {"format": used, "findings": len(findings)})
+    return _scan_out(scan)
+
+
+@router.delete("/vulns/{scan_id}", status_code=204)
+def delete_scan(scan_id: int, request: Request, db: Session = DB) -> Response:
+    scan = db.get(VulnScan, scan_id)
+    if scan is None:
+        raise not_found("vulnerability scan", scan_id)
+    db.delete(scan)
+    db.commit()
+    record(request, "risk.vulns.delete", scan_id, {})
+    return Response(status_code=204)

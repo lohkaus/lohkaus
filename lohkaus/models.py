@@ -562,3 +562,23 @@ class RegionRange(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     region: Mapped[Region] = relationship(back_populates="ranges")
+
+
+# --------------------------------------------------------------------------- risk scoring
+class VulnScan(Base):
+    """One imported vulnerability scan (Tenable / Nessus, Qualys or generic CSV / JSON, see
+    analysis/vuln_import.py). ``findings`` = [{ip, hostname, cve, cves, cvss, severity, port, protocol, title,
+    plugin}]; used to weight risky crossings and host risk scores (analysis/risk.py)."""
+
+    __tablename__ = "vuln_scans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    format: Mapped[str] = mapped_column(String(16))  # tenable | qualys | generic
+    filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    finding_count: Mapped[int] = mapped_column(Integer, default=0)
+    host_count: Mapped[int] = mapped_column(Integer, default=0)
+    findings: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    warnings: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

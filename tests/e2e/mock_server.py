@@ -994,6 +994,7 @@ def create_app() -> FastAPI:
     _add_region_routes(app, st, V)
     _add_core_routes(app, st, V)
     _add_label_routes(app, st, V)
+    _add_risk_routes(app, st, V)
 
     @app.get(V + "/policies/boundary-presets")
     def boundary_presets():
@@ -1620,3 +1621,91 @@ def _add_region_routes(app: FastAPI, st: Store, V: str) -> None:
                 "assignments": p["assignments"], "created_by": None, "created_at": now, "updated_at": now}
         st.plans.append(plan)
         return {"id": plan["id"], "name": plan["name"], "subnets": len(plan["subnets"]), "assignments": len(plan["assignments"])}
+
+
+def _add_risk_routes(app: FastAPI, st: Store, V: str) -> None:
+    """/api/v1/risk: the real (pure) risk scoring over the mock endpoint graph; scans kept in memory."""
+    from lohkaus.analysis import risk as core
+    from lohkaus.analysis import vuln_import
+
+    scans: list[dict[str, Any]] = [{
+        "id": 1, "name": "nessus-weekly.csv", "format": "tenable", "filename": "nessus-weekly.csv", "host_count": 2,
+        "created_by": "sample", "created_at": NOW.isoformat(), "warnings": [],
+        "findings": [{"ip": "10.3.0.11", "cve": "CVE-2024-6387", "cves": ["CVE-2024-6387"], "cvss": 8.1, "severity": "high",
+                      "port": 22, "protocol": "tcp", "title": "OpenSSH regreSSHion", "plugin": "201194", "hostname": None},
+                     {"ip": "10.9.0.11", "cve": "CVE-2023-21716", "cves": ["CVE-2023-21716"], "cvss": 9.8,
+                      "severity": "critical", "port": 445, "protocol": "tcp", "title": "SMB RCE", "plugin": "1", "hostname": None}],
+    }]
+    for sc in scans:
+        sc["finding_count"] = len(sc["findings"])
+
+    def graph():
+        return st.graph(level="endpoint", action="allow")
+
+    def vulns():
+        return core.vuln_summary([f for sc in scans for f in sc["findings"]])
+
+    def out(sc):
+        return {k: v for k, v in sc.items() if k != "findings"}
+
+    @app.get(V + "/risk")
+    def risk_overview():
+        g, v = graph(), vulns()
+        cr = core.risky_crossings(g, v)
+        hosts = core.host_scores(g, v, cr)
+        by: dict[str, dict[str, int]] = {}
+        for c in cr:
+            b = by.setdefault(c["service"], {"flows": 0, "connections": 0})
+            b["flows"] += 1
+            b["connections"] += c["connections"]
+        return {"summary": {"risky_crossings": len(cr), "risky_connections": sum(c["connections"] for c in cr),
+                            "from_internet": sum(1 for c in cr if "external" in c["crossings"]),
+                            "across_environments": sum(1 for c in cr if "environment" in c["crossings"]),
+                            "across_zones": sum(1 for c in cr if "zone" in c["crossings"]),
+                            "hosts_scored": len(hosts), "hosts_high_risk": sum(1 for h in hosts if h["score"] >= 60),
+                            "vulnerable_hosts": len(v), "by_service": by},
+                "crossings": cr, "hosts": hosts, "ports": []}
+
+    @app.get(V + "/risk/crossings.csv")
+    def risk_csv():
+        rows = core.risky_crossings(graph(), vulns())
+        return PlainTextResponse("score,service,src,dst\n" + "".join(f"{r['score']},{r['service']},{r['src']},{r['dst']}\n" for r in rows),
+                                 media_type="text/csv")
+
+    @app.get(V + "/risk/vulns")
+    def risk_scans():
+        return [out(sc) for sc in reversed(scans)]
+
+    @app.get(V + "/risk/vulns/hosts")
+    def risk_vuln_hosts():
+        from lohkaus.analysis.exposure import vuln_url
+        return sorted(({"ip": ip, **v, "cve_urls": {c: vuln_url(c) for c in v["cves"]}} for ip, v in vulns().items()),
+                      key=lambda h: -h["max_cvss"])
+
+    @app.post(V + "/risk/vulns/import", status_code=201)
+    async def risk_import(request: Request, format: str = "auto"):
+        form = await request.form()
+        upload = form["file"]
+        try:
+            findings, warnings, used = vuln_import.parse(await upload.read(), format)
+        except vuln_import.VulnImportError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        sc = {"id": max([x["id"] for x in scans] + [0]) + 1, "name": upload.filename, "format": used, "filename": upload.filename,
+              "finding_count": len(findings), "host_count": len({f["ip"] for f in findings}), "findings": findings,
+              "warnings": warnings, "created_by": None, "created_at": NOW.isoformat()}
+        scans.append(sc)
+        return out(sc)
+
+    @app.delete(V + "/risk/vulns/{sid}", status_code=204)
+    def risk_delete(sid: int):
+        scans[:] = [x for x in scans if x["id"] != sid]
+        return Response(status_code=204)
+
+    @app.get(V + "/risk/blast-radius")
+    def risk_blast(ip: str, recommendation_id: int | None = None):
+        rec = next((x for x in st.recs if x["id"] == recommendation_id), None) if recommendation_id else None
+        o = core.blast_radius(ip, graph(), rec["result"] if rec else None)
+        if o["current"]["subnet"] is None:
+            raise HTTPException(404, f"{ip} is not an internal endpoint seen in flows")
+        o["recommendation"] = {"id": rec["id"], "name": rec["name"]} if rec else None
+        return o
