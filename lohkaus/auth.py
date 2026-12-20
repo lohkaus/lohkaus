@@ -92,6 +92,12 @@ def required_role(method: str, path: str) -> str:
         return "viewer"
     if path.startswith("/api/v1/egress/ranges"):
         return "admin"  # the organisation's own address space decides what counts as egress
+    if path.startswith("/api/v1/regions"):
+        if method == "POST" and path in ("/api/v1/regions/migration", "/api/v1/regions/migration.csv"):
+            return "viewer"  # read-only migration preview
+        if method == "POST" and path == "/api/v1/regions/migration/plan":
+            return "analyst"  # saves a re-subnet plan
+        return "admin"  # region ranges are the organisation's address plan
     if method == "DELETE":
         return "admin"
     if method == "POST" and path == "/api/v1/plans/compare":

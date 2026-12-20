@@ -498,3 +498,24 @@ body.role-viewer #nav a[data-view="import"] { display: none; }
 .readonly-banner { margin: 0 0 .75rem; padding: .5rem .85rem; border-radius: 8px; border: 1px solid var(--accent, #3b82f6);
   background: color-mix(in srgb, var(--accent, #3b82f6) 10%, transparent); }
 body.read-only #apikey-btn { display: none; }
+
+/* Regions (views/regions.js) */
+.callout { padding: 8px 12px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface-2, var(--surface)); }
+.callout.warn { border-color: color-mix(in srgb, var(--warn) 40%, var(--border)); background: var(--warn-soft); color: var(--text); }
+.tile .delta .good { color: var(--good); }
+.tile .delta .bad { color: var(--bad); }
+.rg-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.rg-card { border: 1px solid var(--border); border-left: 4px solid var(--series-other); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; background: var(--surface); }
+.rg-card.rg-on-prem { border-left-color: var(--series-1); }
+.rg-card.rg-private-cloud { border-left-color: var(--series-7); }
+.rg-card.rg-public-cloud { border-left-color: var(--series-3); }
+.rg-card.rg-unmapped { border-style: dashed; border-left-style: solid; }
+.rg-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rg-stats { display: flex; gap: 16px; }
+.rg-stats > div { display: flex; flex-direction: column; }
+.rg-stats .num { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.rg-ranges { border-top: 1px solid var(--border); padding-top: 6px; display: flex; flex-direction: column; gap: 2px; }
+.rg-actions { margin-top: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.badge.rg-on-prem { background: color-mix(in srgb, var(--series-1) 15%, var(--surface)); color: color-mix(in srgb, var(--series-1) 80%, var(--text)); }
+.badge.rg-private-cloud { background: color-mix(in srgb, var(--series-7) 15%, var(--surface)); color: color-mix(in srgb, var(--series-7) 80%, var(--text)); }
+.badge.rg-public-cloud { background: color-mix(in srgb, var(--series-3) 15%, var(--surface)); color: color-mix(in srgb, var(--series-3) 70%, var(--text)); }

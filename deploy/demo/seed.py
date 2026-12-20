@@ -5,7 +5,8 @@
 Everything goes through the public REST API (in-process), except the synthetic flows, servers and egress
 data from ``lohkaus.sample``. The result: ~5000 flows between ~25 applications in deliberately messy subnets,
 segmentation policies, an optimizer recommendation and one reviewed by Claude (claude_review.json), both with
-migration plans, two re-subnet plans (one copied from a recommendation, one designed by hand), seven analysed
+migration plans, three re-subnet plans (one copied from a recommendation, one designed by hand, one from a
+region migration to Azure), data centre and cloud regions, seven analysed
 firewall rulesets, four load balancer configurations, internet exposure data and internet egress data with
 an allowlist.
 """
@@ -60,6 +61,9 @@ EGRESS_RULES = [
     {"application": "infra-dns-ntp", "pattern": "time.cloudflare.com", "ports": "123", "action": "allow"},
     {"application": "jumphost", "pattern": "github.com", "ports": "443", "action": "allow"},
 ]
+REGION_MIGRATION = {"name": "Migrate web tier to Azure", "target_region": "azure-swedencentral",
+                    "source_region": "helsinki-dc", "strategy": "zone",
+                    "applications": ["edge-lb", "web-portal", "web-shop", "api-gateway", "order-service", "redis-cache"]}
 REC_PARAMS = {"base_cidr": "10.100.0.0/16", "level": "application", "max_hosts_per_subnet": 250, "min_prefix": 28,
               "headroom": 0.5}
 EXPOSURE = [("internetdb.json", "internetdb", "Shodan InternetDB"), ("scan.ndjson", "scan", "HTTP scan without host name"),
@@ -143,7 +147,10 @@ def main() -> None:
             "description": "Keep today's addressing, but move the card data environment and the test systems "
                            "out of the flat network first.",
             "subnets": plan["subnets"] + QUICK_WIN_SUBNETS, "assignments": QUICK_WIN_ASSIGNMENTS}), "quick-win plan")
-        print("plans: 2")
+        # Region migration: the web tier and the order flow from the data centre to Azure, re-subnetted by
+        # environment + zone on the way, saved as a third re-subnet plan.
+        check(c.post("/api/v1/regions/migration/plan", json=REGION_MIGRATION), "region migration plan")
+        print("plans: 3")
 
         r = check(c.post("/api/v1/egress/rules/bulk", json={"rules": EGRESS_RULES}), "egress allowlist")
         print("egress rules:", r["created"])

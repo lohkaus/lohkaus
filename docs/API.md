@@ -277,6 +277,36 @@ Compare result:
 ```
 Each layout `L`: `metrics` (`total_connections`, `intra_subnet_connections`, `inter_subnet_connections`, `crossing_ratio`, `external_connections`, `subnet_count`, `host_subnets` (endpoints without a subnet, counted as /32), `firewall_rule_count`, `subnet_pairs`, `violation_count`, `endpoints_moved` vs current), `subnets` (`name`, `cidr`, `kind`: current | proposed | planned | host, `zone`, `environment`, `applications`, `endpoint_count`, `intra_connections`, `boundary_connections`, `auto_cidr`), `links` (subnet-to-subnet traffic incl. `external`: `source`, `target`, `connections`, `services`, `applications`), `violations` (mixed isolated segments, `separate`, `isolate_application`, `together`, `max_hosts` policies) and `warnings` (CIDR overlaps of planned subnets, too-small CIDRs, endpoints the recommendation doesn't cover). `firewall_rules` is included for `plan` only. `pairs` (application pairs that cross a subnet in at least one layout) is capped at 500, busiest first.
 
+### Regions (data centres, private and public cloud)
+Admins map address ranges, **private (RFC 1918, CGNAT, ULA...) or public**, to the places workloads run: on-premises data centres, private clouds (VMware, OpenStack, Nutanix...) and public cloud regions (Azure, AWS, GCP...). An address belongs to the region of the **most specific** range that contains it, so a /24 carved out of a data centre's /16 can belong to another region; addresses outside every range have no region (`"(no region)"`, which also covers the internet). UI: "Regions".
+
+Region fields: `{"id", "name", "kind": "on-prem" | "private-cloud" | "public-cloud", "provider", "location", "description", "ranges": [{"id", "cidr", "description"}], "created_by", "created_at"}`. `provider` (azure, aws, gcp, vmware, own...) and `location` (swedencentral, eu-north-1, Helsinki DC1...) are free text.
+
+- `GET /api/v1/regions` -> `[region]`; `GET /api/v1/regions/{id}`
+- `POST /api/v1/regions` (admin) `{"name", "kind", "provider", "location", "description", "ranges": [{"cidr": "10.120.0.0/16", "description": "spokes"}]}` -> 201. 409 when the name exists (case-insensitive) or a range already belongs to another region; 422 for invalid CIDRs or a range listed twice.
+- `PATCH /api/v1/regions/{id}` (admin) - any subset; `ranges` replaces the whole list. `DELETE /api/v1/regions/{id}` (admin).
+- `GET /api/v1/regions/overview` -> `{"regions": [{"name", "kind", "provider", "location", "endpoints", "external_endpoints", "applications", "subnets", "connections_within", "connections_out", "connections_in", "bytes_within", "bytes_out", "bytes_in", "ranges": [{"cidr", "description", "endpoints"}]}], "unmapped": {...same counters, "top_subnets"} | null, "matrix": [{"source", "target", "connections", "bytes", "edges", "services"}], "spanning_subnets": [{"subnet", "regions": [{"region", "endpoints"}]}], "spanning_applications": [{"application", "regions"}], "summary": {"regions", "endpoints", "unmapped_endpoints", "connections", "cross_region_connections", "cross_region_bytes"}, "warnings"}` (allowed flows, endpoint level).
+
+#### Region migration (subnets refactored on the way)
+Moves a selection of endpoints into a target region and gives them **new subnets carved from the target region's ranges**, around every subnet and address already using those ranges, instead of copying the old addressing.
+
+Request (`POST /api/v1/regions/migration`, viewer: a read-only preview):
+```json
+{"target_region": "azure-swedencentral", "source_region": "helsinki-dc",
+ "applications": ["web-shop", "order-service"], "ips": ["10.10.0.21"],
+ "strategy": "keep" | "zone" | "recommendation", "recommendation_id": 2,
+ "headroom": 0.5, "min_prefix": 28, "target_ranges": [], "name": "Migrate web tier to Azure"}
+```
+* Selection: endpoints in `source_region` (all of them, or only those of `applications` / `ips` when given); without a source region, `applications` / `ips` anywhere. Endpoints already in the target region stay put (warning).
+* `strategy`: `keep` = one new subnet per current subnet (`from-<old CIDR>`, same grouping, right-sized); `zone` = one subnet per environment + zone (`prod-app`, `test-data`...), which consolidates legacy VLAN sprawl; `recommendation` = the subnets of a completed recommendation (endpoints it doesn't cover keep their grouping).
+* Sizing: `ceil(endpoints * (1 + headroom)) + 5` addresses, never smaller than `/min_prefix`, biggest subnets first, from `target_ranges` (must be inside the region's ranges; default: all of them).
+* Proposed host addresses start at offset 4 in public cloud regions (Azure and AWS reserve .0-.3) and 2 elsewhere (network, gateway).
+
+Response: `{"target": {"name", "kind", "provider", "location", "ranges"}, "source_region", "options", "recommendation", "summary": {"endpoints", "applications", "old_subnets", "new_subnets", "unallocated_subnets", "addresses_allocated", "cross_region_before", "cross_region_after", "cross_region_bytes_before", "cross_region_bytes_after", "now_local_connections", "left_behind_connections", "connections_touching_moved", "first_host_offset"}, "subnets": [{"name", "cidr" | null, "zone", "environment", "endpoints", "capacity", "range", "from_subnets": [{"subnet", "endpoints"}], "applications"}], "moves": [{"ip", "label", "application", "zone", "environment", "current_region", "current_subnet", "target_region", "target_subnet", "target_cidr", "new_ip"}], "left_behind": [{"moved", "peer", "peer_region", "peer_external", "direction", "connections", "bytes", "services"}], "now_local": {"connections", "bytes", "edges"}, "matrix_after": [...], "suggestions": [{"key", "label", "application", "region", "connections", "bytes", "endpoints"}], "plan": {...re-subnet plan fields}, "warnings"}`. `left_behind` is traffic that stays inside one region today and crosses regions after the move (latency, bandwidth and firewall rules to check); `suggestions` are the applications that stay behind but talk most to what moves. 422 for unknown regions, an empty selection or a target region without ranges; a subnet that doesn't fit gets `cidr: null` and a warning.
+
+- `POST /api/v1/regions/migration.csv` (viewer) - same body, the address plan (`moves`) as CSV.
+- `POST /api/v1/regions/migration/plan` (analyst) - same body; saves the target layout as a [re-subnet plan](#subnet-plans-user-driven-re-subnetting) (`seed: "region-migration"`, whole applications as `app:` assignments, partial ones per `ip:`) so it can be refined, compared with today and turned into firewall rules -> 201 `{"id", "name", "subnets", "assignments"}`. 409 when a subnet didn't fit.
+
 ### Rule analysis (existing rulesets)
 Import the firewall policy that runs today and compare it with the observed flows (code: `lohkaus/analysis/rulesets/`, `lohkaus/analysis/rule_analysis.py`).
 
@@ -425,6 +455,9 @@ Roles come from the claim `LOHKAUS_OIDC_ROLES_CLAIM` (default `roles`; dotted pa
 | `POST /api/v1/recommendations/{id}/approve` | - | - | yes |
 | `/api/v1/tokens`, `/api/v1/audit`, `/api/v1/settings*`, `/api/v1/ai/chat-links*` (any method) | - | - | yes |
 | `POST/PATCH/DELETE /api/v1/egress/ranges*` (what counts as egress) | - | - | yes |
+| `POST/PATCH/DELETE /api/v1/regions*` (region ranges are the organisation's address plan) | - | - | yes |
+| `POST /api/v1/regions/migration`, `POST /api/v1/regions/migration.csv` (read-only migration preview) | yes | yes | yes |
+| `POST /api/v1/regions/migration/plan` (saves a re-subnet plan) | - | yes | yes |
 
 Implemented in `lohkaus/auth.py` (`required_role`) as one global FastAPI dependency, so new routers follow the same rules.
 

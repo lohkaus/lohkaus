@@ -1,0 +1,311 @@
+// Regions: admin-defined address ranges (private or public) mapped to data centres and private / public
+// cloud regions, traffic between regions, and region migrations that refactor subnets on the way.
+// API: /api/v1/regions (see analysis/regions.py).
+import { api, getApplications } from '../api.js';
+import { html, setHTML, fmtNum, fmtBytes, loading, emptyState, toast, toastError, openModal, confirmDialog, formData, download } from '../util.js';
+
+const TABS = [['overview', 'Regions'], ['migration', 'Migration']];
+const KINDS = [['on-prem', 'On-premises data centre'], ['private-cloud', 'Private cloud'], ['public-cloud', 'Public cloud']];
+const KIND_LABEL = { 'on-prem': 'on-prem', 'private-cloud': 'private cloud', 'public-cloud': 'public cloud' };
+const STRATEGIES = [
+  ['keep', 'Same grouping: one new subnet per current subnet, re-addressed and right-sized'],
+  ['zone', 'Consolidate: one subnet per environment + zone'],
+  ['recommendation', "Recommendation: adopt a subnet recommendation's traffic-based design"],
+];
+const UNMAPPED = '(no region)';
+const ROWS = 300;
+
+let root = null;
+const st = { tab: 'overview', regions: [], overview: null, mig: null, form: { target_region: '', source_region: '', applications: [], ips: '', strategy: 'keep', recommendation_id: '', headroom: 0.5, min_prefix: 28, name: '' } };
+
+export function update(args) {
+  if (!root) return false;
+  const tab = TABS.some(([k]) => k === args[0]) ? args[0] : 'overview';
+  if (tab !== st.tab) { st.tab = tab; renderTab(); }
+  return true;
+}
+
+export async function render(el, args) {
+  root = el;
+  st.tab = TABS.some(([k]) => k === args[0]) ? args[0] : 'overview';
+  setHTML(el, html`<div class="page-head"><h1>Regions</h1><span class="sub">Data centres and private / public cloud regions by address range, and migrations between them</span>
+      <span class="spacer"></span><button class="btn" type="button" id="rg-refresh">↻ Refresh</button></div>
+    <div class="tabs" role="tablist" id="rg-tabs">${TABS.map(([k, l]) => html`<button type="button" role="tab" data-tab="${k}">${l}</button>`)}</div>
+    <div id="rg-body"></div>`);
+  el.querySelector('#rg-tabs').onclick = (e) => {
+    const b = e.target.closest('[data-tab]');
+    if (b) location.hash = `#/regions/${b.dataset.tab}`;
+  };
+  el.querySelector('#rg-refresh').onclick = () => { st.overview = null; renderTab(); };
+  st.overview = null;
+  await renderTab();
+  return () => { root = null; };
+}
+
+async function load() {
+  [st.regions, st.overview] = await Promise.all([api.get('/regions'), api.get('/regions/overview')]);
+}
+
+async function renderTab() {
+  if (!root) return;
+  root.querySelectorAll('#rg-tabs [data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === st.tab));
+  const body = root.querySelector('#rg-body');
+  body.onclick = null;
+  setHTML(body, loading());
+  try {
+    if (!st.overview) await load();
+    if (st.tab === 'migration') await renderMigration(body);
+    else renderOverview(body);
+  } catch (e) {
+    setHTML(body, emptyState('Could not load regions', e.message));
+    toastError(e);
+  }
+}
+
+const kindBadge = (k) => (k ? html`<span class="badge rg-kind rg-${k}">${KIND_LABEL[k] || k}</span>` : html`<span class="badge faint">unmapped</span>`);
+const tile = (label, value, title, cls = '', delta = '') => html`<div class="tile ${cls}" title="${title}"><div class="label">${label}</div><div class="value">${value}</div>${delta ? html`<div class="delta">${delta}</div>` : ''}</div>`;
+const svc = (list) => (list || []).map((s) => (s.port == null || s.port < 0 ? s.protocol : `${s.protocol}/${s.port}`)).join(', ');
+
+/* ---------------- overview ---------------- */
+function renderOverview(body) {
+  const o = st.overview;
+  const s = o.summary;
+  const rows = [...o.regions, ...(o.unmapped ? [o.unmapped] : [])];
+  setHTML(body, html`<div class="tiles">
+      ${tile('Regions', fmtNum(s.regions), 'Data centres and cloud regions defined by an admin')}
+      ${tile('Endpoints', fmtNum(s.endpoints), 'Internal endpoints in the flow data')}
+      ${tile('Outside every range', fmtNum(s.unmapped_endpoints), 'Internal endpoints whose address is in no region range', s.unmapped_endpoints ? 'warn' : '')}
+      ${tile('Cross-region', fmtNum(s.cross_region_connections), `${fmtBytes(s.cross_region_bytes)} between regions (internet counts as no region)`, '', s.connections ? `${Math.round(100 * s.cross_region_connections / s.connections)}% of connections` : '')}
+    </div>
+    ${o.warnings.map((w) => html`<div class="callout warn small" style="margin-bottom:12px">${w}</div>`)}
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h2>Regions and address ranges</h2><span class="spacer"></span>
+        <button class="btn primary admin-only" type="button" id="rg-new">+ New region</button></div>
+      <p class="muted small" style="margin-top:0">Map private (RFC 1918) or public address ranges to the place they run. The most specific range wins, so a /24 carved out of a data centre's /16 can belong to a cloud region. Only admins can change regions.</p>
+      ${o.regions.length ? html`<div class="rg-cards" id="rg-cards">${rows.map((r) => regionCard(r))}</div>`
+        : emptyState('No regions yet', 'Add your data centres and cloud regions with their address ranges, e.g. helsinki-dc 10.10.0.0/16 and azure-swedencentral 10.100.0.0/16.')}
+    </div>
+    <div class="card flush" style="margin-bottom:16px">
+      <div class="card-head" style="padding:12px 14px 0"><h2>Traffic between regions</h2></div>
+      ${o.matrix.length ? html`<div class="table-wrap"><table class="tbl" id="rg-matrix"><thead><tr><th>From</th><th>To</th><th class="right">Connections</th><th class="right">Bytes</th><th class="right">Server pairs</th><th>Top services</th></tr></thead>
+        <tbody>${o.matrix.map((p) => html`<tr><td><b>${p.source}</b></td><td><b>${p.target}</b></td><td class="right">${fmtNum(p.connections)}</td><td class="right">${fmtBytes(p.bytes)}</td><td class="right">${fmtNum(p.edges)}</td><td class="small muted">${svc(p.services)}</td></tr>`)}</tbody></table></div>`
+        : html`<div style="padding:0 14px 14px">${emptyState('No traffic between regions', 'Every connection stays inside one region.')}</div>`}
+    </div>
+    ${o.spanning_applications.length ? html`<div class="card flush"><div class="card-head" style="padding:12px 14px 0"><h2>Applications in more than one region</h2></div>
+      <div class="table-wrap"><table class="tbl"><thead><tr><th>Application</th><th>Endpoints per region</th></tr></thead>
+      <tbody>${o.spanning_applications.slice(0, ROWS).map((a) => html`<tr><td><b>${a.application}</b></td><td class="small">${a.regions.map((r) => `${r.region}: ${r.endpoints}`).join(' · ')}</td></tr>`)}</tbody></table></div></div>` : ''}`);
+  const nb = body.querySelector('#rg-new');
+  if (nb) nb.onclick = () => regionForm(null);
+  const cards = body.querySelector('#rg-cards');
+  if (cards) cards.onclick = async (e) => {
+    const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]'), mig = e.target.closest('[data-migrate]');
+    if (ed) regionForm(st.regions.find((r) => String(r.id) === ed.dataset.edit));
+    if (mig) { st.form.target_region = mig.dataset.migrate; st.mig = null; location.hash = '#/regions/migration'; }
+    if (del) {
+      const r = st.regions.find((x) => String(x.id) === del.dataset.del);
+      if (!r || !(await confirmDialog(`Delete region ${r.name} and its ${r.ranges.length} range(s)?`))) return;
+      try { await api.del(`/regions/${r.id}`); toast('Region deleted', 'success'); st.overview = null; renderTab(); } catch (err) { toastError(err); }
+    }
+  };
+}
+
+function regionCard(r) {
+  const reg = st.regions.find((x) => x.name === r.name);
+  const where = [r.provider, r.location].filter(Boolean).join(' · ');
+  return html`<div class="rg-card ${r.kind ? `rg-${r.kind}` : 'rg-unmapped'}" data-region="${r.name}">
+    <div class="rg-card-head"><b>${r.name}</b>${kindBadge(r.kind)}</div>
+    ${where ? html`<div class="small muted">${where}</div>` : ''}
+    <div class="rg-stats">
+      <div><span class="num">${fmtNum(r.endpoints)}</span><span class="faint small">endpoints</span></div>
+      <div><span class="num">${fmtNum(r.applications)}</span><span class="faint small">apps</span></div>
+      <div><span class="num">${fmtNum(r.subnets)}</span><span class="faint small">subnets</span></div>
+    </div>
+    <div class="small"><span title="Connections that stay inside the region">⟲ ${fmtNum(r.connections_within)}</span> · <span title="Connections to other regions">→ ${fmtNum(r.connections_out)}</span> · <span title="Connections from other regions">← ${fmtNum(r.connections_in)}</span></div>
+    ${r.ranges ? html`<div class="rg-ranges">${r.ranges.map((x) => html`<div class="small"><code>${x.cidr}</code> <span class="faint">${x.description || ''}${x.endpoints ? ` · ${x.endpoints}` : ''}</span></div>`)}</div>`
+      : html`<div class="rg-ranges small faint">Addresses outside every range (including the internet)${r.top_subnets && r.top_subnets.length ? html`: ${r.top_subnets.slice(0, 4).map((t) => t.subnet).join(', ')}` : ''}</div>`}
+    ${reg ? html`<div class="rg-actions"><button class="btn small" type="button" data-migrate="${reg.name}" title="Plan a migration into this region">Migrate here</button>
+      <button class="btn small admin-only" type="button" data-edit="${reg.id}">Edit</button> <button class="btn small danger" type="button" data-del="${reg.id}">Delete</button></div>` : ''}
+  </div>`;
+}
+
+function parseRanges(text) {
+  return text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => {
+    const [cidr, ...rest] = l.split(/\s+/);
+    return { cidr, description: rest.join(' ') || null };
+  });
+}
+
+function regionForm(region) {
+  const r = region || { kind: 'on-prem', ranges: [] };
+  openModal(region ? `Edit region ${region.name}` : 'New region', html`
+    <div class="form-grid">
+      <label class="field">Name *<input type="text" name="name" required value="${r.name || ''}" placeholder="e.g. helsinki-dc, azure-swedencentral"></label>
+      <label class="field">Kind<select name="kind">${KINDS.map(([k, l]) => html`<option value="${k}" ${r.kind === k ? 'selected' : ''}>${l}</option>`)}</select></label>
+      <label class="field">Provider<input type="text" name="provider" value="${r.provider || ''}" placeholder="azure, aws, gcp, vmware, openstack, own" list="rg-providers">
+        <datalist id="rg-providers">${['azure', 'aws', 'gcp', 'oracle', 'vmware', 'openstack', 'nutanix', 'own'].map((p) => html`<option value="${p}">`)}</datalist></label>
+      <label class="field">Location<input type="text" name="location" value="${r.location || ''}" placeholder="swedencentral, eu-north-1, Helsinki DC1"></label>
+      <label class="field span-2">Address ranges (one per line: CIDR and an optional description)
+        <textarea name="ranges" rows="6" placeholder="10.100.0.0/16 hub and spokes&#10;10.101.0.0/20 AKS pods">${(r.ranges || []).map((x) => `${x.cidr}${x.description ? ` ${x.description}` : ''}`).join('\n')}</textarea></label>
+      <label class="field span-2">Description<input type="text" name="description" value="${r.description || ''}"></label>
+    </div>
+    <p class="muted small">Private and public ranges are both fine. An address belongs to the region of the most specific range that contains it.</p>`, {
+    wide: true,
+    onSubmit: async (form) => {
+      const v = formData(form);
+      v.ranges = parseRanges(v.ranges || '');
+      if (region) await api.patch(`/regions/${region.id}`, v); else await api.post('/regions', v);
+      toast(region ? 'Region updated' : 'Region added', 'success');
+      st.overview = null;
+      st.mig = null;
+      renderTab();
+    },
+  });
+}
+
+/* ---------------- migration ---------------- */
+async function renderMigration(body) {
+  if (!st.regions.length) {
+    setHTML(body, html`<div class="card">${emptyState('No regions yet', html`Define your data centres and cloud regions on the <a href="#/regions/overview">Regions</a> tab first.`)}</div>`);
+    return;
+  }
+  const [apps, recs] = await Promise.all([getApplications(), api.get('/recommendations').catch(() => [])]);
+  const done = (recs || []).filter((r) => r.status === 'completed');
+  const f = st.form;
+  if (!f.target_region) f.target_region = (st.regions.find((r) => r.kind === 'public-cloud') || st.regions[0]).name;
+  const opt = (v, label, cur) => html`<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${label}</option>`;
+  setHTML(body, html`<div class="grid side">
+    <form class="card" id="mig-form">
+      <h2 style="margin-top:0">Plan a migration</h2>
+      <label class="field">Move into<select name="target_region">${st.regions.map((r) => opt(r.name, `${r.name} (${KIND_LABEL[r.kind] || r.kind})`, f.target_region))}</select></label>
+      <label class="field">From region<select name="source_region">${opt('', 'any (pick applications / servers)', f.source_region)}${st.regions.map((r) => opt(r.name, r.name, f.source_region))}${opt(UNMAPPED, UNMAPPED, f.source_region)}</select></label>
+      <label class="field">Applications <span class="faint small">(empty = everything in the source region)</span>
+        <select name="applications" multiple size="7">${(apps || []).map((a) => html`<option value="${a.name}" ${f.applications.includes(a.name) ? 'selected' : ''}>${a.name}</option>`)}</select></label>
+      <label class="field">Single servers <span class="faint small">(IPs, comma or space separated)</span><input type="text" name="ips" value="${f.ips}" placeholder="10.10.0.21 10.10.0.22"></label>
+      <fieldset class="field" style="border:0;padding:0;margin:8px 0"><legend>Subnets in the new region</legend>
+        ${STRATEGIES.map(([k, l]) => html`<label class="radio small" style="display:flex;gap:6px;align-items:flex-start;margin:4px 0"><input type="radio" name="strategy" value="${k}" ${f.strategy === k ? 'checked' : ''} ${k === 'recommendation' && !done.length ? 'disabled' : ''}><span>${l}</span></label>`)}
+      </fieldset>
+      <label class="field" id="mig-rec" style="${f.strategy === 'recommendation' ? '' : 'display:none'}">Recommendation<select name="recommendation_id">${done.map((r) => opt(r.id, `#${r.id} ${r.name}`, f.recommendation_id))}</select></label>
+      <div class="form-grid">
+        <label class="field">Headroom<input type="number" name="headroom" min="0" max="10" step="0.1" value="${f.headroom}" title="Growth room when sizing subnets: 0.5 = 50% more addresses than endpoints today"></label>
+        <label class="field">Smallest subnet /<input type="number" name="min_prefix" min="8" max="30" value="${f.min_prefix}"></label>
+      </div>
+      <div class="form-actions" style="justify-content:flex-start"><button class="btn primary" type="submit" id="mig-run">Preview migration</button></div>
+    </form>
+    <div id="mig-out">${st.mig ? '' : html`<div class="card">${emptyState('Pick what moves', 'Choose the target region and a source region, applications or servers, then preview. Nothing is changed until you save the result as a re-subnet plan.')}</div>`}</div>
+  </div>`);
+  const form = body.querySelector('#mig-form');
+  form.querySelectorAll('input[name=strategy]').forEach((r) => (r.onchange = () => { body.querySelector('#mig-rec').style.display = readForm(form).strategy === 'recommendation' ? '' : 'none'; }));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    Object.assign(st.form, readForm(form));
+    await runMigration(body);
+  };
+  if (st.mig) renderResult(body.querySelector('#mig-out'));
+}
+
+function readForm(form) {
+  const v = formData(form);
+  v.strategy = form.querySelector('input[name=strategy]:checked')?.value || 'keep';
+  return v;
+}
+
+function request() {
+  const f = st.form;
+  return {
+    target_region: f.target_region, source_region: f.source_region || null, applications: f.applications || [],
+    ips: String(f.ips || '').split(/[\s,;]+/).filter(Boolean), strategy: f.strategy,
+    recommendation_id: f.strategy === 'recommendation' && f.recommendation_id ? Number(f.recommendation_id) : null,
+    headroom: f.headroom ?? 0.5, min_prefix: f.min_prefix ?? 28, name: f.name || null,
+  };
+}
+
+async function runMigration(body) {
+  const out = body.querySelector('#mig-out');
+  setHTML(out, loading('Planning the migration…'));
+  try {
+    st.mig = await api.post('/regions/migration', request());
+    renderResult(out);
+  } catch (e) {
+    st.mig = null;
+    setHTML(out, html`<div class="card">${emptyState('Cannot plan this migration', e.message)}</div>`);
+  }
+}
+
+function renderResult(out) {
+  const m = st.mig;
+  const s = m.summary;
+  const diff = s.cross_region_after - s.cross_region_before;
+  setHTML(out, html`<div class="tiles rec-tiles" id="mig-tiles">
+      ${tile('Endpoints moving', fmtNum(s.endpoints), 'Servers that get a new address', '', `${fmtNum(s.applications)} applications`)}
+      ${tile('Subnets', `${fmtNum(s.old_subnets)} → ${fmtNum(s.new_subnets)}`, 'Current subnets of what moves → new subnets in the target region')}
+      ${tile('Address space', fmtNum(s.addresses_allocated), `Addresses allocated from ${m.target.ranges.join(', ')}`)}
+      ${tile('Cross-region', fmtNum(s.cross_region_after), 'Connections between regions after the move', diff > 0 ? 'warn' : '', html`<span class="${diff > 0 ? 'bad' : diff < 0 ? 'good' : ''}">${diff > 0 ? '+' : ''}${fmtNum(diff)} vs today</span>`)}
+      ${tile('Left behind', fmtNum(s.left_behind_connections), 'Connections that were inside one region and cross regions after the move', s.left_behind_connections ? 'warn' : '')}
+    </div>
+    ${m.warnings.map((w) => html`<div class="callout warn small" style="margin-bottom:12px">${w}</div>`)}
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h2>New subnets in ${m.target.name}</h2><span class="spacer"></span>
+        <button class="btn small" type="button" id="mig-csv">⇩ Address plan (CSV)</button>
+        <button class="btn small primary write-only" type="button" id="mig-save">Save as re-subnet plan</button></div>
+      <p class="muted small" style="margin-top:0">Carved from ${m.target.ranges.map((r) => html`<code>${r}</code> `)}around what already uses those ranges. Proposed host addresses start at offset ${s.first_host_offset} (${m.target.kind === 'public-cloud' ? 'the cloud reserves the first four' : 'network and gateway'}).</p>
+      <div class="table-wrap"><table class="tbl" id="mig-subnets"><thead><tr><th>Subnet</th><th>CIDR</th><th>Zone</th><th>Env</th><th class="right">Endpoints</th><th class="right">Free</th><th>From today's subnets</th><th>Applications</th></tr></thead>
+      <tbody>${m.subnets.map((x) => html`<tr><td class="nowrap"><b>${x.name}</b></td><td>${x.cidr ? html`<code>${x.cidr}</code>` : html`<span class="badge bad">no space</span>`}</td><td>${x.zone || ''}</td><td>${x.environment || ''}</td>
+        <td class="right">${fmtNum(x.endpoints)}</td><td class="right">${fmtNum(Math.max(0, x.capacity - x.endpoints))}</td>
+        <td class="small">${x.from_subnets.map((f) => `${f.subnet} (${f.endpoints})`).join(', ')}</td><td class="small muted">${x.applications.join(', ')}</td></tr>`)}</tbody></table></div>
+    </div>
+    <div class="grid cols-2" style="margin-bottom:16px">
+      <div class="card flush"><div class="card-head" style="padding:12px 14px 0"><h2>Dependencies left behind</h2></div>
+        <p class="muted small" style="padding:0 14px;margin:0 0 8px">Traffic that stays inside one region today and crosses regions after the move: latency, bandwidth and firewall rules to check.</p>
+        ${m.left_behind.length ? html`<div class="table-wrap"><table class="tbl" id="mig-left"><thead><tr><th>Moving</th><th>Peer (stays)</th><th class="right">Connections</th><th>Services</th></tr></thead>
+          <tbody>${m.left_behind.slice(0, 50).map((r) => html`<tr><td class="nowrap"><b>${r.moved}</b></td><td>${r.peer} <span class="faint small">${r.peer_region}</span></td><td class="right">${fmtNum(r.connections)}</td><td class="small muted">${svc(r.services)}</td></tr>`)}</tbody></table></div>`
+          : html`<div style="padding:0 14px 14px">${emptyState('Nothing left behind', 'No traffic that is local today becomes cross-region.')}</div>`}
+      </div>
+      <div class="card flush"><div class="card-head" style="padding:12px 14px 0"><h2>Consider moving along</h2></div>
+        <p class="muted small" style="padding:0 14px;margin:0 0 8px">Applications that stay where they are but talk most to what moves.</p>
+        ${m.suggestions.length ? html`<div class="table-wrap"><table class="tbl" id="mig-sugg"><thead><tr><th>Application</th><th>Region</th><th class="right">Connections</th><th></th></tr></thead>
+          <tbody>${m.suggestions.slice(0, 15).map((r) => html`<tr><td><b>${r.label}</b> <span class="faint small">${r.endpoints} endpoint(s)</span></td><td class="small">${r.region}</td><td class="right">${fmtNum(r.connections)}</td>
+            <td class="right">${r.application ? html`<button class="btn small" type="button" data-add="${r.application}">+ Add</button>` : ''}</td></tr>`)}</tbody></table></div>`
+          : html`<div style="padding:0 14px 14px">${emptyState('No other dependencies', '')}</div>`}
+      </div>
+    </div>
+    <div class="card flush">
+      <div class="card-head" style="padding:12px 14px 0"><h2>Address plan</h2><span class="faint small">${m.moves.length > ROWS ? `first ${ROWS} of ${fmtNum(m.moves.length)}; the CSV has all` : `${fmtNum(m.moves.length)} servers`}</span></div>
+      <div class="table-wrap"><table class="tbl" id="mig-moves"><thead><tr><th>Server</th><th>Application</th><th>Today</th><th>Current subnet</th><th></th><th>New subnet</th><th>New IP</th></tr></thead>
+      <tbody>${m.moves.slice(0, ROWS).map((x) => html`<tr><td><code>${x.ip}</code> <span class="faint small">${x.label !== x.ip ? x.label : ''}</span></td><td>${x.application || html`<span class="faint">-</span>`}</td>
+        <td class="small">${x.current_region}</td><td><code>${x.current_subnet || '-'}</code></td><td class="faint">→</td><td><code>${x.target_cidr || '-'}</code></td><td><code>${x.new_ip || '-'}</code></td></tr>`)}</tbody></table></div>
+    </div>`);
+  out.querySelector('#mig-csv').onclick = async () => {
+    try { download('region-migration.csv', await api.post('/regions/migration.csv', request()), 'text/csv'); } catch (e) { toastError(e); }
+  };
+  out.querySelector('#mig-save').onclick = () => savePlan();
+  const sugg = out.querySelector('#mig-sugg');
+  if (sugg) sugg.onclick = async (e) => {
+    const b = e.target.closest('[data-add]');
+    if (!b) return;
+    const apps = new Set(st.form.applications || []);
+    if (!apps.size && st.form.source_region) {
+      // keep the current selection: everything in the source region, by application
+      m.moves.forEach((x) => { if (x.application) apps.add(x.application); });
+      const ips = m.moves.filter((x) => !x.application).map((x) => x.ip);
+      st.form.ips = [...new Set([...String(st.form.ips || '').split(/[\s,;]+/).filter(Boolean), ...ips])].join(' ');
+      st.form.source_region = '';
+    }
+    apps.add(b.dataset.add);
+    st.form.applications = [...apps];
+    await renderMigration(root.querySelector('#rg-body'));
+    await runMigration(root.querySelector('#rg-body'));
+  };
+}
+
+function savePlan() {
+  openModal('Save as re-subnet plan', html`<label class="field">Plan name<input type="text" name="name" required value="${st.form.name || st.mig.plan.name}"></label>
+    <p class="muted small">The new subnets and assignments become a re-subnet plan: refine it in the plan editor, compare it with today and export the firewall rules it needs.</p>`, {
+    submitLabel: 'Save plan',
+    onSubmit: async (form) => {
+      st.form.name = formData(form).name;
+      const p = await api.post('/regions/migration/plan', request());
+      toast(`Plan "${p.name}" saved`, 'success');
+      location.hash = `#/plans/${p.id}`;
+    },
+  });
+}
