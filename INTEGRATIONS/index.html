@@ -1,0 +1,867 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Network segmentation from real traffic - flow maps, subnet design and firewall rules">
+      
+      
+      
+        <link rel="canonical" href="https://lohkaus.eu/INTEGRATIONS/">
+      
+      
+        <link rel="prev" href="../API/">
+      
+      
+        <link rel="next" href="../powershell/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Integrations (Akvorado, Aerleon) - Lohkaus</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#integrations-akvorado-and-aerleon" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Lohkaus" class="md-header__button md-logo" aria-label="Lohkaus" data-md-component="logo">
+      
+  <img src="../assets/favicon.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Lohkaus
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Integrations (Akvorado, Aerleon)
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/lohkaus/lohkaus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lohkaus/lohkaus
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Lohkaus" class="md-nav__button md-logo" aria-label="Lohkaus" data-md-component="logo">
+      
+  <img src="../assets/favicon.svg" alt="logo">
+
+    </a>
+    Lohkaus
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/lohkaus/lohkaus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lohkaus/lohkaus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://demo.lohkaus.eu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../API/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Integrations (Akvorado, Aerleon)
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Integrations (Akvorado, Aerleon)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#akvorado-as-a-flow-source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Akvorado as a flow source
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Akvorado as a flow source">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#configure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configure
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#import" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Import
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#offline-handoff-no-network-path-to-clickhouse" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Offline handoff (no network path to ClickHouse)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#feed-our-inventory-back-to-akvorado" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Feed our inventory back to Akvorado
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#aerleon-policy-export" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Aerleon policy export
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../powershell/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PowerShell module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../exporters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Syslog exporters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../demo-gcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Demo on Google Cloud
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#akvorado-as-a-flow-source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Akvorado as a flow source
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Akvorado as a flow source">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#configure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configure
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#import" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Import
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#offline-handoff-no-network-path-to-clickhouse" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Offline handoff (no network path to ClickHouse)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#feed-our-inventory-back-to-akvorado" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Feed our inventory back to Akvorado
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#aerleon-policy-export" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Aerleon policy export
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="integrations-akvorado-and-aerleon">Integrations: Akvorado and Aerleon<a class="headerlink" href="#integrations-akvorado-and-aerleon" title="Permanent link">&para;</a></h1>
+<p>Two open-source projects plug into Lohkaus at its existing seams:</p>
+<table>
+<thead>
+<tr>
+<th>Project</th>
+<th>Role</th>
+<th>Seam</th>
+<th>License / coupling</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/akvorado/akvorado">Akvorado</a></td>
+<td>NetFlow / IPFIX / sFlow collector with ClickHouse storage</td>
+<td>Flow <strong>input</strong>: aggregated flows become canonical flow records (source kind <code>akvorado</code>)</td>
+<td>AGPLv3, reached over the network only (ClickHouse HTTP)</td>
+</tr>
+<tr>
+<td><a href="https://github.com/aerleon/aerleon">Aerleon</a> (formerly Capirca)</td>
+<td>Multi-vendor firewall config generator</td>
+<td>Rule <strong>output</strong>: firewall rules become an Aerleon policy for <code>aclgen</code></td>
+<td>Apache-2.0; not a dependency, the export is plain YAML</td>
+</tr>
+</tbody>
+</table>
+<h2 id="akvorado-as-a-flow-source">Akvorado as a flow source<a class="headerlink" href="#akvorado-as-a-flow-source" title="Permanent link">&para;</a></h2>
+<p>Akvorado collects flows from routers and switches, enriches them and stores them in ClickHouse. Lohkaus reads
+the raw <code>flows</code> table and imports one time window at a time. Use it <strong>next to</strong> firewall logs, not instead of them:</p>
+<ul>
+<li><strong>Sampled data.</strong> Volumes are scaled by <code>SamplingRate</code>, but at 1:1000 rare flows (backups, monitoring, failover) can be
+  missing entirely. Do not generate firewall rules from a sampled source alone.</li>
+<li><strong>No firewall semantics.</strong> No rule name, App-ID or FQDN. Rule analysis and the internet egress view still need firewall
+  or proxy logs. <code>connections</code> is the number of request-direction flow records, an estimate.</li>
+<li><strong>One-way flows are folded.</strong> For TCP / UDP / SCTP a record whose source port is lower than its destination port is
+  treated as the reply and flipped, so the server (lower port) becomes <code>dst_ip</code> / <code>dst_port</code> and each conversation is one edge.</li>
+<li><strong>Action</strong> comes from IPFIX <code>forwardingStatus</code>: 128–191 (dropped) = <code>deny</code>, 192–255 (consumed by the device) = <code>unknown</code>,
+  anything else (forwarded, or not reported) = <code>allow</code>.</li>
+<li><strong>History.</strong> Only the raw table has addresses and ports. Akvorado keeps it for 15 days by default
+  (<code>clickhouse.resolutions</code>, interval <code>0</code>); import at least that often, or raise the TTL.</li>
+</ul>
+<h3 id="configure">Configure<a class="headerlink" href="#configure" title="Permanent link">&para;</a></h3>
+<p>Create a read-only ClickHouse user for Lohkaus, then set:</p>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>LOHKAUS_AKVORADO_CLICKHOUSE_URL</code></td>
+<td>empty (off)</td>
+<td>ClickHouse HTTP interface, e.g. <code>http://clickhouse:8123</code></td>
+</tr>
+<tr>
+<td><code>LOHKAUS_AKVORADO_CLICKHOUSE_USER</code> / <code>_PASSWORD</code></td>
+<td>empty</td>
+<td>ClickHouse credentials (<code>_PASSWORD_FILE</code> works for Docker secrets)</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_AKVORADO_CLICKHOUSE_DATABASE</code></td>
+<td><code>default</code></td>
+<td>Database that holds Akvorado's <code>flows</code> table</td>
+</tr>
+</tbody>
+</table>
+<p>The URL is a server setting only; the API never accepts one.</p>
+<h3 id="import">Import<a class="headerlink" href="#import" title="Permanent link">&para;</a></h3>
+<ul>
+<li>UI: <strong>Import → Import from Akvorado</strong> (shown when the URL is set).</li>
+<li>API: <code>POST /api/v1/akvorado/import</code> (see <a href="../API/#akvorado">API.md</a>).</li>
+<li>CLI, for cron or a systemd timer (<code>--clickhouse-url</code> overrides the environment):</li>
+</ul>
+<div class="highlight"><pre><span></span><code>lohkaus<span class="w"> </span>import-akvorado<span class="w"> </span>--source<span class="w"> </span>akvorado<span class="w">                   </span><span class="c1"># continue from the last import (24h back the first time)</span>
+lohkaus<span class="w"> </span>import-akvorado<span class="w"> </span>--since<span class="w"> </span>7d<span class="w"> </span>--until<span class="w"> </span><span class="m">2026</span>-12-20T00:00Z
+lohkaus<span class="w"> </span>import-akvorado<span class="w"> </span>--netname-as<span class="w"> </span>app<span class="w">                     </span><span class="c1"># Akvorado network names -&gt; applications</span>
+</code></pre></div>
+<p>Without <code>--since</code> / <code>since</code> the window starts at the newest <code>last_seen</code> already stored for the source and ends one minute
+ago, so repeated runs never count the same traffic twice. One run returns at most 500,000 aggregated rows
+(<code>--max-rows</code>); the result says <code>truncated: true</code> when it hit the cap.</p>
+<p><code>--netname-as app|zone</code> uses the <code>SrcNetName</code> / <code>DstNetName</code> attributes from Akvorado's <code>networks</code> configuration as
+application or zone names.</p>
+<h3 id="offline-handoff-no-network-path-to-clickhouse">Offline handoff (no network path to ClickHouse)<a class="headerlink" href="#offline-handoff-no-network-path-to-clickhouse" title="Permanent link">&para;</a></h3>
+<p>Run the same query with <code>clickhouse-client</code> where ClickHouse is reachable and import the file anywhere:</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"from lohkaus.services.akvorado import build_query; print(build_query())"</span><span class="w"> </span>&gt;<span class="w"> </span>akvorado.sql
+clickhouse-client<span class="w"> </span>--param_since<span class="o">=</span><span class="s1">'2026-12-19 00:00:00'</span><span class="w"> </span>--param_until<span class="o">=</span><span class="s1">'2026-12-20 00:00:00'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--queries-file<span class="w"> </span>akvorado.sql<span class="w"> </span>&gt;<span class="w"> </span>akvorado.ndjson
+lohkaus<span class="w"> </span>import<span class="w"> </span>akvorado.ndjson<span class="w"> </span>--source<span class="w"> </span>akvorado<span class="w"> </span>--kind<span class="w"> </span>akvorado<span class="w"> </span>--format<span class="w"> </span>ndjson
+</code></pre></div>
+<p>The query output already has the canonical columns (<code>src_net</code> / <code>dst_net</code> are ignored by the file import).</p>
+<h3 id="feed-our-inventory-back-to-akvorado">Feed our inventory back to Akvorado<a class="headerlink" href="#feed-our-inventory-back-to-akvorado" title="Permanent link">&para;</a></h3>
+<p><code>GET /api/v1/akvorado/networks</code> returns applications, zones and environments as Akvorado network attributes
+(<code>name</code> = application or host name, <code>role</code> = zone, <code>tenant</code> = environment, <code>site</code> = current subnet), so Akvorado's own
+graphs can be split by application and zone. In Akvorado's outlet configuration:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">outlet</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">metadata</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{}</span>
+<span class="w">  </span><span class="nt">networks</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{}</span>
+<span class="w">  </span><span class="nt">network-sources</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">lohkaus</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">url</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">http://lohkaus:8000/api/v1/akvorado/networks</span>
+<span class="w">      </span><span class="nt">interval</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">10m</span>
+<span class="w">      </span><span class="nt">transform</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">.networks[]</span>
+<span class="w">      </span><span class="c1"># headers: {X-API-Key: nfv_...}   # when reads need authentication (oidc mode)</span>
+</code></pre></div>
+<h2 id="aerleon-policy-export">Aerleon policy export<a class="headerlink" href="#aerleon-policy-export" title="Permanent link">&para;</a></h2>
+<p>Every firewall rule export (recommendations and subnet plans) has an <code>aerleon</code> format: a zip laid out the way <code>aclgen</code>
+expects.</p>
+<div class="highlight"><pre><span></span><code>def/networks.yaml      one network token per subnet (DMZ_WEB: 10.0.0.0/26)
+def/services.yaml      one service token per protocol / port range (TCP_8443: 8443/tcp)
+policies/&lt;name&gt;.yaml   one filter, a term per rule (source, destination, protocol, port, comment), default deny last
+README.txt
+</code></pre></div>
+<p>Generate device configs:</p>
+<div class="highlight"><pre><span></span><code>unzip<span class="w"> </span>rules-aerleon.zip<span class="w"> </span>-d<span class="w"> </span>aerleon<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">cd</span><span class="w"> </span>aerleon
+pip<span class="w"> </span>install<span class="w"> </span>aerleon
+aclgen<span class="w"> </span>--base_directory<span class="w"> </span>./policies<span class="w"> </span>--definitions_directory<span class="w"> </span>./def<span class="w"> </span>--output_directory<span class="w"> </span>./out
+</code></pre></div>
+<p>The header lists <code>cisco</code>, <code>juniper</code> and <code>arista</code> by default. Pick others with <code>aerleon_targets</code> (API), the "Aerleon
+targets" field (UI) or <code>-AerleonTarget</code> (PowerShell): <code>cisco</code>, <code>ciscoxr</code>, <code>cisconx</code>, <code>ciscoasa</code>, <code>juniper</code>,
+<code>juniperevo</code>, <code>arista</code>, <code>nokiasrl</code>, <code>sonic</code>, <code>openconfig</code>, <code>nsxt</code>, <code>packetfilter</code>, <code>nftables</code>, <code>windows_advfirewall</code>.
+Every one of them is generated by Aerleon itself in the test suite. Filter names, address families and directions in
+the header are starting points: adjust them for your devices, or add targets Aerleon supports that need device context
+(zone-based <code>paloalto</code>, <code>srx</code>, <code>fortigate</code> need <code>from-zone</code> / <code>to-zone</code>; <code>k8s</code> and <code>gce</code> need their own options).</p>
+<p>The built-in renderers (iptables, nftables, Palo Alto, FortiGate, Cisco ASA) and the internet egress exports (Azure
+Firewall, FQDN objects, Squid) stay as they are: Aerleon has no Azure targets and FQDN support only on Juniper SRX.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.top", "content.code.copy", "search.highlight"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

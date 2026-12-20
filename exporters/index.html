@@ -1,0 +1,1247 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Network segmentation from real traffic - flow maps, subnet design and firewall rules">
+      
+      
+      
+        <link rel="canonical" href="https://lohkaus.eu/exporters/">
+      
+      
+        <link rel="prev" href="../powershell/">
+      
+      
+        <link rel="next" href="../demo-gcp/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Syslog exporters - Lohkaus</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#syslog-exporter-for-lohkaus" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Lohkaus" class="md-header__button md-logo" aria-label="Lohkaus" data-md-component="logo">
+      
+  <img src="../assets/favicon.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Lohkaus
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Syslog exporters
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/lohkaus/lohkaus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lohkaus/lohkaus
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Lohkaus" class="md-nav__button md-logo" aria-label="Lohkaus" data-md-component="logo">
+      
+  <img src="../assets/favicon.svg" alt="logo">
+
+    </a>
+    Lohkaus
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/lohkaus/lohkaus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lohkaus/lohkaus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://demo.lohkaus.eu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../API/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../INTEGRATIONS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Integrations (Akvorado, Aerleon)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../powershell/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PowerShell module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Syslog exporters
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Syslog exporters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#install" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#usage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Usage
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Usage">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#main-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Main options
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#output-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Output records
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#supported-vendors-and-messages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Supported vendors and messages
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Supported vendors and messages">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#syslog-envelope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Syslog envelope
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#field-mapping-file-mapping" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Field mapping file (--mapping)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#resuming-rotation-cron" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Resuming, rotation, cron
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#adding-a-vendor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Adding a vendor
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#known-limitations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known limitations
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../demo-gcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Demo on Google Cloud
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#install" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#usage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Usage
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Usage">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#main-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Main options
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#output-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Output records
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#supported-vendors-and-messages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Supported vendors and messages
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Supported vendors and messages">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#syslog-envelope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Syslog envelope
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#field-mapping-file-mapping" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Field mapping file (--mapping)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#resuming-rotation-cron" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Resuming, rotation, cron
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#adding-a-vendor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Adding a vendor
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#known-limitations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known limitations
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="syslog-exporter-for-lohkaus">Syslog exporter for Lohkaus<a class="headerlink" href="#syslog-exporter-for-lohkaus" title="Permanent link">&para;</a></h1>
+<p><code>syslog_exporter</code> reads firewall traffic logs from a syslog server and turns them into
+Lohkaus's canonical flow records (see <code>docs/API.md</code>). Firewalls usually send their
+logs to a syslog server (rsyslog, syslog-ng). The exporter can:</p>
+<ul>
+<li>read the files that server writes: plain or <code>.gz</code>, globs, rotated files, or stdin,</li>
+<li>follow those files like <code>tail -F</code>,</li>
+<li>or receive syslog over UDP/TCP itself.</li>
+</ul>
+<p>It parses each line with a vendor parser and aggregates the results into flows. Then it writes
+CSV/NDJSON/JSON files or pushes the flows to <code>POST /api/v1/flows/import</code>.</p>
+<p>It uses <strong>only the Python standard library (3.9+)</strong> and does not depend on the <code>lohkaus</code>
+package. You can copy the <code>syslog_exporter/</code> directory, or the single-file zipapp, to a syslog
+server on its own.</p>
+<div class="highlight"><pre><span></span><code>exporters/
+  syslog_exporter/          package (python -m syslog_exporter)
+    cli.py                  command line, batch / follow / listen loops
+    envelope.py             RFC 3164 / RFC 5424 / file-prefix header parsing
+    parsers/                one module per vendor + registry
+    pipeline.py             parse -&gt; filter -&gt; aggregate
+    reader.py               files, gzip, globs, state file (resume / rotation)
+    output.py               CSV / NDJSON / JSON writers, API client with retry
+    listener.py             built-in UDP/TCP syslog receiver
+  build_pyz.sh              builds dist/syslog-exporter.pyz
+  examples/                 systemd service+timer, cron, rsyslog, syslog-ng, logrotate, mapping
+</code></pre></div>
+<h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="c1"># Option 1: zipapp (one file, needs only python3 on the syslog server)</span>
+./build_pyz.sh<span class="w">                       </span><span class="c1"># -&gt; exporters/dist/syslog-exporter.pyz</span>
+scp<span class="w"> </span>dist/syslog-exporter.pyz<span class="w"> </span>syslog01:/opt/lohkaus/
+ssh<span class="w"> </span>syslog01<span class="w"> </span>python3<span class="w"> </span>/opt/lohkaus/syslog-exporter.pyz<span class="w"> </span>--help
+
+<span class="c1"># Option 2: copy the package and run it as a module</span>
+<span class="nb">cd</span><span class="w"> </span>exporters<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>python3<span class="w"> </span>-m<span class="w"> </span>syslog_exporter<span class="w"> </span>--help
+</code></pre></div>
+<h2 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="c1"># What would be exported? Prints statistics per parser (lines matched, skipped, records, unique flows)</span>
+python3<span class="w"> </span>-m<span class="w"> </span>syslog_exporter<span class="w"> </span><span class="s1">'/var/log/firewalls/*.log'</span><span class="w"> </span>--dry-run
+
+<span class="c1"># Write a file, then import it in the UI or with: POST /api/v1/flows/import/file</span>
+python3<span class="w"> </span>-m<span class="w"> </span>syslog_exporter<span class="w"> </span>/var/log/firewalls/paloalto.log*<span class="w"> </span>-o<span class="w"> </span>flows.csv
+python3<span class="w"> </span>-m<span class="w"> </span>syslog_exporter<span class="w"> </span>/var/log/firewalls/asa.log<span class="w"> </span>-o<span class="w"> </span>flows.ndjson<span class="w"> </span>--format<span class="w"> </span>cisco
+zcat<span class="w"> </span>old.log.gz<span class="w"> </span><span class="p">|</span><span class="w"> </span>python3<span class="w"> </span>-m<span class="w"> </span>syslog_exporter<span class="w"> </span>-<span class="w"> </span>-o<span class="w"> </span>flows.json<span class="w">   </span><span class="c1"># JSON = ready-to-POST ImportRequest body</span>
+
+<span class="c1"># Push to the API in batches of 5000, resuming from where the last cron run stopped</span>
+python3<span class="w"> </span>-m<span class="w"> </span>syslog_exporter<span class="w"> </span><span class="s1">'/var/log/firewalls/*.log'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--state<span class="w"> </span>/var/lib/lohkaus/exporter.state<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--api-url<span class="w"> </span>http://lohkaus:8000<span class="w"> </span>--source<span class="w"> </span>fw-dc1<span class="w"> </span>--source-kind<span class="w"> </span>paloalto<span class="w"> </span>--api-key<span class="w"> </span><span class="s2">"</span><span class="nv">$KEY</span><span class="s2">"</span>
+<span class="c1"># stdout: {"stats": {...}, "output": {"batches": 3, "received": 12000, "imported": 12000, "failed": 0, ...}}</span>
+
+<span class="c1"># Long-running: follow files (handles rotation and truncation) and flush every 60 s</span>
+python3<span class="w"> </span>-m<span class="w"> </span>syslog_exporter<span class="w"> </span><span class="s1">'/var/log/firewalls/*.log'</span><span class="w"> </span>--follow<span class="w"> </span>--flush-interval<span class="w"> </span><span class="m">60</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--state<span class="w"> </span>/var/lib/lohkaus/follow.state<span class="w"> </span>--api-url<span class="w"> </span>http://lohkaus:8000<span class="w"> </span>--source<span class="w"> </span>fw-dc1
+
+<span class="c1"># Built-in receiver: point the firewalls straight at it</span>
+python3<span class="w"> </span>-m<span class="w"> </span>syslog_exporter<span class="w"> </span>listen<span class="w"> </span>--udp<span class="w"> </span><span class="m">5514</span><span class="w"> </span>--tcp<span class="w"> </span><span class="m">5514</span><span class="w"> </span>--api-url<span class="w"> </span>http://lohkaus:8000<span class="w"> </span>--source<span class="w"> </span>fw-dc1
+
+python3<span class="w"> </span>-m<span class="w"> </span>syslog_exporter<span class="w"> </span>formats<span class="w">      </span><span class="c1"># list parsers</span>
+</code></pre></div>
+<p>The default subcommand is <code>read</code>, so <code>python3 -m syslog_exporter FILE ...</code> is the same as
+<code>python3 -m syslog_exporter read FILE ...</code>. If no output option is given, NDJSON goes to stdout.</p>
+<h3 id="main-options">Main options<a class="headerlink" href="#main-options" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>option</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--format NAME[,NAME]</code></td>
+<td>use only these parsers, with no auto-detection (<code>paloalto</code>, <code>fortinet</code>, <code>cisco</code>, <code>checkpoint</code>, <code>juniper</code>, <code>nsx</code>, <code>pfsense</code>, <code>iptables</code>, <code>azure</code>, <code>squid</code>, <code>cef</code>, <code>leef</code>, <code>kv</code>)</td>
+</tr>
+<tr>
+<td><code>--mapping FILE</code></td>
+<td>JSON/INI field mapping for the generic <code>kv</code>/CEF/LEEF parsers (see below)</td>
+</tr>
+<tr>
+<td><code>--plugin FILE.py</code></td>
+<td>load an extra parser module</td>
+</tr>
+<tr>
+<td><code>--count-session-start</code> (alias <code>--asa-count-built</code>)</td>
+<td>count sessions on their start/built event instead of the end/teardown event</td>
+</tr>
+<tr>
+<td><code>--asa-count-acl-permit</code></td>
+<td>also count ASA <code>106100 permitted</code> (off by default because the teardown already counts the session)</td>
+</tr>
+<tr>
+<td><code>--iptables-action REGEX=ACTION</code></td>
+<td>map a netfilter log prefix to <code>allow</code>/<code>deny</code>/<code>unknown</code>; repeatable and tried before the defaults</td>
+</tr>
+<tr>
+<td><code>--iptables-default-action</code></td>
+<td>action used when no prefix regex matches (default <code>unknown</code>)</td>
+</tr>
+<tr>
+<td><code>--assume-tz UTC\|local\|+01:00</code></td>
+<td>time zone for timestamps that have none (BSD syslog). Default UTC</td>
+</tr>
+<tr>
+<td><code>--no-aggregate</code></td>
+<td>one record per event</td>
+</tr>
+<tr>
+<td><code>--keep-src-port</code></td>
+<td>keep the source port in the aggregation key (<code>--ignore-src-port</code> is the default)</td>
+</tr>
+<tr>
+<td><code>--include-cidr</code> / <code>--exclude-cidr</code></td>
+<td>keep / drop a record when its source <strong>or</strong> destination is in one of the networks (repeatable or comma separated)</td>
+</tr>
+<tr>
+<td><code>--since</code> / <code>--until</code></td>
+<td>time window: ISO-8601 or relative (<code>2h</code>, <code>30m</code>, <code>1d</code>)</td>
+</tr>
+<tr>
+<td><code>--sample-limit N</code></td>
+<td>stop after N records (testing)</td>
+</tr>
+<tr>
+<td><code>-o PATH</code></td>
+<td><code>.csv</code>, <code>.ndjson</code>/<code>.jsonl</code>, <code>.json</code>, or <code>-</code>. strftime codes allowed (<code>flows-%Y%m%d-%H%M.ndjson</code>, one file per flush)</td>
+</tr>
+<tr>
+<td><code>--api-url URL --source NAME --source-kind KIND --api-key KEY</code></td>
+<td>push to the API (<code>X-API-Key</code> header). <code>--api-key</code> defaults to <code>$LOHKAUS_API_KEY</code>. Use an API token (<code>nfv_...</code>, created in the Admin view) scoped to the <code>--source</code>, so the exporter can only import into its own source</td>
+</tr>
+<tr>
+<td><code>--batch-size 5000 --retries 5 --backoff 1.0 --timeout 60</code></td>
+<td>API batching and retry. Retries cover connection errors, 408/425/429/5xx and <code>Retry-After</code>; the delay doubles each time</td>
+</tr>
+<tr>
+<td><code>--state FILE</code></td>
+<td>resume position (read mode)</td>
+</tr>
+<tr>
+<td><code>--follow</code>, <code>--from-end</code>, <code>--poll-interval</code>, <code>--flush-interval</code>, <code>--max-runtime</code></td>
+<td>follow mode</td>
+</tr>
+<tr>
+<td><code>--dry-run</code></td>
+<td>parse only and print statistics as JSON</td>
+</tr>
+<tr>
+<td><code>-v</code> / <code>-vv</code> / <code>-q</code></td>
+<td>log level on stderr</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Exit codes:</strong> <code>0</code> ok, <code>1</code> unexpected error, <code>2</code> usage error (bad option, unknown format,
+bad mapping), <code>3</code> output/API failure, <code>4</code> no input file matched.</p>
+<h2 id="output-records">Output records<a class="headerlink" href="#output-records" title="Permanent link">&para;</a></h2>
+<p>Each record has the canonical fields, in the CSV column order of <code>lohkaus.schemas.CANONICAL_FIELDS</code>
+(the list is copied into <code>syslog_exporter/__init__.py</code>, and a test checks that both stay the same):</p>
+<p><code>src_ip, dst_ip, src_port, dst_port, protocol, action, connections, bytes, packets, first_seen,
+last_seen, timestamp, src_hostname, dst_hostname, src_app, dst_app, src_zone, dst_zone, device,
+rule, application_hint, source, dst_fqdn, url, fqdn_only</code></p>
+<ul>
+<li>
+<p><code>dst_fqdn</code> is the destination host name the client asked for (TLS SNI, HTTP Host, proxy
+  CONNECT host, URL host, Azure Firewall application rule FQDN). With a name, <code>dst_ip</code> may be
+  empty (FQDN-only record). <code>fqdn_only: true</code> marks records that only add a name to traffic a
+  firewall log already counts (Squid, PAN-OS URL logs); the server keeps them for the internet
+  egress view and does not add them to flows. <code>url</code> is not written: its host becomes <code>dst_fqdn</code>.</p>
+</li>
+<li>
+<p><code>action</code> is normalised to <code>allow</code> / <code>deny</code> / <code>unknown</code>. <code>protocol</code> is a lowercase name
+  (<code>tcp</code>, <code>udp</code>, <code>icmp</code>, <code>ipv6-icmp</code>, ... or the IANA number).</p>
+</li>
+<li><code>device</code> is the device name from the payload (PAN-OS device name, FortiGate <code>devname</code>, Check
+  Point <code>origin</code>, CEF <code>dvchost</code>). If the payload has none, it is the syslog header host.</li>
+<li>Timestamps are written as ISO-8601 in UTC.</li>
+</ul>
+<p><strong>Aggregation</strong> is on by default. Records are grouped by <code>(src_ip, dst_ip, protocol, dst_port,
+action, dst_fqdn, fqdn_only)</code> within one run (or one flush in follow/listen mode). For each group, <code>connections</code>,
+<code>bytes</code> and <code>packets</code> are summed, and <code>first_seen</code>/<code>last_seen</code> are the min/max event time.
+<code>device</code>, <code>rule</code>, the zones, the hostnames and <code>application_hint</code> come from the last event.</p>
+<h2 id="supported-vendors-and-messages">Supported vendors and messages<a class="headerlink" href="#supported-vendors-and-messages" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>parser</th>
+<th>input</th>
+<th>counted</th>
+<th>notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>paloalto</code></td>
+<td>PAN-OS TRAFFIC syslog CSV, 8.x–11.x</td>
+<td><code>end</code>, <code>drop</code>, <code>deny</code> (and <code>start</code> with <code>--count-session-start</code>)</td>
+<td>Field index map in <code>parsers/paloalto.py</code>: 7 src, 8 dst, 11 rule, 14 app, 16/17 zones, 23 repeat count (= connections), 24/25 ports, 29 proto, 30 action, 31 bytes, 34 packets, 46 session end reason, 52 device name. Actions <code>allow</code> → allow; <code>deny</code>, <code>drop</code>, <code>drop-icmp</code>, <code>reset-client/server/both</code> → deny. THREAT <code>url</code> logs (URL filtering) become <code>fqdn_only</code> records with the URL host as <code>dst_fqdn</code> (field 31); other THREAT/SYSTEM/CONFIG lines are skipped.</td>
+</tr>
+<tr>
+<td><code>cef</code></td>
+<td>CEF from any vendor (PAN-OS, Check Point, Fortinet, others)</td>
+<td>every event with src+dst</td>
+<td><code>csN</code>/<code>cnN</code> + <code>csNLabel</code> (Rule, Source Zone, ...) are read through their labels. PAN-OS events other than TRAFFIC, and <code>start</code> events, are skipped. The action comes from <code>act</code>, else the header Signature ID or Name.</td>
+</tr>
+<tr>
+<td><code>leef</code></td>
+<td>LEEF 1.0/2.0 (tab, <code>\|</code>, or a delimiter declared in LEEF 2.0)</td>
+<td>every event with src+dst</td>
+<td>Handles PAN-OS LEEF fields (<code>SourceZone</code>, <code>RuleName</code>, <code>totalBytes</code>, ...).</td>
+</tr>
+<tr>
+<td><code>fortinet</code></td>
+<td>FortiOS key=value, <code>type="traffic"</code></td>
+<td>everything except <code>action=start</code></td>
+<td>accept/close/timeout/server-rst/client-rst → allow; deny/blocked/ip-conn → deny. Time from <code>eventtime</code> (s/ms/µs/ns) or <code>date</code>+<code>time</code>+<code>tz</code>. Bytes = sentbyte+rcvdbyte. Zones = <code>srcintf</code>/<code>dstintf</code>. Rule = <code>policyname</code> or <code>policyid</code>. <code>hostname</code> (HTTP Host / SNI) → <code>dst_fqdn</code>.</td>
+</tr>
+<tr>
+<td><code>cisco</code></td>
+<td>ASA / FTD <code>%ASA-</code>/<code>%FTD-</code></td>
+<td>302014/302016 teardown (TCP/UDP, with bytes), 302021 (ICMP), 106001, 106006/7, 106015, 106023, 106100 denied (hit-cnt = connections), 710002/710003, FTD 430003</td>
+<td>Built messages (302013/15/20) are not counted. They only record the direction of each connection id, so a teardown can tell initiator from responder (inbound: first endpoint is the source; outbound: the second). If a teardown arrives without its built message, the side with the lower port is taken as the responder. With <code>--count-session-start</code>, built and 430002 are counted and teardown/430003 are skipped. Either way a connection is never counted twice.</td>
+</tr>
+<tr>
+<td><code>checkpoint</code></td>
+<td>Log Exporter <code>[key:"value"; ...]</code> and LEA/legacy key=value</td>
+<td>logs with src+dst</td>
+<td>Keys: action (Accept → allow; Drop/Reject/Block → deny), src, dst, s_port, service (a port or a name), proto, origin (device), rule_name, inzone/outzone, time (epoch), client_* bytes and packets. CEF output is handled by the <code>cef</code> parser.</td>
+</tr>
+<tr>
+<td><code>juniper</code></td>
+<td>SRX <code>RT_FLOW_SESSION_CLOSE</code> / <code>_DENY</code> (<code>_CREATE</code> with <code>--count-session-start</code>)</td>
+<td></td>
+<td>Structured data (RFC 5424, or <code>[junos@...]</code> inside a BSD line) and the brief text form (<code>src/sport-&gt;dst/dport ... proto policy from-zone to-zone session-id pkts(bytes) pkts(bytes)</code>).</td>
+</tr>
+<tr>
+<td><code>nsx</code></td>
+<td>VMware NSX distributed firewall packet logs (<code>dfwpktlogs</code>), NSX-V 6.x, NSX-T 3.x, NSX 4.x, with or without the <code>[nsx@6876 ...]</code> structured data</td>
+<td><code>TERM</code> (allowed session end, with packets and bytes) and <code>match DROP</code>/<code>REJECT</code> (<code>match PASS</code> with <code>--count-session-start</code>)</td>
+<td>Fields: <code>INET</code>/<code>INET6</code>, <code>match</code> + action or <code>TERM</code>, <code>[ruleset/]rule-id</code>, direction, length, protocol (<code>TCP</code>, <code>UDP</code>, <code>ICMP</code>, <code>PROTO n</code>), <code>src[/port]-&gt;dst[/port]</code>, TERM counters <code>pkts/pkts bytes/bytes</code>. Rule = the numeric rule id, which the NSX ruleset import keeps as the rule id, so hits count per rule. Device = ESXi host from the syslog header. Enable logging on the DFW rules you want to see.</td>
+</tr>
+<tr>
+<td><code>pfsense</code></td>
+<td>pfSense / OPNsense <code>filterlog</code> CSV, IPv4 and IPv6</td>
+<td>every line (one line = first packet of a state)</td>
+<td>pass → allow; block/reject → deny. Rule = tracker id. Zone = interface. Bytes = IP length.</td>
+</tr>
+<tr>
+<td><code>iptables</code></td>
+<td>Linux netfilter kernel log: iptables, nftables, UFW, firewalld (<code>IN= OUT= SRC= DST= PROTO= SPT= DPT=</code>)</td>
+<td>every line (one packet)</td>
+<td>The action is taken from the log prefix with regexes. User rules (<code>--iptables-action</code>, or the mapping's <code>iptables_actions</code>) are tried first, then <code>block\|drop\|deny\|reject\|refuse</code> → deny and <code>accept\|allow\|pass\|permit</code> → allow, else <code>--iptables-default-action</code>. Zones = IN/OUT interface.</td>
+</tr>
+<tr>
+<td><code>azure</code></td>
+<td>Azure Firewall diagnostic logs as JSON lines (Storage account <code>PT1H.json</code> blobs, Event Hub messages with <code>records</code>, or a Log Analytics export): resource-specific <code>AZFWNetworkRule</code> / <code>AZFWNatRule</code> and legacy <code>AzureFirewallNetworkRule</code> / <code>AzureFirewallApplicationRule</code> (<code>properties.msg</code>)</td>
+<td>every network / NAT record (one connection)</td>
+<td>Fields <code>SourceIp</code>, <code>SourcePort</code>, <code>DestinationIp</code>, <code>DestinationPort</code>, <code>Protocol</code>, <code>Action</code>, <code>Rule</code>. NAT records use <code>TranslatedIp:TranslatedPort</code> as the destination and count as allow. Application rule records (<code>AZFWApplicationRule</code> <code>Fqdn</code> / <code>TargetUrl</code>, legacy <code>HTTPS request from ... to host:443</code>) name an FQDN instead of a destination IP: they become FQDN-only records (<code>dst_fqdn</code>, no <code>dst_ip</code>). Device = firewall name from <code>resourceId</code>. Pretty-printed (multi-line) JSON is not supported: one object per line.</td>
+</tr>
+<tr>
+<td><code>squid</code></td>
+<td>Squid access log, native format (<code>time elapsed client result/status bytes method URL ident hierarchy/peer type</code>)</td>
+<td>every request, as <code>fqdn_only</code></td>
+<td>Source = client, <code>dst_fqdn</code> = request host (CONNECT <code>host:port</code> or URL), <code>dst_ip</code> = <code>HIER_DIRECT/&lt;ip&gt;</code> (empty behind a parent proxy), port from CONNECT / URL. <code>TCP_DENIED</code> (4xx) → deny.</td>
+</tr>
+<tr>
+<td><code>kv</code></td>
+<td>generic fallback for key=value, <code>key:"value";</code> or JSON lines</td>
+<td>lines with a source and a destination IP or host name</td>
+<td>Common key names (also <code>sni</code>, <code>server_name</code>, <code>http_host</code>, <code>fqdn</code>, <code>dhost</code> → <code>dst_fqdn</code>; <code>url</code>, <code>request</code> → <code>url</code>) (src/srcip/source_address/..., see <code>DEFAULT_FIELDS</code> in <code>parsers/generic.py</code>). Can be extended with <code>--mapping</code>.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="syslog-envelope">Syslog envelope<a class="headerlink" href="#syslog-envelope" title="Permanent link">&para;</a></h3>
+<p>On every line the exporter detects and strips the header:</p>
+<ul>
+<li><code>&lt;PRI&gt;</code> is optional.</li>
+<li>RFC 3164 <code>Mmm dd hh:mm:ss host tag[pid]:</code>, also with a year (<code>Dec 19 2026 10:00:01</code>, as Cisco
+  sends it) and with no host.</li>
+<li>RFC 5424 <code>&lt;PRI&gt;1 TS HOST APP PROCID MSGID [SD] MSG</code>, with structured data parsed.</li>
+<li>ISO-8601 file prefixes (<code>RSYSLOG_FileFormat</code>, syslog-ng <code>ISODATE</code>).</li>
+<li>A server prefix in front of a raw device line (<code>TS SENDER-IP &lt;PRI&gt;...</code> or <code>TS SENDER-IP Mmm dd ... host ...</code>).
+  The device's own host wins. A timestamp with a zone wins over one without.</li>
+</ul>
+<p>A year missing from a BSD timestamp is inferred, with Dec→Jan rollover. Timestamps with no zone
+use <code>--assume-tz</code> (default UTC). Use <code>--assume-tz local</code> when your syslog server writes local time.</p>
+<h3 id="field-mapping-file-mapping">Field mapping file (<code>--mapping</code>)<a class="headerlink" href="#field-mapping-file-mapping" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"fields"</span><span class="p">:</span><span class="w">  </span><span class="p">{</span><span class="nt">"src_ip"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"source"</span><span class="p">],</span><span class="w"> </span><span class="nt">"dst_ip"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"target"</span><span class="p">],</span><span class="w"> </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"acl_name"</span><span class="p">]},</span>
+<span class="w">  </span><span class="nt">"actions"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"ok"</span><span class="p">:</span><span class="w"> </span><span class="s2">"allow"</span><span class="p">,</span><span class="w"> </span><span class="nt">"nok"</span><span class="p">:</span><span class="w"> </span><span class="s2">"deny"</span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"match"</span><span class="p">:</span><span class="w">   </span><span class="s2">"fwlog"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"replace"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"iptables_actions"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"FW-CUSTOM-REJECT"</span><span class="p">:</span><span class="w"> </span><span class="s2">"deny"</span><span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div>
+<p><code>fields</code> adds key names in front of the built-in ones (<code>"replace": true</code> uses only yours).
+Canonical names you can map: <code>src_ip dst_ip src_port dst_port protocol action bytes bytes_in
+bytes_out packets packets_in packets_out connections timestamp src_zone dst_zone device rule
+application_hint src_hostname dst_hostname src_app dst_app</code>. Key matching ignores case and <code>-</code>/<code>_</code>/<code>.</code>.
+<code>match</code> limits the generic parser to lines that match a regex. An INI form with sections
+<code>[fields]</code>, <code>[actions]</code>, <code>[options]</code> and <code>[iptables_actions]</code> works too
+(see <code>tests/fixtures/syslog/mapping.ini</code> and <code>examples/mapping-example.json</code>).</p>
+<h2 id="resuming-rotation-cron">Resuming, rotation, cron<a class="headerlink" href="#resuming-rotation-cron" title="Permanent link">&para;</a></h2>
+<p>With <code>--state FILE</code>, each run continues where the previous one stopped. The state file is written
+only after the output succeeded, so a failed API push is retried on the next run (at-least-once
+delivery). A log file is recognised by the SHA-1 of its first ≤1024 bytes, not by its name or inode:</p>
+<ul>
+<li><strong>append</strong>: reading continues from the stored offset. A trailing incomplete line is left for the next run.</li>
+<li><strong>rotation by rename</strong> (<code>fw.log</code> → <code>fw.log.1</code>, new <code>fw.log</code>): the unread tail of <code>fw.log.1</code> is
+  found next to the live file and read first. Then the new <code>fw.log</code> is read from the start.</li>
+<li><strong>compression later</strong> (<code>fw.log.1</code> → <code>fw.log.2.gz</code>): the content is recognised and not read
+  again, even if a glob such as <code>fw.log*</code> includes it.</li>
+<li><strong>truncation</strong> (<code>copytruncate</code>): the file is read again from offset 0.</li>
+</ul>
+<p><code>--follow</code> uses the same logic every <code>--poll-interval</code>. It flushes every <code>--flush-interval</code>, and
+on SIGTERM/SIGINT it does a final flush and saves the state. Without <code>--state</code>, <code>--follow</code> reads
+existing content once, unless <code>--from-end</code> is given. Stdin with <code>--follow</code> streams, so it works
+with rsyslog <code>omprog</code>.</p>
+<p>See <code>examples/</code>:</p>
+<ul>
+<li><code>lohkaus-exporter.service</code> + <code>.timer</code>: a oneshot run every 5 minutes.</li>
+<li><code>lohkaus-exporter-follow.service</code>: a long-running follower.</li>
+<li><code>crontab.example</code>: cron with <code>flock</code>.</li>
+<li><code>rsyslog-firewalls.conf</code> / <code>syslog-ng-firewalls.conf</code>: a per-vendor file layout.</li>
+<li><code>logrotate-firewalls</code>: rotation with <code>delaycompress</code>.</li>
+</ul>
+<h2 id="adding-a-vendor">Adding a vendor<a class="headerlink" href="#adding-a-vendor" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Create <code>syslog_exporter/parsers/myvendor.py</code>:</li>
+</ol>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">.base</span><span class="w"> </span><span class="kn">import</span> <span class="n">Parser</span><span class="p">,</span> <span class="n">make_record</span><span class="p">,</span> <span class="n">register</span>
+
+<span class="nd">@register</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">MyVendorParser</span><span class="p">(</span><span class="n">Parser</span><span class="p">):</span>
+    <span class="n">name</span> <span class="o">=</span> <span class="s2">"myvendor"</span>                 <span class="c1"># used by --format and in --dry-run stats</span>
+    <span class="n">description</span> <span class="o">=</span> <span class="s2">"MyVendor NGFW traffic log"</span>
+    <span class="n">priority</span> <span class="o">=</span> <span class="mi">45</span>                     <span class="c1"># auto-detection order (lower = earlier; generic kv is 999)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">detect</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">env</span><span class="p">):</span>            <span class="c1"># cheap check on env.message / env.app / env.msgid</span>
+        <span class="k">return</span> <span class="s2">"MYFW-TRAFFIC"</span> <span class="ow">in</span> <span class="n">env</span><span class="o">.</span><span class="n">message</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">env</span><span class="p">):</span>             <span class="c1"># -&gt; list of records ([] = recognised but not counted)</span>
+        <span class="n">f</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"="</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span> <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="n">env</span><span class="o">.</span><span class="n">message</span><span class="o">.</span><span class="n">split</span><span class="p">()</span> <span class="k">if</span> <span class="s2">"="</span> <span class="ow">in</span> <span class="n">x</span><span class="p">)</span>
+        <span class="n">rec</span> <span class="o">=</span> <span class="n">make_record</span><span class="p">(</span><span class="n">env</span><span class="p">,</span> <span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"src"</span><span class="p">),</span> <span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"dst"</span><span class="p">),</span> <span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"sport"</span><span class="p">),</span> <span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"dport"</span><span class="p">),</span>
+                          <span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"proto"</span><span class="p">),</span> <span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"verdict"</span><span class="p">),</span> <span class="n">bytes_</span><span class="o">=</span><span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"bytes"</span><span class="p">),</span>
+                          <span class="n">rule</span><span class="o">=</span><span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"rule"</span><span class="p">),</span> <span class="n">src_zone</span><span class="o">=</span><span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"from"</span><span class="p">),</span> <span class="n">dst_zone</span><span class="o">=</span><span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"to"</span><span class="p">))</span>
+        <span class="k">return</span> <span class="p">[</span><span class="n">rec</span><span class="p">]</span> <span class="k">if</span> <span class="n">rec</span> <span class="k">else</span> <span class="p">[]</span>
+</code></pre></div>
+<p><code>make_record</code> checks the IPs, normalises action, protocol and ports, and defaults <code>timestamp</code>
+   and <code>device</code> from the syslog envelope. <code>env</code> is an <code>Envelope</code> with <code>message</code>, <code>timestamp</code>,
+   <code>host</code>, <code>app</code>, <code>msgid</code>, <code>sd</code> (RFC 5424 structured data) and <code>raw</code>. <code>self.ctx</code> holds the
+   options (<code>count_session_start</code>, <code>mapping</code>, a <code>cache</code> dict for state across lines).
+2. Add the module name to <code>BUILTIN</code> in <code>parsers/__init__.py</code>.
+3. Add a synthetic sample to <code>tests/fixtures/syslog/</code> and a test to <code>tests/test_exporters.py</code>.</p>
+<p>To add a parser without changing the package (for example, on a zipapp install), keep the same
+file anywhere and load it with <code>--plugin /path/myvendor.py</code>. Use
+<code>from syslog_exporter.parsers import Parser, register, make_record</code> there.</p>
+<h2 id="tests">Tests<a class="headerlink" href="#tests" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>/home/user/lohkaus<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> </span>-q<span class="w"> </span>tests/test_exporters.py
+</code></pre></div>
+<p>The sample logs in <code>tests/fixtures/syslog/</code> are <strong>synthetic</strong>. They were written from the vendors'
+published log formats and are not captured traffic. The test suite also runs a push against a
+local HTTP stub (batching, API key, retry on 503). When <code>lohkaus</code> is importable, it imports
+the exporter output through the real app.</p>
+<h2 id="known-limitations">Known limitations<a class="headerlink" href="#known-limitations" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Cisco ASA: a teardown whose built message was not seen (for example, built logged before the
+  run started) gets its direction from the lower-port heuristic. Built directions are kept only in
+  memory, up to 200k connections. Deny messages such as 106001/106006/106015 log the address the
+  ASA saw on the interface, which may be the NAT-mapped address. 106015 (a stray RST/ACK with
+  no connection) is reported as a deny flow.</li>
+<li>PAN-OS: only the default (BSD/CSV) syslog format, plus CEF/LEEF if you configured those custom
+  formats. Other custom formats need <code>--mapping</code> with the <code>kv</code> parser. Addresses are pre-NAT.</li>
+<li>iptables/pfSense log packets, not sessions. <code>connections</code> counts logged packets, so log only
+  NEW/SYN packets for meaningful numbers.</li>
+<li>NVIDIA/Mellanox switches: Onyx ACLs have no per-flow syslog, and switch flow telemetry (sFlow)
+  is not a syslog format, so there is no Onyx parser. Cumulus Linux ACL rules with a <code>LOG</code> action
+  write netfilter kernel lines, which the <code>iptables</code> parser reads (<code>--iptables-action</code> maps the
+  log prefix to an action). Switch ACLs can still be imported for rule analysis.</li>
+<li>NSX: allowed sessions are counted from <code>TERM</code> records. If your NSX version or rule logging does
+  not write them, use <code>--count-session-start</code> to count <code>match PASS</code> instead.</li>
+<li>Azure Firewall: application rule logs carry the FQDN, not the destination IP, so they are not
+  flows. Network, NAT and (with explicit IP destinations) legacy records are.</li>
+<li>Aggregation is per run or per flush. The server aggregates further on import.</li>
+<li>RFC 3164 timestamps have no zone. Set <code>--assume-tz</code> to match your syslog server.</li>
+<li>The built-in listener has no TLS (RFC 5425) and no rate limiting. For production ingestion,
+  put rsyslog or syslog-ng in front and read their files.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.top", "content.code.copy", "search.highlight"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

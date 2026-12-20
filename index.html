@@ -1,0 +1,1303 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Network segmentation from real traffic - flow maps, subnet design and firewall rules">
+      
+      
+      
+        <link rel="canonical" href="https://lohkaus.eu/">
+      
+      
+      
+        <link rel="next" href="API/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="assets/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Lohkaus</title>
+      
+    
+    
+      <link rel="stylesheet" href="assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL(".",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#lohkaus" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="." title="Lohkaus" class="md-header__button md-logo" aria-label="Lohkaus" data-md-component="logo">
+      
+  <img src="assets/favicon.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Lohkaus
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Home
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/lohkaus/lohkaus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lohkaus/lohkaus
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="." title="Lohkaus" class="md-nav__button md-logo" aria-label="Lohkaus" data-md-component="logo">
+      
+  <img src="assets/favicon.svg" alt="logo">
+
+    </a>
+    Lohkaus
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/lohkaus/lohkaus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lohkaus/lohkaus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="." class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it works
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#quick-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quick start
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Configuration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ai-backends" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AI backends
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#databases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Databases
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#authentication" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Authentication
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#docker" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Docker
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Docker">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#local-docker-compose-app-sql-server-2022" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Local: docker compose (app + SQL Server 2022)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#docker-swarm-external-sql-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Docker Swarm (external SQL Server)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#security-headers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Security headers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#project-layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Project layout
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#development" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Development
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#screenshots" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Screenshots
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://demo.lohkaus.eu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="API/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="INTEGRATIONS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Integrations (Akvorado, Aerleon)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="powershell/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PowerShell module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="exporters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Syslog exporters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="demo-gcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Demo on Google Cloud
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it works
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#quick-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quick start
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Configuration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ai-backends" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AI backends
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#databases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Databases
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#authentication" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Authentication
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#docker" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Docker
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Docker">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#local-docker-compose-app-sql-server-2022" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Local: docker compose (app + SQL Server 2022)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#docker-swarm-external-sql-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Docker Swarm (external SQL Server)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#security-headers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Security headers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#project-layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Project layout
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#development" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Development
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#screenshots" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Screenshots
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="lohkaus">Lohkaus<a class="headerlink" href="#lohkaus" title="Permanent link">&para;</a></h1>
+<p><strong><a href="https://lohkaus.eu/">Documentation</a> · <a href="https://demo.lohkaus.eu/">Live demo</a> (read-only, reset nightly)</strong></p>
+<p>Lohkaus shows the network flows between applications in an existing environment. It then recommends a subnet structure that keeps as much traffic as possible inside subnets while still meeting your segmentation requirements, and generates the firewall rules that design needs. Claude can review and refine the recommendation.</p>
+<p><img alt="Flow map with zone and environment border crossings highlighted" src="screenshots/flow-map.png" /></p>
+<h2 id="how-it-works">How it works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code> firewalls ──syslog──► syslog server ──► exporters/syslog_exporter ──┐
+ routers / switches ──NetFlow/sFlow──► Akvorado (ClickHouse) ─────────┤
+ cloud flow logs / CSV / any other source ────────────────────────────┤ canonical flow records
+ server list (name, IP, type, environment, zone) ─────────────────────┤ (JSON / NDJSON / CSV)
+                                                                      ▼
+                                      ┌──────────────── lohkaus (FastAPI) ────────────────┐
+                                      │ flow DB (SQLite / PostgreSQL)  ◄── REST API /api/v1   │
+                                      │ graph builder ─► subnet optimizer ─► Claude review    │
+                                      │                     │                                 │
+                                      │                     └─► firewall rules (7 formats)    │
+                                      │ web UI (flow map, inventory, policies, recommendations)│
+                                      └────────────────────────────────────────────────────────┘
+</code></pre></div>
+<ul>
+<li><strong>Generic flow database and API.</strong> Every source is converted into one <a href="API/#canonical-flow-record">canonical flow record</a>. Only <code>src_ip</code> and <code>dst_ip</code> are required. Flows are stored aggregated per (source, src, dst, protocol, port, action), so importing the same traffic again only adds to the counters. Endpoints are mapped to applications from app hints in the flows, from CIDR mapping rules, or from an imported server list.</li>
+<li><strong>Visualization.</strong> An interactive map at application or endpoint level. Nodes can be coloured or grouped by zone, environment or current subnet. Connections that cross <strong>security zone</strong> or <strong>environment</strong> borders are highlighted, and there is a border-crossings table. You can filter by environment, zone or selected applications (with or without their neighbours). Group view collapses each zone, environment or subnet into one node, so only group-to-group connections are drawn; servers without a group stay as individual nodes. You can expand a group to drill into it. On busy maps the smallest connections are hidden until you click "show".</li>
+<li><strong>Subnet recommendation.</strong> Hard segmentation requirements are applied first: zone isolation, environment isolation, apps kept together or apart, isolated apps, max hosts per subnet, and denied zone pairs. Within those limits, apps are grouped to minimise traffic crossing subnets. Address blocks are then allocated from your base range, with each zone kept contiguous so it can be summarised. An LLM then reviews the proposal: Claude (<code>claude-opus-5-5</code>, default) or any OpenAI-compatible model, including self-hosted ones (see <a href="#ai-backends">AI backends</a>). It can propose moves between subnets, names and rationales. Every move is checked against the hard constraints, and the AI version is only kept if cross-subnet traffic doesn't get worse. If no API credentials are configured, the deterministic result is used.</li>
+<li><strong>User-driven re-subnetting</strong> (<a href="API/#subnet-plans-user-driven-re-subnetting">API</a>, UI "Re-subnet"). Design your own layout: start from today's subnets or from a recommendation, create subnets and move applications into them, or expand an application and move single servers (the rest follow their application); anything you don't move stays where it is, and new subnets get CIDRs that don't clash with today's. The plan is evaluated live, side by side with the current subnets and a recommendation, on the same endpoint-level flows: crossing traffic, firewall rules needed, subnet pairs, requirement violations and endpoints re-addressed, three subnet-traffic graphs, and a per application pair table showing whether each flow stays inside a subnet or crosses (and between which subnets) in each layout. The plan's firewall rules export in the same seven formats.</li>
+<li><strong>Firewall rules</strong> for the target design are exported as JSON, CSV, iptables, nftables, Palo Alto (set commands), FortiGate or Cisco ASA, or as an <a href="INTEGRATIONS/#aerleon-policy-export">Aerleon</a> policy that <code>aclgen</code> turns into configs for Cisco IOS / NX-OS / IOS XR, Juniper, Arista, Nokia SR Linux, SONiC, OpenConfig, NSX-T, PF, nftables, Windows and more.</li>
+<li><strong>Rule analysis of existing firewalls</strong> (<a href="API/#rule-analysis-existing-rulesets">API</a>, UI "Rule analysis"). Import today's ruleset (PAN-OS set commands or XML, FortiGate, Cisco ASA, iptables-save, <code>nft list ruleset</code>, NVIDIA/Mellanox switch ACLs from Onyx or Cumulus Linux, VMware NSX distributed / gateway firewall rules from the Policy API, Azure Firewall policies from an ARM export or the <code>az</code> CLI; objects and groups are resolved) and compare it with the observed flows: hits per rule (the <code>rule</code> name in flow logs counts directly, first-match evaluation otherwise), unused rules, overly broad rules (any/any, large port ranges, /16+ destinations) with the traffic that really uses them and a suggested tightened rule, shadowed rules (redundant or conflicting), denied flows that may indicate breakage, and allowed flows no rule permits. Findings export as CSV. Synthetic sample configs for the demo data are in <code>tests/fixtures/rulesets/</code>.</li>
+<li><strong>Phased migration plan</strong> from today's addressing to the proposed subnets (<a href="API/#migration-plan">API</a>). Wave 0 prepares the new subnets and target rules. Applications then move in waves, lowest risk first, with coupled apps and <code>together</code> groups moving together and shared infrastructure last. Each wave lists the temporary firewall rules it needs (new subnet ↔ old addresses of peers that haven't moved), which earlier rules can be removed, pre-checks, rollback notes and blast radius. A final cleanup wave removes legacy rules and decommissions the old subnets. A validator checks that every observed flow stays permitted in every intermediate state; <code>deny_flow</code> traffic gets no temporary rule. An optional AI review may reorder the waves; its order is used only if it passes validation and doesn't add more than 10% temporary rules. Export as Markdown or CSV.</li>
+<li><strong>Load balancers and reverse proxies</strong> (<a href="API/#load-balancers--reverse-proxies">API</a>, UI "Load balancers"). Import Citrix NetScaler <code>ns.conf</code>, F5 BIG-IP (<code>bigip.conf</code>, iControl REST JSON or AS3), NSX Advanced Load Balancer (Avi) or Azure Load Balancer / Application Gateway / Front Door configurations. Content switching and routing rules, LTM policies, iRules, listeners and DNS records in the config give a <strong>DNS name → VIP → backend</strong> map (for example <code>shop.example.com</code> → <code>172.16.10.10:443</code> → <code>cs_www_https</code> → <code>lb_shop</code> → six web servers on 8080, and <code>/api/*</code> on the same name to the API gateway). The observed flows are matched to both legs of each virtual server: client → VIP and SNAT address → pool member, joined into end-to-end client → application rows. You also get firewall rules for both legs, idle virtual servers and members, traffic to VIPs on ports nothing listens on, and VIPs that serve one application. One click writes the names to the DNS evidence used by the egress view, tags VIP / SNAT / member endpoints and maps single-application VIPs to their application.</li>
+</ul>
+<p><img alt="Load balancers view" src="screenshots/load-balancers.png" />
+* <strong>Internet exposure</strong> (<a href="API/#internet-exposure">API</a>, UI "Internet exposure"). Import what the internet sees on your public addresses: open ports, host names, CPEs and known CVEs from <strong>Shodan InternetDB</strong>; a <strong>scan</strong> of HTTP / HTTPS ports without a host name (no <code>Host</code> header and no SNI, or <code>Host: &lt;ip&gt;</code>) from the bundled <code>scripts/exposure_scan.py</code>, <code>httpx -json</code> or <code>nmap -oX</code>; and the <strong>public DNS names</strong> DNSDumpster knows (API JSON, CSV or a name list). The server can also fetch InternetDB and DNSDumpster itself when you turn that on. Every public <code>ip:port</code> is mapped to the load balancer rule that serves it automatically: through NAT entries, VIPs that are public themselves, or NAT inferred from public names that host rules of a VIP answer for. You see which services hand out content to requests without a known host name and which default pool answers them, open ports no load balancer rule covers (SSH, RDP and databases flagged), disabled virtual servers whose port still answers, certificate names that are not in public DNS, public names that fall through to a default pool, and which names in load balancer rules are publicly known. Findings and services export as CSV.</p>
+<p><img alt="Internet exposure view" src="screenshots/internet-exposure.png" />
+* <strong>Internet egress by FQDN</strong> (<a href="API/#internet-egress-fqdn">API</a>, UI "Internet egress", can be turned off with <code>LOHKAUS_EGRESS_ENABLED=0</code>). Admins define the organisation's own address space (<code>internal</code> ranges; private addresses always count as internal) and <code>managed</code> ranges (partner, cloud or own public networks that should get the same treatment). Every connection leaving them is shown by destination <strong>name</strong>: from TLS SNI / HTTP Host / proxy / URL fields in the logs (<code>dst_fqdn</code>, <code>url</code>, also FQDN-only records without an IP), or from DNS evidence for flows that only have an IP. CDN addresses shared by many names are listed, never guessed. Every destination gets a <strong>category</strong> (a built-in list of well-known services such as Microsoft 365, OS updates, package registries, file sharing or paste sites, plus your own entries, which win) that you can filter on and use in allowlist rules (<code>category:file-sharing</code>). Each application's destinations are checked against an allowlist (<code>host</code>, <code>*.domain</code>, IP / CIDR, ports, scope, allow or deny) with new, unnamed, non-web-port and firewall-blocked destinations flagged; one click approves a destination. The allowlist exports as Azure Firewall application / network rules, Palo Alto URL categories and FQDN objects, FortiGate FQDN addresses or a Squid allowlist.</p>
+<p><img alt="Internet egress view" src="screenshots/egress.png" />
+* <strong>Akvorado as a flow source</strong> (<a href="INTEGRATIONS/#akvorado-as-a-flow-source">docs</a>). If you run <a href="https://github.com/akvorado/akvorado">Akvorado</a> for NetFlow / IPFIX / sFlow, point <code>LOHKAUS_AKVORADO_CLICKHOUSE_URL</code> at its ClickHouse and import from the UI, the API or <code>lohkaus import-akvorado</code> (cron friendly, incremental). Replies are folded into their requests and volumes scaled by the sampling rate. Sampled data can miss rare flows, so keep firewall logs as a source before generating rules. Our applications, zones and environments are also served as an Akvorado <code>network-sources</code> feed.
+* <strong>PowerShell module</strong> (<a href="powershell/">powershell/</a>, also manages the internet egress ranges, allowlist and categories, and imports internet exposure data) for Windows PowerShell 5.1 and PowerShell 7+: import flows and server lists from files or from any objects in the pipeline, import firewall rulesets and load balancer configs, and export flows, the inventory, firewall rules, migration plans and rule analysis findings to files or as objects.
+* <strong>Syslog exporters</strong> (<a href="exporters/">exporters/</a>) are standard-library Python only. They parse Palo Alto, FortiGate, Cisco ASA/FTD, Check Point, Juniper SRX, VMware NSX distributed firewall (<code>dfwpktlogs</code>), Azure Firewall diagnostic logs, Squid proxy access logs, pfSense/OPNsense, iptables/nftables (also Cumulus Linux ACL <code>LOG</code> lines), CEF/LEEF and generic key=value logs. Destination host names (SNI / HTTP Host, FortiGate <code>hostname</code>, PAN-OS URL logs, Azure Firewall application rules, Squid, CEF <code>dhost</code> / <code>request</code>, key=value <code>sni</code> / <code>http_host</code> / <code>url</code>) are passed on as <code>dst_fqdn</code> for the egress view. Output is canonical files, or batches pushed to the API, with resume state for cron runs or a follow mode.</p>
+<h2 id="quick-start">Quick start<a class="headerlink" href="#quick-start" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[ai]"</span><span class="w">            </span><span class="c1"># Python 3.10+; [ai]=Claude, [openai]=OpenAI-compatible, [ai-all]=both, none=no AI</span>
+lohkaus<span class="w"> </span>sample<span class="w">                 </span><span class="c1"># load a synthetic demo environment (optional)</span>
+lohkaus<span class="w"> </span>serve<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span><span class="w">      </span><span class="c1"># UI at http://localhost:8000, API docs at /docs</span>
+</code></pre></div>
+<p>Import your own data:</p>
+<div class="highlight"><pre><span></span><code>lohkaus<span class="w"> </span>import<span class="w"> </span>flows.csv<span class="w"> </span>--source<span class="w"> </span>fw-dc1<span class="w"> </span>--kind<span class="w"> </span>paloalto
+lohkaus<span class="w"> </span>import-akvorado<span class="w"> </span>--clickhouse-url<span class="w"> </span>http://clickhouse:8123<span class="w">   </span><span class="c1"># flows from Akvorado</span>
+lohkaus<span class="w"> </span>import-servers<span class="w"> </span>servers.csv<span class="w">          </span><span class="c1"># name, ip, server_type, environment, zone, application</span>
+<span class="c1"># or over HTTP</span>
+curl<span class="w"> </span>-F<span class="w"> </span><span class="nv">file</span><span class="o">=</span>@flows.csv<span class="w"> </span><span class="s2">"http://localhost:8000/api/v1/flows/import/file?source=fw-dc1"</span>
+curl<span class="w"> </span>-F<span class="w"> </span><span class="nv">file</span><span class="o">=</span>@servers.csv<span class="w"> </span>http://localhost:8000/api/v1/servers/import
+</code></pre></div>
+<p>Or from PowerShell (Windows PowerShell 5.1 or PowerShell 7+, see <a href="powershell/">powershell/README.md</a>):</p>
+<div class="highlight"><pre><span></span><code><span class="nb">Import-Module</span> <span class="p">./</span><span class="n">powershell</span><span class="p">/</span><span class="n">Lohkaus</span>
+<span class="nb">Connect-Lohkaus</span> <span class="n">http</span><span class="p">://</span><span class="n">localhost</span><span class="p">:</span><span class="n">8000</span>
+<span class="nb">Import-NfvFlow</span> <span class="n">-Path</span> <span class="n">flows</span><span class="p">.</span><span class="n">csv</span> <span class="n">-Source</span> <span class="n">fw-dc1</span> <span class="n">-SourceKind</span> <span class="n">paloalto</span>
+<span class="nb">Import-NfvServer</span> <span class="n">-Path</span> <span class="n">servers</span><span class="p">.</span><span class="n">csv</span>
+<span class="nb">Export-NfvFlow</span> <span class="n">-Path</span> <span class="n">backup</span><span class="p">.</span><span class="n">ndjson</span>
+</code></pre></div>
+<p>Export from syslog servers (see <a href="exporters/">exporters/README.md</a>):</p>
+<div class="highlight"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>exporters
+python3<span class="w"> </span>-m<span class="w"> </span>syslog_exporter<span class="w"> </span><span class="s1">'/var/log/firewalls/*.log'</span><span class="w"> </span>--state<span class="w"> </span>/var/lib/lohkaus/exporter.state<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--api-url<span class="w"> </span>http://lohkaus:8000<span class="w"> </span>--source<span class="w"> </span>fw-dc1
+</code></pre></div>
+<h2 id="configuration">Configuration<a class="headerlink" href="#configuration" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>LOHKAUS_DATABASE_URL</code></td>
+<td><code>sqlite:///./lohkaus.db</code></td>
+<td>SQLAlchemy URL: SQLite, PostgreSQL (<code>postgresql+psycopg://user:pw@host/lohkaus</code>) or SQL Server (<code>mssql+pyodbc://user:pw@host:1433/lohkaus?driver=ODBC+Driver+18+for+SQL+Server&amp;TrustServerCertificate=yes</code>). See <a href="#databases">Databases</a></td>
+</tr>
+<tr>
+<td><code>LOHKAUS_API_KEY</code></td>
+<td>empty</td>
+<td>Legacy shared key. <code>none</code> auth mode: if set, all write requests need the header <code>X-API-Key</code>. Accepted as an admin-equivalent key in every mode. See <a href="#authentication">Authentication</a></td>
+</tr>
+<tr>
+<td><code>LOHKAUS_CORS_ORIGINS</code></td>
+<td>empty</td>
+<td>Comma-separated browser origins allowed to call the API cross-origin. Empty = same-origin only</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_AUTH_MODE</code></td>
+<td><code>none</code></td>
+<td><code>none</code> (reads open) or <code>oidc</code> (OIDC login, roles viewer / analyst / admin, reads need auth)</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_OIDC_ISSUER</code></td>
+<td></td>
+<td>oidc: issuer URL (discovery via <code>/.well-known/openid-configuration</code>)</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_OIDC_CLIENT_ID</code> / <code>LOHKAUS_OIDC_CLIENT_SECRET</code></td>
+<td></td>
+<td>oidc: client; the secret is optional for public (PKCE-only) clients</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_OIDC_SCOPES</code></td>
+<td><code>openid profile email</code></td>
+<td>oidc: requested scopes</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_OIDC_AUDIENCE</code></td>
+<td>client id</td>
+<td>oidc: accepted <code>aud</code> values of bearer tokens (comma separated), e.g. <code>api://lohkaus</code></td>
+</tr>
+<tr>
+<td><code>LOHKAUS_OIDC_ROLES_CLAIM</code></td>
+<td><code>roles</code></td>
+<td>oidc: claim with roles / groups; dotted for nested claims (<code>realm_access.roles</code>), or <code>groups</code></td>
+</tr>
+<tr>
+<td><code>LOHKAUS_OIDC_ROLE_MAP</code></td>
+<td>empty (claim values <code>admin</code>/<code>analyst</code>/<code>viewer</code> as-is)</td>
+<td>oidc: <code>admin:LohkausAdmins,analyst:LohkausAnalysts\|Ops,viewer:*</code></td>
+</tr>
+<tr>
+<td><code>LOHKAUS_OIDC_DEFAULT_ROLE</code></td>
+<td>empty (= 403)</td>
+<td>oidc: role for users matching no mapping</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_SESSION_SECRET</code></td>
+<td></td>
+<td>oidc: <strong>required</strong>, random string used to sign session cookies</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_SESSION_MAX_AGE</code></td>
+<td><code>28800</code></td>
+<td>oidc: session lifetime in seconds</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_PUBLIC_URL</code></td>
+<td>request URL</td>
+<td>External base URL; redirect URI = <code>&lt;url&gt;/auth/callback</code>; https makes cookies <code>Secure</code></td>
+</tr>
+<tr>
+<td><code>LOHKAUS_READ_ONLY</code></td>
+<td><code>0</code></td>
+<td><code>1</code> = read-only server (public demo): every request that would change data gets 403 and the UI treats every visitor as a viewer</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_EGRESS_ENABLED</code></td>
+<td><code>1</code></td>
+<td>Set to <code>0</code> to hide the Internet egress view and its <code>/api/v1/egress</code> API</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_EXPOSURE_FETCH</code></td>
+<td><code>0</code></td>
+<td>Set to <code>1</code> to let the Internet exposure view fetch Shodan InternetDB and DNSDumpster data itself (sends your public addresses / domain to those services)</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_DNSDUMPSTER_API_KEY</code></td>
+<td>empty</td>
+<td>DNSDumpster API key for the fetch; <code>LOHKAUS_INTERNETDB_URL</code> / <code>LOHKAUS_DNSDUMPSTER_URL</code> override the service URLs</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_AKVORADO_CLICKHOUSE_URL</code></td>
+<td>empty</td>
+<td>Akvorado's ClickHouse HTTP URL (e.g. <code>http://clickhouse:8123</code>) to import flows from; <code>_USER</code>, <code>_PASSWORD</code>, <code>_DATABASE</code> (default <code>default</code>) set the read-only login. See <a href="INTEGRATIONS/">Integrations</a></td>
+</tr>
+<tr>
+<td><code>LOHKAUS_AI_ENABLED</code></td>
+<td><code>1</code></td>
+<td>Set to <code>0</code> to never call the AI</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_AI_PROVIDER</code></td>
+<td><code>anthropic</code></td>
+<td><code>anthropic</code> (Claude) or <code>openai</code> (any OpenAI-compatible Chat Completions endpoint: OpenAI, Azure OpenAI, vLLM, Ollama, LM Studio, LocalAI, llama.cpp server, LiteLLM)</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_AI_MODEL</code></td>
+<td><code>claude-opus-5-5</code> (anthropic); <code>OPENAI_MODEL</code> or unset (openai)</td>
+<td>Model used for recommendation review. Required for <code>openai</code>: if unset, AI is skipped with a message asking you to set it. Can be overridden per run with <code>ai_model</code> in the recommendation request</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_AI_BASE_URL</code></td>
+<td>SDK default</td>
+<td>API base URL, e.g. <code>http://localhost:11434/v1</code> (Ollama), <code>http://vllm:8000/v1</code></td>
+</tr>
+<tr>
+<td><code>LOHKAUS_AI_API_KEY</code></td>
+<td>empty</td>
+<td>API key. Falls back to <code>OPENAI_API_KEY</code> (openai) or <code>ANTHROPIC_API_KEY</code> / <code>ANTHROPIC_AUTH_TOKEN</code> / <code>ant auth login</code> profile (anthropic). For a self-hosted server without auth leave it empty; a placeholder key is sent</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_AI_TIMEOUT</code></td>
+<td><code>300</code></td>
+<td>Request timeout in seconds (local models can be slow)</td>
+</tr>
+<tr>
+<td><code>LOHKAUS_AI_JSON_MODE</code></td>
+<td><code>schema</code></td>
+<td>openai only: <code>schema</code> (strict <code>response_format</code> JSON schema), <code>json_object</code>, or <code>none</code> (JSON requested in the prompt only, then extracted from the answer, code fences allowed). With <code>schema</code>, if the server rejects <code>response_format</code> the request is retried with <code>json_object</code>, then <code>none</code></td>
+</tr>
+</tbody>
+</table>
+<p>Provider, base URL and key are server-side settings only; the API never accepts them. <code>GET /api/v1/ai/status</code> shows the active backend (no secrets).</p>
+<h3 id="ai-backends">AI backends<a class="headerlink" href="#ai-backends" title="Permanent link">&para;</a></h3>
+<p>The prompt, the JSON response schema, validation, the hard-constraint check and the "crossing must not get worse" rule are the same for every backend. Only the transport differs.</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># Anthropic Claude (default)</span>
+pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[ai]"</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">ANTHROPIC_API_KEY</span><span class="o">=</span>sk-ant-...
+
+<span class="c1"># OpenAI</span>
+pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[openai]"</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">LOHKAUS_AI_PROVIDER</span><span class="o">=</span>openai<span class="w"> </span><span class="nv">LOHKAUS_AI_MODEL</span><span class="o">=</span>gpt-4o<span class="w"> </span><span class="nv">OPENAI_API_KEY</span><span class="o">=</span>sk-...
+
+<span class="c1"># Azure OpenAI (v1 API; the model is your deployment name)</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">LOHKAUS_AI_PROVIDER</span><span class="o">=</span>openai<span class="w"> </span><span class="nv">LOHKAUS_AI_MODEL</span><span class="o">=</span>my-gpt4o-deployment<span class="w"> </span><span class="se">\</span>
+<span class="w">       </span><span class="nv">LOHKAUS_AI_BASE_URL</span><span class="o">=</span>https://my-resource.openai.azure.com/openai/v1/<span class="w"> </span><span class="nv">LOHKAUS_AI_API_KEY</span><span class="o">=</span>&lt;azure<span class="w"> </span>key&gt;
+
+<span class="c1"># Ollama (self-hosted, no key)</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">LOHKAUS_AI_PROVIDER</span><span class="o">=</span>openai<span class="w"> </span><span class="nv">LOHKAUS_AI_MODEL</span><span class="o">=</span>llama3.1:70b<span class="w"> </span><span class="se">\</span>
+<span class="w">       </span><span class="nv">LOHKAUS_AI_BASE_URL</span><span class="o">=</span>http://localhost:11434/v1
+
+<span class="c1"># vLLM (self-hosted; key only if started with --api-key)</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">LOHKAUS_AI_PROVIDER</span><span class="o">=</span>openai<span class="w"> </span><span class="nv">LOHKAUS_AI_MODEL</span><span class="o">=</span>Qwen/Qwen2.5-72B-Instruct<span class="w"> </span><span class="se">\</span>
+<span class="w">       </span><span class="nv">LOHKAUS_AI_BASE_URL</span><span class="o">=</span>http://vllm:8000/v1<span class="w"> </span><span class="nv">LOHKAUS_AI_API_KEY</span><span class="o">=</span>token-abc
+
+<span class="c1"># Older or minimal servers without response_format support</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">LOHKAUS_AI_JSON_MODE</span><span class="o">=</span>none
+</code></pre></div>
+<p>Small local models often give poor or invalid proposals. That is safe: unparseable answers and moves that break a constraint or increase crossing traffic are rejected, and the deterministic result is kept. The <code>ai</code> block of each recommendation reports <code>provider</code>, <code>model</code>, the changes applied and any error.</p>
+<h2 id="databases">Databases<a class="headerlink" href="#databases" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Database</th>
+<th>URL</th>
+<th>Install</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SQLite (default)</td>
+<td><code>sqlite:///./lohkaus.db</code></td>
+<td>built in; fine for a single instance and millions of flows</td>
+</tr>
+<tr>
+<td>PostgreSQL</td>
+<td><code>postgresql+psycopg://user:pw@host:5432/lohkaus</code></td>
+<td><code>pip install -e ".[postgres]"</code></td>
+</tr>
+<tr>
+<td>Microsoft SQL Server / Azure SQL</td>
+<td><code>mssql+pyodbc://user:pw@host:1433/lohkaus?driver=ODBC+Driver+18+for+SQL+Server&amp;TrustServerCertificate=yes</code></td>
+<td><code>pip install -e ".[mssql]"</code> (pyodbc) <strong>plus</strong> the <a href="https://learn.microsoft.com/sql/connect/odbc/download-odbc-driver-for-sql-server">Microsoft ODBC Driver 18 for SQL Server</a> (<code>msodbcsql18</code> package on Linux)</td>
+</tr>
+<tr>
+<td>SQL Server via pymssql</td>
+<td><code>mssql+pymssql://user:pw@host:1433/lohkaus</code></td>
+<td><code>pip install pymssql</code> (no ODBC driver needed)</td>
+</tr>
+</tbody>
+</table>
+<p>Create the empty database first (<code>CREATE DATABASE lohkaus</code>); tables are created on start and later columns are added automatically (<code>ALTER TABLE .. ADD ..</code>). On SQL Server, drop <code>TrustServerCertificate=yes</code> once the server has a trusted certificate; for Entra ID authentication add <code>&amp;Authentication=ActiveDirectoryMsi</code> (or <code>ActiveDirectoryPassword</code>) to the URL. Special characters in the password must be URL-encoded. Queries are kept portable: IN-lists are chunked below SQL Server's 2100-parameter limit, no row-value <code>IN</code>, booleans compared with <code>= 1</code>, paging always ordered (<code>tests/test_mssql_compat.py</code> compiles the schema and key statements for SQL Server).</p>
+<h2 id="authentication">Authentication<a class="headerlink" href="#authentication" title="Permanent link">&para;</a></h2>
+<p>Off by default (<code>LOHKAUS_AUTH_MODE=none</code>): reads are open and <code>LOHKAUS_API_KEY</code>, when set, protects writes, as in earlier versions.</p>
+<p>With <code>LOHKAUS_AUTH_MODE=oidc</code> the UI shows a sign-in screen (OIDC authorization code flow with PKCE against your IdP) and every API call needs a session, an IdP bearer token or an API token. <code>pip install -e ".[auth]"</code> (PyJWT). Roles:</p>
+<ul>
+<li><strong>viewer</strong> - read everything</li>
+<li><strong>analyst</strong> - + imports, inventory edits, policies, run recommendations / analyses / migration plans</li>
+<li><strong>admin</strong> - + deletes, recommendation approval, API tokens, audit log</li>
+</ul>
+<p>The full role matrix is in <a href="API/#role-matrix">docs/API.md</a>. Imports, policy / inventory changes, approvals, token changes and logins are written to an audit log (Admin view, <code>GET /api/v1/audit</code>).</p>
+<p><strong>Microsoft Entra ID</strong> - register an app (Web platform, redirect URI <code>https://lohkaus.example.com/auth/callback</code>), create a client secret, define app roles <code>LohkausAdmins</code> / <code>LohkausAnalysts</code> / <code>LohkausViewers</code> and assign users or groups:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">LOHKAUS_AUTH_MODE</span><span class="o">=</span>oidc
+<span class="nv">LOHKAUS_OIDC_ISSUER</span><span class="o">=</span>https://login.microsoftonline.com/&lt;tenant-id&gt;/v2.0
+<span class="nv">LOHKAUS_OIDC_CLIENT_ID</span><span class="o">=</span>&lt;application-id&gt;
+<span class="nv">LOHKAUS_OIDC_CLIENT_SECRET</span><span class="o">=</span>&lt;secret&gt;
+<span class="nv">LOHKAUS_OIDC_ROLES_CLAIM</span><span class="o">=</span>roles
+<span class="nv">LOHKAUS_OIDC_ROLE_MAP</span><span class="o">=</span>admin:LohkausAdmins,analyst:LohkausAnalysts,viewer:LohkausViewers
+<span class="nv">LOHKAUS_OIDC_AUDIENCE</span><span class="o">=</span>&lt;application-id&gt;,api://&lt;application-id&gt;<span class="w">   </span><span class="c1"># to accept access tokens from scripts</span>
+<span class="nv">LOHKAUS_SESSION_SECRET</span><span class="o">=</span><span class="k">$(</span>openssl<span class="w"> </span>rand<span class="w"> </span>-hex<span class="w"> </span><span class="m">32</span><span class="k">)</span>
+<span class="nv">LOHKAUS_PUBLIC_URL</span><span class="o">=</span>https://lohkaus.example.com
+</code></pre></div>
+<p><strong>Keycloak</strong> - create a confidential (or public + PKCE) OpenID Connect client with valid redirect URI <code>https://lohkaus.example.com/auth/callback</code> and realm roles <code>netflow-admin</code>, <code>netflow-analyst</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">LOHKAUS_AUTH_MODE</span><span class="o">=</span>oidc
+<span class="nv">LOHKAUS_OIDC_ISSUER</span><span class="o">=</span>https://keycloak.example.com/realms/corp
+<span class="nv">LOHKAUS_OIDC_CLIENT_ID</span><span class="o">=</span>lohkaus
+<span class="nv">LOHKAUS_OIDC_CLIENT_SECRET</span><span class="o">=</span>&lt;secret&gt;<span class="w">             </span><span class="c1"># omit for a public client</span>
+<span class="nv">LOHKAUS_OIDC_ROLES_CLAIM</span><span class="o">=</span>realm_access.roles<span class="w">     </span><span class="c1"># or "groups" with a group-membership mapper</span>
+<span class="nv">LOHKAUS_OIDC_ROLE_MAP</span><span class="o">=</span>admin:netflow-admin,analyst:netflow-analyst,viewer:*
+<span class="nv">LOHKAUS_SESSION_SECRET</span><span class="o">=</span><span class="k">$(</span>openssl<span class="w"> </span>rand<span class="w"> </span>-hex<span class="w"> </span><span class="m">32</span><span class="k">)</span>
+<span class="nv">LOHKAUS_PUBLIC_URL</span><span class="o">=</span>https://lohkaus.example.com
+</code></pre></div>
+<p>Any other OIDC provider (Okta, Auth0, Authentik, Dex, Google) works the same way: issuer, client and the claim that carries roles or groups.</p>
+<p><strong>Exporters and scripts</strong> use API tokens: Admin view -&gt; <em>API tokens</em> (or <code>POST /api/v1/tokens</code>). A token scoped to a source may only import flows into that source, e.g. one token per firewall:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>-H<span class="w"> </span><span class="s2">"X-API-Key: </span><span class="nv">$ADMIN_TOKEN</span><span class="s2">"</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">     </span>-d<span class="w"> </span><span class="s1">'{"name": "fw-dc1 exporter", "role": "analyst", "source_scope": "fw-dc1"}'</span><span class="w"> </span>http://localhost:8000/api/v1/tokens
+python3<span class="w"> </span>-m<span class="w"> </span>syslog_exporter<span class="w"> </span>...<span class="w"> </span>--source<span class="w"> </span>fw-dc1<span class="w"> </span>--api-key<span class="w"> </span>nfv_...<span class="w">      </span><span class="c1"># sent as X-API-Key</span>
+</code></pre></div>
+<p><code>LOHKAUS_API_KEY</code> keeps working in both modes as an admin-equivalent key (a warning is logged in <code>oidc</code> mode); prefer scoped tokens.</p>
+<h2 id="docker">Docker<a class="headerlink" href="#docker" title="Permanent link">&para;</a></h2>
+<p>Released images are published to <code>ghcr.io/lohkaus/lohkaus</code> (tags <code>latest</code>, <code>0.5</code>, <code>0.5.0</code>, for linux/amd64 and linux/arm64). Each <a href="https://github.com/lohkaus/lohkaus/releases">GitHub release</a> ships a <code>docker-compose.yml</code> pinned to its image, the Swarm stack and the syslog exporter <code>.pyz</code>. To publish a release, push a <code>vX.Y.Z</code> tag (see <code>.github/workflows/release.yml</code>).</p>
+<p>The image includes the SQLite, PostgreSQL and SQL Server (ODBC Driver 18) drivers, both AI providers and OIDC support. Every <code>LOHKAUS_*</code>, <code>ANTHROPIC_*</code> and <code>OPENAI_*</code> setting can also be read from a file by setting <code>&lt;NAME&gt;_FILE</code>, for example from Docker secrets: <code>LOHKAUS_DATABASE_URL_FILE=/run/secrets/lohkaus_db_url</code>.</p>
+<h3 id="local-docker-compose-app-sql-server-2022">Local: docker compose (app + SQL Server 2022)<a class="headerlink" href="#local-docker-compose-app-sql-server-2022" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>cp<span class="w"> </span>deploy/compose/.env.example<span class="w"> </span>.env<span class="w">        </span><span class="c1"># set MSSQL_SA_PASSWORD, optional AI keys</span>
+docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d<span class="w"> </span>--build<span class="w">               </span><span class="c1"># SQL Server, one-shot database creation, app</span>
+docker<span class="w"> </span>compose<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>app<span class="w"> </span>lohkaus<span class="w"> </span>sample<span class="w">  </span><span class="c1"># optional demo data</span>
+<span class="c1"># UI: http://localhost:8000</span>
+</code></pre></div>
+<p>SQL Server needs about 2 GB of RAM. To run only the app on SQLite instead, use <code>docker compose -f docker-compose.yml -f deploy/compose/sqlite.override.yml up -d --build app</code>.</p>
+<h3 id="docker-swarm-external-sql-server">Docker Swarm (external SQL Server)<a class="headerlink" href="#docker-swarm-external-sql-server" title="Permanent link">&para;</a></h3>
+<p><a href="https://github.com/lohkaus/lohkaus/blob/main/deploy/swarm/stack.yml">deploy/swarm/stack.yml</a> runs 2 app replicas with rolling, start-first updates. It does not deploy SQL Server: the app connects to your existing SQL Server through a secret.</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># image defaults to ghcr.io/lohkaus/lohkaus:latest; set LOHKAUS_IMAGE to pin a version or use your own registry</span>
+<span class="nb">printf</span><span class="w"> </span><span class="s1">'%s'</span><span class="w"> </span><span class="s1">'mssql+pyodbc://lohkaus:PASSWORD@sql01.example.com:1433/lohkaus?driver=ODBC+Driver+18+for+SQL+Server&amp;Encrypt=yes'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>docker<span class="w"> </span>secret<span class="w"> </span>create<span class="w"> </span>lohkaus_db_url<span class="w"> </span>-
+openssl<span class="w"> </span>rand<span class="w"> </span>-hex<span class="w"> </span><span class="m">32</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>docker<span class="w"> </span>secret<span class="w"> </span>create<span class="w"> </span>lohkaus_session_secret<span class="w"> </span>-
+<span class="nv">LOHKAUS_IMAGE</span><span class="o">=</span>ghcr.io/lohkaus/lohkaus:0.5.0<span class="w"> </span>docker<span class="w"> </span>stack<span class="w"> </span>deploy<span class="w"> </span>-c<span class="w"> </span>deploy/swarm/stack.yml<span class="w"> </span>lohkaus
+</code></pre></div>
+<p>The database must already exist. The SQL login needs <code>db_ddladmin</code>, because tables are created and upgraded on startup, plus <code>db_datareader</code> and <code>db_datawriter</code>. Sessions and OIDC login state live in signed cookies, so any replica can serve any request. Put a TLS-terminating proxy in front and set <code>LOHKAUS_PUBLIC_URL</code> when you use OIDC.</p>
+<h2 id="security-headers">Security headers<a class="headerlink" href="#security-headers" title="Permanent link">&para;</a></h2>
+<p>Every response sets <code>Content-Security-Policy</code> (same-origin scripts only, no inline script or eval, <code>frame-ancestors 'none'</code>), <code>X-Content-Type-Options: nosniff</code>, <code>X-Frame-Options: DENY</code>, <code>Referrer-Policy</code>, <code>Permissions-Policy</code>, <code>Cross-Origin-Opener-Policy</code> and <code>Cross-Origin-Resource-Policy</code>. API responses also set <code>Cache-Control: no-store</code>. <code>Strict-Transport-Security</code> is added when the request arrives over HTTPS (through <code>--proxy-headers</code> behind a TLS proxy) or when <code>LOHKAUS_PUBLIC_URL</code> is <code>https://</code>. The <code>/docs</code> page gets a CSP that also allows the Swagger UI bundle from jsDelivr. CORS is off unless <code>LOHKAUS_CORS_ORIGINS</code> is set.</p>
+<h2 id="project-layout">Project layout<a class="headerlink" href="#project-layout" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>lohkaus/models.py</code>, <code>schemas.py</code></td>
+<td>Database schema and canonical flow record</td>
+</tr>
+<tr>
+<td><code>lohkaus/api/</code></td>
+<td>REST endpoints (contract in <a href="API/">docs/API.md</a>)</td>
+</tr>
+<tr>
+<td><code>lohkaus/auth.py</code>, <code>audit.py</code>, <code>dbcompat.py</code></td>
+<td>Authentication / role matrix / API tokens, audit log, portable-SQL helpers (SQL Server)</td>
+</tr>
+<tr>
+<td><code>lohkaus/services/</code></td>
+<td>Ingest, format parsing, CIDR mapping, server import, graph builder</td>
+</tr>
+<tr>
+<td><code>lohkaus/analysis/</code></td>
+<td>Subnet optimizer, AI refinement (Claude / OpenAI-compatible), firewall rule generation</td>
+</tr>
+<tr>
+<td><code>lohkaus/static/</code></td>
+<td>Web UI (plain ES modules, Cytoscape.js bundled, no build step)</td>
+</tr>
+<tr>
+<td><code>exporters/</code></td>
+<td>Standalone syslog exporters</td>
+</tr>
+<tr>
+<td><code>powershell/</code></td>
+<td><code>Lohkaus</code> PowerShell module for importing and exporting data</td>
+</tr>
+<tr>
+<td><code>tests/</code></td>
+<td>pytest suite, including Playwright UI smoke tests in <code>tests/e2e/</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="development">Development<a class="headerlink" href="#development" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[ai,dev]"</span>
+python<span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> </span>-q
+</code></pre></div>
+<p>The Playwright UI tests are skipped automatically when Playwright or Chromium isn't installed.</p>
+<h2 id="screenshots">Screenshots<a class="headerlink" href="#screenshots" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><img alt="Border crossings" src="screenshots/border-crossings.png" /></td>
+<td><img alt="Grouped flow map" src="screenshots/flow-map-grouped.png" /></td>
+</tr>
+<tr>
+<td><img alt="Recommendation" src="screenshots/recommendation.png" /></td>
+<td><img alt="Proposed topology" src="screenshots/recommendation-topology.png" /></td>
+</tr>
+<tr>
+<td><img alt="Rule analysis of an existing ruleset" src="screenshots/rule-analysis.png" /></td>
+<td><img alt="Re-subnet: current vs recommendation vs your plan" src="screenshots/resubnet.png" /></td>
+</tr>
+<tr>
+<td><img alt="Re-subnet: assign applications to subnets" src="screenshots/resubnet-editor.png" /></td>
+<td><img alt="Re-subnet: traffic flows in each layout" src="screenshots/resubnet-flows.png" /></td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": ".", "features": ["navigation.sections", "navigation.top", "content.code.copy", "search.highlight"], "search": "assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

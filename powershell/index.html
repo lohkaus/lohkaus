@@ -1,0 +1,886 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Network segmentation from real traffic - flow maps, subnet design and firewall rules">
+      
+      
+      
+        <link rel="canonical" href="https://lohkaus.eu/powershell/">
+      
+      
+        <link rel="prev" href="../INTEGRATIONS/">
+      
+      
+        <link rel="next" href="../exporters/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>PowerShell module - Lohkaus</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#lohkaus-powershell-module" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Lohkaus" class="md-header__button md-logo" aria-label="Lohkaus" data-md-component="logo">
+      
+  <img src="../assets/favicon.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Lohkaus
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              PowerShell module
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/lohkaus/lohkaus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lohkaus/lohkaus
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Lohkaus" class="md-nav__button md-logo" aria-label="Lohkaus" data-md-component="logo">
+      
+  <img src="../assets/favicon.svg" alt="logo">
+
+    </a>
+    Lohkaus
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/lohkaus/lohkaus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lohkaus/lohkaus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://demo.lohkaus.eu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../API/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../INTEGRATIONS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Integrations (Akvorado, Aerleon)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PowerShell module
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PowerShell module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#install" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connect" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connect
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Examples
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../exporters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Syslog exporters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../demo-gcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Demo on Google Cloud
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#install" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connect" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connect
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Examples
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="lohkaus-powershell-module">Lohkaus PowerShell module<a class="headerlink" href="#lohkaus-powershell-module" title="Permanent link">&para;</a></h1>
+<p>Import and export Lohkaus data from PowerShell: flows, the server inventory, firewall rulesets, and the generated firewall rules, migration plans and rule analysis findings. It talks to the <a href="https://github.com/lohkaus/lohkaus/blob/main/powershell/../docs/API.md">REST API</a> and needs nothing besides PowerShell. It works on Windows PowerShell 5.1 and PowerShell 7+ (Windows, Linux, macOS).</p>
+<h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
+<p>Copy the <code>Lohkaus</code> folder to a folder in <code>$env:PSModulePath</code>, or import it from where it is:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">Import-Module</span> <span class="p">.\</span><span class="n">powershell</span><span class="p">\</span><span class="n">Lohkaus</span>
+<span class="nb">Get-Command</span> <span class="n">-Module</span> <span class="n">Lohkaus</span>
+<span class="nb">Get-Help</span> <span class="nb">Import-NfvFlow</span> <span class="n">-Full</span>
+</code></pre></div>
+<p>Each release also has <code>Lohkaus-&lt;version&gt;.zip</code> with the module folder.</p>
+<h2 id="connect">Connect<a class="headerlink" href="#connect" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="nb">Connect-Lohkaus</span> <span class="n">-Uri</span> <span class="n">http</span><span class="p">://</span><span class="n">lohkaus</span><span class="p">:</span><span class="n">8000</span>                                  <span class="c"># auth off</span>
+<span class="nb">Connect-Lohkaus</span> <span class="n">-Uri</span> <span class="n">https</span><span class="p">://</span><span class="n">lohkaus</span><span class="p">.</span><span class="n">example</span><span class="p">.</span><span class="n">com</span> <span class="n">-ApiKey</span> <span class="p">(</span><span class="nb">Read-Host</span> <span class="n">-AsSecureString</span> <span class="s1">'API token'</span><span class="p">)</span>
+<span class="nb">Connect-Lohkaus</span> <span class="n">-Uri</span> <span class="n">https</span><span class="p">://</span><span class="n">lohkaus</span><span class="p">.</span><span class="n">example</span><span class="p">.</span><span class="n">com</span> <span class="n">-BearerToken</span> <span class="nv">$accessToken</span>  <span class="c"># OIDC access token</span>
+</code></pre></div>
+<p><code>-ApiKey</code> takes an API token (<code>nfv_...</code>, see <a href="https://github.com/lohkaus/lohkaus/blob/main/powershell/../docs/API.md#api-tokens-admin">API tokens</a>) or the server's <code>LOHKAUS_API_KEY</code>, as a string or a SecureString. Imports need the analyst role. <code>-SkipCertificateCheck</code> accepts self-signed certificates on PowerShell 7.</p>
+<p>For scheduled tasks, skip <code>Connect-Lohkaus</code> and set <code>LOHKAUS_URL</code> plus <code>LOHKAUS_API_KEY</code> (or <code>LOHKAUS_BEARER_TOKEN</code>) in the environment. A token with a <code>source_scope</code> can only import flows into that source.</p>
+<h2 id="commands">Commands<a class="headerlink" href="#commands" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Import-NfvFlow</code></td>
+<td>Uploads CSV / JSON / NDJSON flow files, or sends objects from the pipeline in batches (<code>-BatchSize</code>, default 5000). <code>-Source</code>, <code>-SourceKind</code>. Supports <code>-WhatIf</code></td>
+</tr>
+<tr>
+<td><code>Export-NfvFlow</code></td>
+<td>Writes flows to <code>-Path</code> (format from <code>-Format</code> or the extension) or returns them as objects. <code>-Source</code> filters</td>
+</tr>
+<tr>
+<td><code>Get-NfvImport</code></td>
+<td>Recent flow import batches</td>
+</tr>
+<tr>
+<td><code>Import-NfvServer</code></td>
+<td>Uploads a server list file, or sends objects from the pipeline. Supports <code>-WhatIf</code></td>
+</tr>
+<tr>
+<td><code>Export-NfvServer</code></td>
+<td>Writes the inventory to <code>-Path</code> or returns it as objects</td>
+</tr>
+<tr>
+<td><code>Import-NfvRuleset</code></td>
+<td>Imports a firewall configuration for rule analysis (<code>-Vendor auto</code>, paloalto, fortigate, asa, iptables, nftables, mellanox, nsx, azure). <code>-Analyze</code> runs the analysis straight away</td>
+</tr>
+<tr>
+<td><code>Import-NfvLoadBalancer</code></td>
+<td>Imports a load balancer / reverse proxy configuration (<code>-Vendor auto</code>, netscaler, f5, avi, azure). <code>-Apply</code> writes its DNS names and endpoint tags into the inventory</td>
+</tr>
+<tr>
+<td><code>Export-NfvLoadBalancer</code></td>
+<td>Exports the DNS name → VIP → backend map (<code>-Kind dns</code>), the firewall rules for both legs (<code>-Kind rules</code>) or the full analysis (<code>-Kind analysis</code>) to a file or as objects</td>
+</tr>
+<tr>
+<td><code>Import-NfvExposure</code></td>
+<td>Imports internet exposure data (<code>-Kind auto</code>, internetdb, scan, dns): Shodan InternetDB JSON, scan results (<code>scripts/exposure_scan.py</code>, <code>httpx -json</code>, <code>nmap -oX</code>), DNSDumpster JSON or a name list</td>
+</tr>
+<tr>
+<td><code>Export-NfvExposure</code></td>
+<td>Exports the internet exposure findings (<code>-Kind findings</code>), the public services with the load balancer rule behind each (<code>-Kind services</code>) or the full analysis (<code>-Kind analysis</code>) to a file or as objects</td>
+</tr>
+<tr>
+<td><code>Add-NfvExposureNat</code></td>
+<td>Adds a NAT entry public address[:port] → private address (VIP); <code>-AcceptInferred</code> stores the NAT entries inferred from public names</td>
+</tr>
+<tr>
+<td><code>Export-NfvRuleAnalysis</code></td>
+<td>Latest rule analysis findings as CSV (file or objects), or <code>-Format json</code> for the full result</td>
+</tr>
+<tr>
+<td><code>Export-NfvFirewallRule</code></td>
+<td>Firewall rules of a recommendation (<code>-RecommendationId</code>) or subnet plan (<code>-PlanId</code>) in json, csv, iptables, nftables, paloalto, fortigate, cisco-asa or aerleon (zip with an Aerleon policy, <code>-AerleonTarget cisco, juniper</code>)</td>
+</tr>
+<tr>
+<td><code>Export-NfvMigrationPlan</code></td>
+<td>Migration plan of a recommendation as Markdown or CSV</td>
+</tr>
+<tr>
+<td><code>Get-NfvEgressDestination</code></td>
+<td>Internet egress destinations by name, with category, status and flags. Filters <code>-Application</code>, <code>-Scope</code>, <code>-Category</code>, <code>-Status</code>, <code>-Flag</code>, <code>-Search</code>, <code>-Source</code>; <code>-Summary</code> for totals and breakdowns</td>
+</tr>
+<tr>
+<td><code>Get-NfvEgressRange</code>, <code>Add-NfvEgressRange</code>, <code>Remove-NfvEgressRange</code></td>
+<td>Network ranges that decide what counts as egress (<code>-Kind internal</code> or <code>managed</code>; admin role to change)</td>
+</tr>
+<tr>
+<td><code>Get-NfvEgressRule</code>, <code>Add-NfvEgressRule</code>, <code>Remove-NfvEgressRule</code></td>
+<td>Egress allowlist. <code>Add-NfvEgressRule</code> takes <code>-Pattern</code> (<code>host</code>, <code>*.domain</code>, <code>category:&lt;name&gt;</code>, <code>*</code>, IP / CIDR), <code>-Application</code>, <code>-Ports</code>, <code>-Scope</code>, <code>-Action</code>, or destinations piped from <code>Get-NfvEgressDestination</code> (sent as one bulk request)</td>
+</tr>
+<tr>
+<td><code>Get-NfvEgressCategory</code>, <code>Add-NfvEgressCategory</code>, <code>Remove-NfvEgressCategory</code></td>
+<td>Your destination category entries (<code>-Builtin</code> lists the built-in catalogue); pipeline input is one bulk request</td>
+</tr>
+<tr>
+<td><code>Import-NfvDnsLog</code></td>
+<td>Uploads DNS evidence (IP -&gt; name) so IP-only egress flows get names</td>
+</tr>
+<tr>
+<td><code>Export-NfvEgressRule</code></td>
+<td>The egress allowlist as azure, paloalto, fortigate, squid, csv or json, to <code>-Path</code> or as objects / text</td>
+</tr>
+<tr>
+<td><code>Invoke-NfvApi</code></td>
+<td>Any other API call, with the current connection</td>
+</tr>
+<tr>
+<td><code>Connect-Lohkaus</code>, <code>Get-NfvConnection</code>, <code>Disconnect-Lohkaus</code></td>
+<td>Connection handling</td>
+</tr>
+</tbody>
+</table>
+<p>Exports to a file refuse to overwrite an existing file unless you pass <code>-Force</code>, and return the file. Errors from the API are thrown with the HTTP status and the server's message, for example <code>HTTP 403 - this API token may only import flows into source 'fw-dc1'</code>.</p>
+<h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">&para;</a></h2>
+<p>Import flow and inventory files:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">Import-NfvFlow</span> <span class="n">-Path</span> <span class="p">.\</span><span class="n">flows</span><span class="p">.</span><span class="n">csv</span> <span class="n">-Source</span> <span class="n">fw-dc1</span> <span class="n">-SourceKind</span> <span class="n">paloalto</span>
+<span class="nb">Get-ChildItem</span> <span class="n">D</span><span class="p">:\</span><span class="n">exports</span><span class="p">\*.</span><span class="n">ndjson</span> <span class="p">|</span> <span class="nb">Import-NfvFlow</span> <span class="n">-Source</span> <span class="n">fw-dc1</span>
+<span class="nb">Import-NfvServer</span> <span class="n">-Path</span> <span class="p">.\</span><span class="n">servers</span><span class="p">.</span><span class="n">csv</span>
+</code></pre></div>
+<p>Map any CSV to canonical flow records on the fly (the property names are the <a href="https://github.com/lohkaus/lohkaus/blob/main/powershell/../docs/API.md#canonical-flow-record">canonical fields</a>; empty values are left out):</p>
+<div class="highlight"><pre><span></span><code><span class="nb">Import-Csv</span> <span class="p">.\</span><span class="n">nsg-flows</span><span class="p">.</span><span class="n">csv</span> <span class="p">|</span> <span class="k">ForEach</span><span class="n">-Object</span> <span class="p">{</span>
+    <span class="no">[pscustomobject]</span><span class="p">@{</span>
+        <span class="n">src_ip</span> <span class="p">=</span> <span class="nv">$_</span><span class="p">.</span><span class="n">SourceIP</span><span class="p">;</span> <span class="n">dst_ip</span> <span class="p">=</span> <span class="nv">$_</span><span class="p">.</span><span class="n">DestinationIP</span><span class="p">;</span> <span class="n">dst_port</span> <span class="p">=</span> <span class="nv">$_</span><span class="p">.</span><span class="n">DestinationPort</span>
+        <span class="n">protocol</span> <span class="p">=</span> <span class="nv">$_</span><span class="p">.</span><span class="n">Protocol</span><span class="p">;</span> <span class="n">action</span> <span class="p">=</span> <span class="nv">$_</span><span class="p">.</span><span class="n">Decision</span><span class="p">;</span> <span class="n">connections</span> <span class="p">=</span> <span class="nv">$_</span><span class="p">.</span><span class="n">Count</span>
+    <span class="p">}</span>
+<span class="p">}</span> <span class="p">|</span> <span class="nb">Import-NfvFlow</span> <span class="n">-Source</span> <span class="n">azure-nsg</span> <span class="n">-SourceKind</span> <span class="n">azure</span>
+</code></pre></div>
+<p>Build the server list from another system:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">Get-VM</span> <span class="p">|</span> <span class="k">ForEach</span><span class="n">-Object</span> <span class="p">{</span>
+    <span class="no">[pscustomobject]</span><span class="p">@{</span> <span class="n">name</span> <span class="p">=</span> <span class="nv">$_</span><span class="p">.</span><span class="n">Name</span><span class="p">;</span> <span class="n">ip</span> <span class="p">=</span> <span class="p">@(</span><span class="nv">$_</span><span class="p">.</span><span class="n">NetworkAdapters</span><span class="p">.</span><span class="n">IPAddresses</span><span class="p">);</span> <span class="n">server_type</span> <span class="p">=</span> <span class="s1">'vm'</span><span class="p">;</span> <span class="n">environment</span> <span class="p">=</span> <span class="s1">'prod'</span> <span class="p">}</span>
+<span class="p">}</span> <span class="p">|</span> <span class="nb">Import-NfvServer</span>
+</code></pre></div>
+<p>Copy data between two servers, or back it up:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">Connect-Lohkaus</span> <span class="n">http</span><span class="p">://</span><span class="n">old</span><span class="p">:</span><span class="n">8000</span>
+<span class="nb">Export-NfvFlow</span> <span class="n">-Path</span> <span class="p">.\</span><span class="n">flows</span><span class="p">.</span><span class="n">ndjson</span>
+<span class="nb">Export-NfvServer</span> <span class="n">-Path</span> <span class="p">.\</span><span class="n">servers</span><span class="p">.</span><span class="n">csv</span>
+<span class="nb">Connect-Lohkaus</span> <span class="n">http</span><span class="p">://</span><span class="n">new</span><span class="p">:</span><span class="n">8000</span> <span class="n">-ApiKey</span> <span class="nv">$key</span>
+<span class="nb">Import-NfvServer</span> <span class="p">.\</span><span class="n">servers</span><span class="p">.</span><span class="n">csv</span>
+<span class="nb">Import-NfvFlow</span> <span class="p">.\</span><span class="n">flows</span><span class="p">.</span><span class="n">ndjson</span>
+</code></pre></div>
+<p>Exported flow records carry their <code>source</code>, and a record's own <code>source</code> wins over <code>-Source</code>. To import an export under another source name, drop the field:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">Import-Csv</span> <span class="p">.\</span><span class="n">flows</span><span class="p">.</span><span class="n">csv</span> <span class="p">|</span> <span class="nb">Select-Object</span> <span class="p">*</span> <span class="n">-ExcludeProperty</span> <span class="n">source</span> <span class="p">|</span> <span class="nb">Import-NfvFlow</span> <span class="n">-Source</span> <span class="n">lab</span>
+</code></pre></div>
+<p>Work with exports as objects:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">Export-NfvFlow</span> <span class="n">-Source</span> <span class="n">fw-dc1</span> <span class="p">|</span> <span class="nb">Where-Object</span> <span class="n">action</span> <span class="o">-eq</span> <span class="n">deny</span> <span class="p">|</span>
+    <span class="nb">Sort-Object</span> <span class="n">connections</span> <span class="n">-Descending</span> <span class="p">|</span> <span class="nb">Select-Object</span> <span class="n">-First</span> <span class="n">20</span> <span class="n">src_ip</span><span class="p">,</span> <span class="n">dst_ip</span><span class="p">,</span> <span class="n">dst_port</span><span class="p">,</span> <span class="n">connections</span>
+<span class="nb">Export-NfvServer</span> <span class="p">|</span> <span class="nb">Where-Object</span> <span class="p">{</span> <span class="o">-not</span> <span class="nv">$_</span><span class="p">.</span><span class="n">application</span> <span class="p">}</span> <span class="p">|</span> <span class="nb">Select-Object</span> <span class="n">ip</span><span class="p">,</span> <span class="n">name</span>
+</code></pre></div>
+<p>Rulesets, load balancers, recommendations and migration plans:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">$rs</span> <span class="p">=</span> <span class="nb">Import-NfvRuleset</span> <span class="p">.\</span><span class="n">pa-dc1</span><span class="p">.</span><span class="n">xml</span> <span class="n">-Vendor</span> <span class="n">paloalto</span> <span class="n">-Source</span> <span class="n">fw-dc1</span> <span class="n">-Analyze</span>
+<span class="nv">$lb</span> <span class="p">=</span> <span class="nb">Import-NfvLoadBalancer</span> <span class="p">.\</span><span class="n">ns</span><span class="p">.</span><span class="n">conf</span> <span class="n">-Vendor</span> <span class="n">netscaler</span> <span class="n">-Apply</span>
+<span class="nb">Export-NfvLoadBalancer</span> <span class="nv">$lb</span><span class="p">.</span><span class="n">id</span> <span class="n">-Path</span> <span class="p">.\</span><span class="n">lb-dns</span><span class="p">.</span><span class="n">csv</span>
+<span class="s1">'94.237.10.10'</span><span class="p">,</span> <span class="s1">'94.237.10.11'</span> <span class="p">|</span> <span class="k">ForEach</span><span class="n">-Object</span> <span class="p">{</span> <span class="nb">Invoke-RestMethod</span> <span class="s2">"https://internetdb.shodan.io/$_"</span> <span class="p">}</span> <span class="p">|</span>
+    <span class="nb">ConvertTo-Json</span> <span class="n">-Depth</span> <span class="n">5</span> <span class="p">|</span> <span class="nb">Set-Content</span> <span class="p">.\</span><span class="n">internetdb</span><span class="p">.</span><span class="n">json</span>
+<span class="nb">Import-NfvExposure</span> <span class="p">.\</span><span class="n">internetdb</span><span class="p">.</span><span class="n">json</span><span class="p">,</span> <span class="p">.\</span><span class="n">scan</span><span class="p">.</span><span class="n">ndjson</span><span class="p">,</span> <span class="p">.\</span><span class="n">dnsdumpster</span><span class="p">.</span><span class="n">json</span>
+<span class="nb">Add-NfvExposureNat</span> <span class="n">-AcceptInferred</span>
+<span class="nb">Export-NfvExposure</span> <span class="p">|</span> <span class="nb">Where-Object</span> <span class="n">severity</span> <span class="o">-eq</span> <span class="n">high</span>
+<span class="nv">$rs</span><span class="p">.</span><span class="n">analysis_summary</span>
+<span class="nb">Export-NfvRuleAnalysis</span> <span class="nv">$rs</span><span class="p">.</span><span class="n">id</span> <span class="p">|</span> <span class="nb">Where-Object</span> <span class="nb">type </span><span class="o">-eq</span> <span class="n">unused</span>
+
+<span class="nv">$rec</span> <span class="p">=</span> <span class="nb">Invoke-NfvApi</span> <span class="n">-Method</span> <span class="n">POST</span> <span class="n">recommendations</span> <span class="n">-Body</span> <span class="p">@{</span> <span class="n">name</span> <span class="p">=</span> <span class="s1">'weekly'</span><span class="p">;</span> <span class="n">base_cidr</span> <span class="p">=</span> <span class="s1">'10.0.0.0/16'</span><span class="p">;</span> <span class="n">use_ai</span> <span class="p">=</span> <span class="nv">$false</span> <span class="p">}</span>
+<span class="nb">Export-NfvFirewallRule</span> <span class="n">-RecommendationId</span> <span class="nv">$rec</span><span class="p">.</span><span class="n">id</span> <span class="n">-Format</span> <span class="n">paloalto</span> <span class="n">-Path</span> <span class="p">.\</span><span class="n">target-rules</span><span class="p">.</span><span class="nb">set</span>
+<span class="nb">Invoke-NfvApi</span> <span class="n">-Method</span> <span class="n">POST</span> <span class="s2">"recommendations/</span><span class="p">$(</span><span class="nv">$rec</span><span class="p">.</span><span class="n">id</span><span class="p">)</span><span class="s2">/migration-plan"</span> <span class="n">-Body</span> <span class="p">@{}</span> <span class="p">|</span> <span class="nb">Out-Null</span>
+<span class="nb">Export-NfvMigrationPlan</span> <span class="nv">$rec</span><span class="p">.</span><span class="n">id</span> <span class="n">-Path</span> <span class="p">.\</span><span class="n">migration</span><span class="p">.</span><span class="nb">md</span>
+</code></pre></div>
+<p>Internet egress (needs <code>LOHKAUS_EGRESS_ENABLED</code>, on by default):</p>
+<div class="highlight"><pre><span></span><code><span class="nb">Add-NfvEgressRange</span> <span class="n">-Name</span> <span class="n">corp-public</span> <span class="n">-Cidr</span> <span class="n">85</span><span class="p">.</span><span class="n">10</span><span class="p">.</span><span class="n">20</span><span class="p">.</span><span class="n">0</span><span class="p">/</span><span class="n">24</span>                       <span class="c"># our own public range: not egress</span>
+<span class="nb">Add-NfvEgressRange</span> <span class="n">-Name</span> <span class="n">partner-x</span> <span class="n">-Cidr</span> <span class="n">145</span><span class="p">.</span><span class="n">40</span><span class="p">.</span><span class="n">12</span><span class="p">.</span><span class="n">0</span><span class="p">/</span><span class="n">24</span> <span class="n">-Kind</span> <span class="n">managed</span>            <span class="c"># gets the FQDN allowlist</span>
+<span class="nb">Import-Csv</span> <span class="p">.\</span><span class="n">webfilter-categories</span><span class="p">.</span><span class="n">csv</span> <span class="p">|</span> <span class="nb">Add-NfvEgressCategory</span>                    <span class="c"># name, pattern, description</span>
+<span class="nb">Import-NfvDnsLog</span> <span class="p">.\</span><span class="n">dns-answers</span><span class="p">.</span><span class="n">csv</span>
+
+<span class="nb">Get-NfvEgressDestination</span> <span class="n">-Status</span> <span class="n">unapproved</span> <span class="p">|</span> <span class="nb">Format-Table</span> <span class="n">application</span><span class="p">,</span> <span class="n">destination</span><span class="p">,</span> <span class="n">category</span><span class="p">,</span> <span class="n">port</span><span class="p">,</span> <span class="n">connections</span>
+<span class="nb">Get-NfvEgressDestination</span> <span class="n">-Category</span> <span class="n">microsoft</span><span class="p">-</span><span class="n">365</span> <span class="n">-Status</span> <span class="n">unapproved</span> <span class="p">|</span> <span class="nb">Add-NfvEgressRule</span>   <span class="c"># approve what is shown</span>
+<span class="nb">Add-NfvEgressRule</span> <span class="n">-Pattern</span> <span class="n">category</span><span class="p">:</span><span class="n">file-sharing</span> <span class="n">-Action</span> <span class="n">deny</span>
+<span class="nb">Export-NfvEgressRule</span> <span class="n">-Format</span> <span class="n">azure</span> <span class="n">-Path</span> <span class="p">.\</span><span class="n">egress-rcg</span><span class="p">.</span><span class="n">json</span>
+</code></pre></div>
+<h2 id="tests">Tests<a class="headerlink" href="#tests" title="Permanent link">&para;</a></h2>
+<p><code>tests/test_powershell_module.py</code> runs the module against a live test server. It is skipped when <code>pwsh</code> is not installed.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.top", "content.code.copy", "search.highlight"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,1868 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Network segmentation from real traffic - flow maps, subnet design and firewall rules">
+      
+      
+      
+        <link rel="canonical" href="https://lohkaus.eu/API/">
+      
+      
+        <link rel="prev" href="..">
+      
+      
+        <link rel="next" href="../INTEGRATIONS/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>API - Lohkaus</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#lohkaus-api-v1" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Lohkaus" class="md-header__button md-logo" aria-label="Lohkaus" data-md-component="logo">
+      
+  <img src="../assets/favicon.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Lohkaus
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              API
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/lohkaus/lohkaus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lohkaus/lohkaus
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Lohkaus" class="md-nav__button md-logo" aria-label="Lohkaus" data-md-component="logo">
+      
+  <img src="../assets/favicon.svg" alt="logo">
+
+    </a>
+    Lohkaus
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/lohkaus/lohkaus" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lohkaus/lohkaus
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://demo.lohkaus.eu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#canonical-flow-record" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Canonical flow record
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#endpoints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Endpoints
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Endpoints">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#health-stats" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Health / stats
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sources" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sources
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#import-export" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Import / export
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#akvorado" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Akvorado
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#flows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Flows
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#server-inventory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Server inventory
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#applications" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Applications
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#endpoints_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Endpoints
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cidr-mappings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CIDR mappings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#graph-for-visualization" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Graph (for visualization)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#border-crossings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Border crossings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#segmentation-policies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Segmentation policies
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#recommendations-subnet-optimizer-ai" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recommendations (subnet optimizer + AI)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#migration-plan" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Migration plan
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#subnet-plans-user-driven-re-subnetting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Subnet plans (user-driven re-subnetting)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rule-analysis-existing-rulesets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rule analysis (existing rulesets)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#load-balancers-reverse-proxies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Load balancers / reverse proxies
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#internet-exposure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Internet exposure
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#internet-egress-fqdn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Internet egress (FQDN)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ai-backend-status" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AI backend status
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ui" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        UI
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#schema-upgrades" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Schema upgrades
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#authentication" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Authentication
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Authentication">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#browser-login-oidc-authorization-code-pkce" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Browser login (OIDC authorization code + PKCE)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#roles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Roles
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#role-matrix" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Role matrix
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#api-tokens-admin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        API tokens (admin)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#audit-log-admin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Audit log (admin)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#recommendation-approval" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recommendation approval
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../INTEGRATIONS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Integrations (Akvorado, Aerleon)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../powershell/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PowerShell module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../exporters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Syslog exporters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../demo-gcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Demo on Google Cloud
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#canonical-flow-record" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Canonical flow record
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#endpoints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Endpoints
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Endpoints">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#health-stats" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Health / stats
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sources" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sources
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#import-export" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Import / export
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#akvorado" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Akvorado
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#flows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Flows
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#server-inventory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Server inventory
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#applications" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Applications
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#endpoints_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Endpoints
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cidr-mappings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CIDR mappings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#graph-for-visualization" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Graph (for visualization)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#border-crossings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Border crossings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#segmentation-policies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Segmentation policies
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#recommendations-subnet-optimizer-ai" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recommendations (subnet optimizer + AI)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#migration-plan" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Migration plan
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#subnet-plans-user-driven-re-subnetting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Subnet plans (user-driven re-subnetting)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rule-analysis-existing-rulesets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rule analysis (existing rulesets)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#load-balancers-reverse-proxies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Load balancers / reverse proxies
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#internet-exposure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Internet exposure
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#internet-egress-fqdn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Internet egress (FQDN)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ai-backend-status" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AI backend status
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ui" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        UI
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#schema-upgrades" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Schema upgrades
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#authentication" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Authentication
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Authentication">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#browser-login-oidc-authorization-code-pkce" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Browser login (OIDC authorization code + PKCE)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#roles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Roles
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#role-matrix" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Role matrix
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#api-tokens-admin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        API tokens (admin)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#audit-log-admin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Audit log (admin)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#recommendation-approval" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recommendation approval
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="lohkaus-api-v1">Lohkaus API (v1)<a class="headerlink" href="#lohkaus-api-v1" title="Permanent link">&para;</a></h1>
+<p>Base path: <code>/api/v1</code>. JSON everywhere unless stated. Interactive docs: <code>/docs</code> (FastAPI OpenAPI).</p>
+<p>Authentication depends on <code>LOHKAUS_AUTH_MODE</code> (see <a href="#authentication">Authentication</a>). Default (<code>none</code>): reads are open; if <code>LOHKAUS_API_KEY</code> is set, every non-GET request needs header <code>X-API-Key: &lt;key&gt;</code>.</p>
+<h2 id="canonical-flow-record">Canonical flow record<a class="headerlink" href="#canonical-flow-record" title="Permanent link">&para;</a></h2>
+<p>Defined in <code>lohkaus/schemas.py</code> (<code>FlowRecord</code>). Field list (<code>CANONICAL_FIELDS</code>):</p>
+<table>
+<thead>
+<tr>
+<th>field</th>
+<th>type</th>
+<th>notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>src_ip</td>
+<td>string</td>
+<td><strong>required</strong>, IPv4 or IPv6</td>
+</tr>
+<tr>
+<td>dst_ip</td>
+<td>string</td>
+<td><strong>required</strong> unless <code>dst_fqdn</code> or <code>url</code> is given (FQDN-only record)</td>
+</tr>
+<tr>
+<td>src_port</td>
+<td>int</td>
+<td>informational</td>
+</tr>
+<tr>
+<td>dst_port</td>
+<td>int</td>
+<td>null / -1 if not applicable</td>
+</tr>
+<tr>
+<td>protocol</td>
+<td>string or int</td>
+<td><code>tcp</code>, <code>udp</code>, <code>icmp</code> ... or IANA number; normalised to lowercase name</td>
+</tr>
+<tr>
+<td>action</td>
+<td>string</td>
+<td>normalised to <code>allow</code> / <code>deny</code> / <code>unknown</code> (accept, permit, pass, built, close -&gt; allow; drop, reject, block, deny -&gt; deny)</td>
+</tr>
+<tr>
+<td>connections</td>
+<td>int</td>
+<td>sessions represented by this record (default 1)</td>
+</tr>
+<tr>
+<td>bytes, packets</td>
+<td>int</td>
+<td>default 0</td>
+</tr>
+<tr>
+<td>first_seen, last_seen, timestamp</td>
+<td>ISO-8601 datetime</td>
+<td><code>timestamp</code> fills first/last_seen if those are missing</td>
+</tr>
+<tr>
+<td>src_hostname, dst_hostname</td>
+<td>string</td>
+<td>stored on endpoint</td>
+</tr>
+<tr>
+<td>src_app, dst_app</td>
+<td>string</td>
+<td>application name; app auto-created, endpoint mapped to it</td>
+</tr>
+<tr>
+<td>src_zone, dst_zone</td>
+<td>string</td>
+<td>source firewall's zone names (informational)</td>
+</tr>
+<tr>
+<td>device, rule, application_hint</td>
+<td>string</td>
+<td>informational</td>
+</tr>
+<tr>
+<td>source</td>
+<td>string</td>
+<td>per-record source override</td>
+</tr>
+<tr>
+<td>dst_fqdn</td>
+<td>string</td>
+<td>destination host name as requested (TLS SNI, HTTP Host, proxy CONNECT host, application rule FQDN); feeds the <a href="#internet-egress-fqdn">internet egress view</a></td>
+</tr>
+<tr>
+<td>url</td>
+<td>string</td>
+<td>requested URL; its host is used when <code>dst_fqdn</code> is empty, its scheme gives the port (443 / 80) when <code>dst_port</code> is empty</td>
+</tr>
+<tr>
+<td>fqdn_only</td>
+<td>bool</td>
+<td><code>true</code> = the record only names traffic another source already counts (proxy / URL logs next to firewall logs): stored for the egress view, <strong>not</strong> added to flows. Records without <code>dst_ip</code> are always FQDN-only</td>
+</tr>
+</tbody>
+</table>
+<p>Formats accepted for import and produced by export: <code>json</code> (array of records or <code>{"flows": [...]}</code>), <code>ndjson</code>, <code>csv</code> (header row = field names; unknown columns ignored).</p>
+<h2 id="endpoints">Endpoints<a class="headerlink" href="#endpoints" title="Permanent link">&para;</a></h2>
+<h3 id="health-stats">Health / stats<a class="headerlink" href="#health-stats" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>GET /api/v1/health</code> -&gt; <code>{"status": "ok", "version": "0.1.0"}</code></li>
+<li><code>GET /api/v1/stats</code> -&gt; <code>{"flows", "endpoints", "applications", "sources", "policies", "recommendations", "total_connections", "total_bytes", "unmapped_endpoints", "zone_crossing_connections", "environment_crossing_connections", "zone_crossing_pairs", "environment_crossing_pairs"}</code>
+  Crossing counts cover all actions and use the endpoints' effective zone / environment (see <code>/crossings</code>).</li>
+</ul>
+<h3 id="sources">Sources<a class="headerlink" href="#sources" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>GET /api/v1/sources</code> -&gt; <code>[Source]</code> where Source = <code>{id, name, kind, description, created_at, flow_count}</code></li>
+<li><code>POST /api/v1/sources</code> <code>{name, kind?, description?}</code> -&gt; Source (201)</li>
+<li><code>DELETE /api/v1/sources/{id}</code> -&gt; 204 (deletes its flows)</li>
+</ul>
+<h3 id="import-export">Import / export<a class="headerlink" href="#import-export" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>POST /api/v1/flows/import</code> body <code>ImportRequest</code> <code>{source, source_kind?, flows: [FlowRecord]}</code> -&gt; <code>ImportResult</code> <code>{batch_id, source, received, imported, failed, errors[]}</code>
+  Invalid records are skipped and reported; valid ones are imported (no all-or-nothing).</li>
+<li><code>POST /api/v1/flows/import/file?source=&lt;name&gt;&amp;source_kind=&lt;kind&gt;&amp;format=csv|ndjson|json</code> multipart field <code>file</code> <strong>or</strong> raw request body. <code>format</code> defaults from file extension, then content sniffing. -&gt; <code>ImportResult</code></li>
+<li><code>GET /api/v1/imports</code> -&gt; recent ImportBatch list <code>[{id, source, format, received, imported, failed, errors, created_at}]</code></li>
+<li><code>GET /api/v1/flows/export?format=csv|ndjson|json&amp;source=&lt;name&gt;</code> -&gt; canonical records (aggregated rows, <code>connections</code> = count). Round-trips through import.</li>
+<li><code>DELETE /api/v1/flows?confirm=true[&amp;source=&lt;name&gt;]</code> -&gt; <code>{"deleted": n}</code></li>
+</ul>
+<h3 id="akvorado">Akvorado<a class="headerlink" href="#akvorado" title="Permanent link">&para;</a></h3>
+<p>Flows from <a href="../INTEGRATIONS/#akvorado-as-a-flow-source">Akvorado</a>'s ClickHouse (server settings <code>LOHKAUS_AKVORADO_CLICKHOUSE_*</code>).
+- <code>GET /api/v1/akvorado/status</code> -&gt; <code>{"configured": false}</code> or <code>{"configured": true, "host", "database", "table"}</code>
+- <code>POST /api/v1/akvorado/import</code> <code>{source="akvorado", since?, until?, lookback_hours=24, netname_as="none"|"app"|"zone"}</code> -&gt; <code>ImportResult</code> + <code>window</code> <code>{since, until, rows, truncated, sampled}</code>.
+  Without <code>since</code> the window starts at the newest <code>last_seen</code> of the source (new source: <code>until - lookback_hours</code>); <code>until</code> defaults to now - 1 minute. Source kind <code>akvorado</code>. 409 when not configured, 502 when ClickHouse fails. Analyst role; scoped API tokens may only import into their source.
+- <code>GET /api/v1/akvorado/networks</code> -&gt; <code>{"networks": [{prefix, name?, role?, tenant?, site?}]}</code>: CIDR mappings to applications and internal endpoints as Akvorado <code>network-sources</code> attributes (name = application or host name, role = zone, tenant = environment, site = current subnet). Use <code>transform: .networks[]</code>.</p>
+<h3 id="flows">Flows<a class="headerlink" href="#flows" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>GET /api/v1/flows?src=&amp;dst=&amp;ip=&amp;port=&amp;protocol=&amp;action=&amp;application=&amp;source=&amp;limit=100&amp;offset=0&amp;sort=connections|bytes|last_seen</code>
+  -&gt; <code>{"total": n, "items": [Flow]}</code>, Flow = <code>{id, source, src_ip, dst_ip, protocol, dst_port, action, connections, bytes, packets, first_seen, last_seen, device, rule, src_zone, dst_zone, application_hint, src_app, dst_app}</code>
+  <code>ip</code> matches either side; <code>application</code> matches app name on either side.</li>
+</ul>
+<h3 id="server-inventory">Server inventory<a class="headerlink" href="#server-inventory" title="Permanent link">&para;</a></h3>
+<p>Import a server list (CMDB / VM inventory export) to give endpoints a name, server type, environment and security zone.
+- <code>POST /api/v1/servers/import?format=csv|ndjson|json</code> multipart field <code>file</code> <strong>or</strong> raw body. <code>format</code> defaults from file extension, then content sniffing. JSON = array of records or <code>{"servers": [...]}</code>; NDJSON = one record per line.
+  -&gt; <code>{"received", "created", "updated", "failed", "errors": ["record N: reason", ...]}</code> (<code>created</code>/<code>updated</code> count endpoints, i.e. IPs; first 50 errors).</p>
+<table>
+<thead>
+<tr>
+<th>column</th>
+<th>aliases (case-insensitive; spaces/dashes = <code>_</code>)</th>
+<th>notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>name</code></td>
+<td>hostname, host, server, server_name, fqdn, vm_name</td>
+<td>stored as endpoint <code>hostname</code></td>
+</tr>
+<tr>
+<td><code>ip</code></td>
+<td>ip_address, address, ips, ipv4, ipv6, primary_ip</td>
+<td><strong>required</strong>; several IPs per row separated by <code>;</code>, <code>|</code>, <code>,</code> or spaces (JSON: list), or repeat the row</td>
+</tr>
+<tr>
+<td><code>server_type</code></td>
+<td>type, role, server_role, kind</td>
+<td>e.g. web, db, app, lb, vm, k8s-node</td>
+</tr>
+<tr>
+<td><code>environment</code></td>
+<td>env, stage</td>
+<td>e.g. prod, test, dev</td>
+</tr>
+<tr>
+<td><code>zone</code></td>
+<td>security_zone, segment, sec_zone, network_zone</td>
+<td>security zone</td>
+</tr>
+<tr>
+<td><code>application</code></td>
+<td>app, app_name, application_name</td>
+<td>created if missing; endpoint assigned to it</td>
+</tr>
+<tr>
+<td><code>owner</code>, <code>description</code></td>
+<td>team / desc, comment, notes</td>
+<td>stored in endpoint <code>tags</code> (<code>owner</code>, <code>description</code>); <code>owner</code> also fills an empty application owner</td>
+</tr>
+<tr>
+<td><code>current_subnet</code></td>
+<td>subnet, network</td>
+<td>CIDR, validated</td>
+</tr>
+<tr>
+<td><code>tags</code></td>
+<td>labels</td>
+<td>JSON object, or text <code>"pci;team=shop"</code></td>
+</tr>
+</tbody>
+</table>
+<p>Upsert by IP: only columns present (non-empty) in the row change the endpoint; later rows win for the same IP. New endpoints get CIDR mappings applied. Unknown columns are ignored.
+- <code>GET /api/v1/servers/export?format=csv|json|ndjson</code> -&gt; one record per endpoint: the columns above plus <code>external</code>, <code>effective_environment</code>, <code>effective_zone</code> (CSV <code>tags</code> as <code>k=v;flag</code>). Round-trips through import.
+- CLI: <code>lohkaus import-servers FILE [--format csv|ndjson|json] [--db URL]</code> (alias <code>lohkaus servers</code>). Sample list: <code>python scripts/generate_sample_data.py --servers servers.csv</code>.</p>
+<h3 id="applications">Applications<a class="headerlink" href="#applications" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>GET /api/v1/applications</code> -&gt; <code>[Application]</code> = <code>{id, name, description, owner, environment, criticality, zone, tags, endpoint_count}</code>
+  <code>tags</code> is a JSON object (dict), e.g. <code>{"pci": true, "team": "shop"}</code>.</li>
+<li><code>POST /api/v1/applications</code>, <code>GET|PATCH|DELETE /api/v1/applications/{id}</code></li>
+</ul>
+<h3 id="endpoints_1">Endpoints<a class="headerlink" href="#endpoints_1" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>GET /api/v1/endpoints?application=&amp;unmapped=true&amp;q=&amp;environment=&amp;zone=&amp;server_type=&amp;limit=&amp;offset=</code> -&gt; <code>{"total", "items": [Endpoint]}</code>,
+  Endpoint = <code>{id, ip, hostname, application_id, application, current_subnet, external, server_type, environment, zone, effective_environment, effective_zone, tags, first_seen, last_seen}</code>
+  <code>environment</code>/<code>zone</code> are the endpoint's own values (from the server list or PATCH); <strong>effective</strong> values = endpoint value, else its application's value (else null). The <code>environment</code>/<code>zone</code> filters match effective values. <code>tags</code> is a JSON object (dict).</li>
+<li><code>PATCH /api/v1/endpoints/{id}</code> <code>{application_id?, hostname?, current_subnet?, external?, server_type?, environment?, zone?, tags?}</code> (empty string / null clears an override so the app value is inherited again)</li>
+<li><code>POST /api/v1/endpoints/bulk-assign</code> <code>{ips: [..] | cidr: "10.0.0.0/24", application_id | application: name}</code> -&gt; <code>{"updated": n}</code></li>
+</ul>
+<h3 id="cidr-mappings">CIDR mappings<a class="headerlink" href="#cidr-mappings" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>GET|POST /api/v1/mappings</code>, <code>DELETE /api/v1/mappings/{id}</code>; Mapping = <code>{id, cidr, application_id, application, is_subnet, external, priority, description}</code></li>
+<li><code>POST /api/v1/mappings/apply?overwrite=false</code> -&gt; <code>{"updated": n}</code></li>
+</ul>
+<h3 id="graph-for-visualization">Graph (for visualization)<a class="headerlink" href="#graph-for-visualization" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>GET /api/v1/graph?level=application|endpoint&amp;action=allow|deny|all&amp;min_connections=0&amp;source=&amp;include_external=true&amp;crossing=&amp;environment=&amp;env_mode=either&amp;zone=&amp;zone_mode=either&amp;applications=&amp;app_mode=either&amp;neighbors=true&amp;group_by=</code>
+  <div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"level"</span><span class="p">:</span><span class="w"> </span><span class="s2">"application"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"nodes"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"app:web"</span><span class="p">,</span><span class="w"> </span><span class="nt">"label"</span><span class="p">:</span><span class="w"> </span><span class="s2">"web"</span><span class="p">,</span><span class="w"> </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"application|endpoint|unmapped|external"</span><span class="p">,</span>
+<span class="w">             </span><span class="nt">"application"</span><span class="p">:</span><span class="w"> </span><span class="s2">"web"</span><span class="p">,</span><span class="w"> </span><span class="nt">"zone"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dmz"</span><span class="p">,</span><span class="w"> </span><span class="nt">"environment"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prod"</span><span class="p">,</span><span class="w"> </span><span class="nt">"server_type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"web"</span><span class="p">,</span>
+<span class="w">             </span><span class="nt">"subnet"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10.0.1.0/24"</span><span class="p">,</span><span class="w"> </span><span class="nt">"endpoint_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span>
+<span class="w">             </span><span class="nt">"ip"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"ips"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"10.0.1.5"</span><span class="p">],</span><span class="w"> </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">1234</span><span class="p">,</span><span class="w"> </span><span class="nt">"bytes"</span><span class="p">:</span><span class="w"> </span><span class="mi">5678</span><span class="p">}],</span>
+<span class="w">  </span><span class="nt">"edges"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"app:web-&gt;app:db"</span><span class="p">,</span><span class="w"> </span><span class="nt">"source"</span><span class="p">:</span><span class="w"> </span><span class="s2">"app:web"</span><span class="p">,</span><span class="w"> </span><span class="nt">"target"</span><span class="p">:</span><span class="w"> </span><span class="s2">"app:db"</span><span class="p">,</span>
+<span class="w">             </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span><span class="p">,</span><span class="w"> </span><span class="nt">"bytes"</span><span class="p">:</span><span class="w"> </span><span class="mi">2000</span><span class="p">,</span><span class="w"> </span><span class="nt">"flow_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="nt">"actions"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"allow"</span><span class="p">],</span>
+<span class="w">             </span><span class="nt">"services"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"protocol"</span><span class="p">:</span><span class="w"> </span><span class="s2">"tcp"</span><span class="p">,</span><span class="w"> </span><span class="nt">"port"</span><span class="p">:</span><span class="w"> </span><span class="mi">5432</span><span class="p">,</span><span class="w"> </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span><span class="p">}],</span>
+<span class="w">             </span><span class="nt">"src_zone"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dmz"</span><span class="p">,</span><span class="w"> </span><span class="nt">"dst_zone"</span><span class="p">:</span><span class="w"> </span><span class="s2">"data"</span><span class="p">,</span><span class="w"> </span><span class="nt">"src_environment"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prod"</span><span class="p">,</span><span class="w"> </span><span class="nt">"dst_environment"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prod"</span><span class="p">,</span>
+<span class="w">             </span><span class="nt">"crosses_zone"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"crosses_environment"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="nt">"border_unknown"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">}]</span>
+<span class="p">}</span>
+</code></pre></div>
+  Node <code>zone</code> / <code>environment</code> / <code>server_type</code>: endpoint-level nodes carry the endpoint's effective values; application nodes carry the application's zone / environment, or (when the app has none) the most common effective value of its member endpoints, and <code>server_type</code> = the most common member type. When members differ, application nodes also carry <code>zones</code>, <code>environments</code>, <code>server_types</code> (sorted distinct values).
+  Edge border flags compare the two nodes' values: <code>crosses_zone</code> / <code>crosses_environment</code> are true only when both sides are known and differ; <code>border_unknown</code> is true when any of the four values is null (self-loops: always false).
+  <code>crossing=zone|environment|any</code> (default empty = all edges) returns only edges crossing that border (and the nodes they touch).
+  At application level, endpoints without an app become nodes <code>ip:&lt;addr&gt;</code> with <code>type</code> <code>unmapped</code> (or <code>external</code>). Self-loops (intra-app traffic) are included as edges with <code>source == target</code>.</li>
+</ul>
+<p><strong>Filters</strong> (applied per flow on the endpoints' <em>effective</em> environment / zone / application, combined with AND):
+  - <code>environment=prod,test</code> — comma-separated. <code>env_mode=either</code> (default): at least one flow end is in the set; <code>both</code>: both ends are (an unknown value never matches).
+  - <code>zone=dmz,app</code> with <code>zone_mode=either|both</code> — same semantics.
+  - <code>applications=web,api</code> with <code>app_mode=either|both</code> and <code>neighbors=true|false</code>. Default (<code>either</code>, <code>neighbors=true</code>): the selected applications plus their direct peers (flows with a selected app on either side). <code>neighbors=false</code> (or <code>app_mode=both</code>): only traffic among the selected applications.</p>
+<p><strong>Aggregation</strong> <code>group_by=zone|environment|subnet|application</code> (empty / <code>none</code> = off; <code>application</code> is the same as <code>level=application</code>, no group nodes). The member granularity is <code>level</code> (applications or endpoints). Members with a value for the key are collapsed into group nodes; members without a value (unmapped / external / unknown) stay individual nodes with their own edges to the groups:
+  <div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"grp:zone:web"</span><span class="p">,</span><span class="w"> </span><span class="nt">"label"</span><span class="p">:</span><span class="w"> </span><span class="s2">"web"</span><span class="p">,</span><span class="w"> </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"group"</span><span class="p">,</span><span class="w"> </span><span class="nt">"group_by"</span><span class="p">:</span><span class="w"> </span><span class="s2">"zone"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"zone"</span><span class="p">:</span><span class="w"> </span><span class="s2">"web"</span><span class="p">,</span><span class="w"> </span><span class="nt">"environment"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prod"</span><span class="p">,</span><span class="w"> </span><span class="nt">"subnet"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10.10.0.0/23"</span><span class="p">,</span><span class="w"> </span><span class="nt">"server_type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"web"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"member_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="nt">"endpoint_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">15</span><span class="p">,</span><span class="w"> </span><span class="nt">"internal_connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">470</span><span class="p">,</span><span class="w"> </span><span class="nt">"internal_bytes"</span><span class="p">:</span><span class="w"> </span><span class="mi">123456</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">812</span><span class="p">,</span><span class="w"> </span><span class="nt">"bytes"</span><span class="p">:</span><span class="w"> </span><span class="mi">99999</span><span class="p">,</span><span class="w"> </span><span class="nt">"application"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"ip"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"ips"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"10.10.0.5"</span><span class="p">],</span><span class="w"> </span><span class="nt">"ips_truncated"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"members"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"app:web-shop"</span><span class="p">,</span><span class="w"> </span><span class="nt">"label"</span><span class="p">:</span><span class="w"> </span><span class="s2">"web-shop"</span><span class="p">,</span><span class="w"> </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"application"</span><span class="p">,</span><span class="w"> </span><span class="nt">"application"</span><span class="p">:</span><span class="w"> </span><span class="s2">"web-shop"</span><span class="p">,</span>
+<span class="w">              </span><span class="nt">"zone"</span><span class="p">:</span><span class="w"> </span><span class="s2">"web"</span><span class="p">,</span><span class="w"> </span><span class="nt">"environment"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prod"</span><span class="p">,</span><span class="w"> </span><span class="nt">"subnet"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10.10.0.0/23"</span><span class="p">,</span><span class="w"> </span><span class="nt">"endpoint_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">400</span><span class="p">}],</span>
+<span class="w"> </span><span class="nt">"members_truncated"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">}</span>
+</code></pre></div>
+  The grouping attribute equals the group value; the other attributes are the most common member value (plus <code>zones</code> / <code>environments</code> / <code>subnets</code> lists when members differ). <code>members</code> (sorted by traffic) and <code>ips</code> are capped at 200 entries. Traffic inside a group is reported as <code>internal_connections</code> / <code>internal_bytes</code>, never as a self-loop edge. Group edges sum <code>connections</code>, <code>bytes</code>, <code>flow_count</code> of their member edges, union <code>actions</code>, merge <code>services</code> (top 20), carry <code>member_edges</code> (count), <code>crosses_zone</code> / <code>crosses_environment</code> = true if any member edge crosses, <code>border_unknown</code> = some member edge has an unknown side and none crosses, and <code>src_zone</code> / <code>dst_zone</code> / <code>src_environment</code> / <code>dst_environment</code> when all member edges agree (else null). <code>min_connections</code> applies to the aggregated edges; groups without a remaining edge are kept when their <code>internal_connections</code> reach <code>min_connections</code> (min 1).</p>
+<p><strong>Response extras</strong>: <code>group_by</code> (echo or null), <code>filters</code> (<code>{"environment": [...], "env_mode": "either", "zone": [...], "zone_mode": ..., "applications": [...], "app_mode": ..., "neighbors": true}</code>) and <code>available</code> — facets for pickers, computed from the flows in the <code>action</code> / <code>source</code> / <code>include_external</code> scope <em>before</em> the environment / zone / application filters, plus the inventory:
+  <div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"available"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"environments"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prod"</span><span class="p">,</span><span class="w"> </span><span class="nt">"endpoints"</span><span class="p">:</span><span class="w"> </span><span class="mi">91</span><span class="p">,</span><span class="w"> </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">4959</span><span class="p">}],</span>
+<span class="w">               </span><span class="nt">"zones"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dmz"</span><span class="p">,</span><span class="w"> </span><span class="nt">"endpoints"</span><span class="p">:</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">1672</span><span class="p">}],</span>
+<span class="w">               </span><span class="nt">"applications"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"web-shop"</span><span class="p">,</span><span class="w"> </span><span class="nt">"endpoints"</span><span class="p">:</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">812</span><span class="p">}]}}</span>
+</code></pre></div>
+  (<code>endpoints</code> = endpoints with that effective value; <code>connections</code> = connections of flows touching it, sorted by name.) Invalid <code>group_by</code> / modes return 422.</p>
+<h3 id="border-crossings">Border crossings<a class="headerlink" href="#border-crossings" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>GET /api/v1/crossings?type=zone|environment|any&amp;action=allow|deny|unknown|all&amp;source=&amp;limit=200</code> (defaults <code>any</code>, <code>allow</code>)
+  Traffic between different zones / environments, aggregated per (src, dst) pair, computed per flow on the endpoints' <strong>effective</strong> values (flows with an unknown side are counted in <code>unknown_connections</code>, never as crossings):
+  <div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"any"</span><span class="p">,</span><span class="w"> </span><span class="nt">"action"</span><span class="p">:</span><span class="w"> </span><span class="s2">"allow"</span><span class="p">,</span><span class="w"> </span><span class="nt">"total_connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">24</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"crossing_connections"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"zone"</span><span class="p">:</span><span class="w"> </span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="nt">"environment"</span><span class="p">:</span><span class="w"> </span><span class="mi">3</span><span class="p">},</span><span class="w"> </span><span class="nt">"unknown_connections"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"zone"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="nt">"environment"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">},</span>
+<span class="w"> </span><span class="nt">"rows"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"zone"</span><span class="p">,</span><span class="w"> </span><span class="nt">"src"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dmz"</span><span class="p">,</span><span class="w"> </span><span class="nt">"dst"</span><span class="p">:</span><span class="w"> </span><span class="s2">"app"</span><span class="p">,</span><span class="w"> </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="nt">"bytes"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"flow_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+<span class="w">           </span><span class="nt">"services"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"protocol"</span><span class="p">:</span><span class="w"> </span><span class="s2">"tcp"</span><span class="p">,</span><span class="w"> </span><span class="nt">"port"</span><span class="p">:</span><span class="w"> </span><span class="mi">8080</span><span class="p">,</span><span class="w"> </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">10</span><span class="p">}],</span>
+<span class="w">           </span><span class="nt">"applications"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"web-&gt;api"</span><span class="p">],</span><span class="w"> </span><span class="nt">"application_pairs"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">}]}</span>
+</code></pre></div>
+  <code>rows</code> sorted by connections; <code>services</code> / <code>applications</code> = top 5 (<code>applications</code> are <code>src-&gt;dst</code> app names, hostname or IP for unmapped endpoints).</li>
+</ul>
+<h3 id="segmentation-policies">Segmentation policies<a class="headerlink" href="#segmentation-policies" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>GET|POST /api/v1/policies</code>, <code>GET|PATCH|DELETE /api/v1/policies/{id}</code>; Policy = <code>{id, name, kind, params, enabled, description}</code>. Kinds and params are documented on <code>models.SegmentationPolicy</code>. POST validates <code>kind</code> and <code>params</code>.
+  Kinds: <code>zone_isolation {"zones": [...]}</code> ([] = all), <code>separate</code>/<code>together {"applications": [a, b, ...]}</code>, <code>max_hosts {"max_hosts": n}</code>, <code>deny_flow {"src_zone", "dst_zone"}</code>, <code>isolate_application {"application"}</code>, <code>environment_isolation {"environments": [...]}</code> ([] = all).
+  <code>environment_isolation</code>: subnets never mix environments — nodes of each listed environment only share subnets with the same environment (nodes with other/unknown environments stay together, apart from every isolated one). The optimizer partition key becomes (environment-if-isolated, zone-if-isolated) and subnet names get the environment as prefix, e.g. <code>prod-dmz-web</code>. Graph nodes provide the (effective) environment.</li>
+</ul>
+<h3 id="recommendations-subnet-optimizer-ai">Recommendations (subnet optimizer + AI)<a class="headerlink" href="#recommendations-subnet-optimizer-ai" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>POST /api/v1/recommendations</code> body:
+  <div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"proposal 1"</span><span class="p">,</span><span class="w"> </span><span class="nt">"base_cidr"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10.0.0.0/16"</span><span class="p">,</span><span class="w"> </span><span class="nt">"level"</span><span class="p">:</span><span class="w"> </span><span class="s2">"application"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"max_hosts_per_subnet"</span><span class="p">:</span><span class="w"> </span><span class="mi">250</span><span class="p">,</span><span class="w"> </span><span class="nt">"min_prefix"</span><span class="p">:</span><span class="w"> </span><span class="mi">28</span><span class="p">,</span><span class="w"> </span><span class="nt">"headroom"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.5</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"use_ai"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"include_deny"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="nt">"min_connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"ai_model"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">}</span>
+</code></pre></div>
+  <code>ai_model</code> (optional) overrides <code>LOHKAUS_AI_MODEL</code> for this run. The AI provider, base URL and API key are server-side configuration only.
+  -&gt; Recommendation (201) <code>{id, name, status, params, result, error, created_at, approved_by, approved_at}</code> (approval: see <a href="#recommendation-approval">Recommendation approval</a>). Result:
+  <div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"subnets"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dmz-web"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cidr"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10.0.0.0/26"</span><span class="p">,</span><span class="w"> </span><span class="nt">"zone"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dmz"</span><span class="p">,</span><span class="w"> </span><span class="nt">"environment"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prod"</span><span class="p">,</span><span class="w"> </span><span class="nt">"applications"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"web"</span><span class="p">],</span>
+<span class="w">               </span><span class="nt">"endpoints"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"10.1.2.3"</span><span class="p">],</span><span class="w"> </span><span class="nt">"endpoint_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="nt">"rationale"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">}],</span>
+<span class="w">  </span><span class="nt">"assignments"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"web"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dmz-web"</span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"metrics"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"total_connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"intra_subnet_connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"inter_subnet_connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+<span class="w">              </span><span class="nt">"crossing_ratio"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="nt">"baseline"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"crossing_ratio"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span><span class="w"> </span><span class="nt">"subnet_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">}</span><span class="w"> </span><span class="p">,</span>
+<span class="w">              </span><span class="nt">"subnet_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"firewall_rule_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"violations"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"policy"</span><span class="p">:</span><span class="w"> </span><span class="s2">"name"</span><span class="p">,</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"deny_flow"</span><span class="p">,</span><span class="w"> </span><span class="nt">"detail"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">}],</span>
+<span class="w">  </span><span class="nt">"firewall_rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dmz-web_to_app-db_tcp_5432"</span><span class="p">,</span><span class="w"> </span><span class="nt">"src_subnet"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dmz-web"</span><span class="p">,</span><span class="w"> </span><span class="nt">"src_cidr"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10.0.0.0/26"</span><span class="p">,</span>
+<span class="w">                      </span><span class="nt">"dst_subnet"</span><span class="p">:</span><span class="w"> </span><span class="s2">"app-db"</span><span class="p">,</span><span class="w"> </span><span class="nt">"dst_cidr"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10.0.1.0/27"</span><span class="p">,</span><span class="w"> </span><span class="nt">"protocol"</span><span class="p">:</span><span class="w"> </span><span class="s2">"tcp"</span><span class="p">,</span><span class="w"> </span><span class="nt">"port"</span><span class="p">:</span><span class="w"> </span><span class="mi">5432</span><span class="p">,</span>
+<span class="w">                      </span><span class="nt">"action"</span><span class="p">:</span><span class="w"> </span><span class="s2">"allow"</span><span class="p">,</span><span class="w"> </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span><span class="p">,</span><span class="w"> </span><span class="nt">"applications"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"web-&gt;db"</span><span class="p">],</span><span class="w"> </span><span class="nt">"comment"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">}],</span>
+<span class="w">  </span><span class="nt">"ai"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"used"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"anthropic"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"claude-opus-5-5"</span><span class="p">,</span><span class="w"> </span><span class="nt">"summary"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"changes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"..."</span><span class="p">],</span><span class="w"> </span><span class="nt">"error"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div>
+  <code>ai.provider</code> is <code>anthropic</code> or <code>openai</code> (OpenAI-compatible endpoint); <code>provider</code>/<code>model</code> are null when AI was not requested or is disabled. When <code>used</code> is false, <code>error</code> says why (missing credentials or model, unreachable endpoint, unparseable answer, ...) and the deterministic result is returned. For <code>openai</code>, <code>changes</code> may start with notes such as <code>endpoint does not support response_format 'schema'; fell back to 'json_object'</code>.
+  Subnet <code>environment</code> = dominant environment of its members (null if unknown); <code>environments</code> is added when a subnet holds several. <code>notes</code> may report applications whose endpoints span isolated environments (use <code>level=endpoint</code> to separate them).</li>
+<li><code>GET /api/v1/recommendations</code> (list, without full result: <code>{id, name, status, created_at, metrics}</code>), <code>GET /api/v1/recommendations/{id}</code>, <code>DELETE /api/v1/recommendations/{id}</code></li>
+<li><code>GET /api/v1/recommendations/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|aerleon[&amp;aerleon_targets=cisco,juniper]</code> -&gt; rules in that syntax (text/plain except json/csv). <code>aerleon</code> returns a zip with an <a href="../INTEGRATIONS/#aerleon-policy-export">Aerleon</a> policy (<code>policies/</code>, <code>def/</code>) for <code>aclgen</code>; <code>aerleon_targets</code> picks the header targets (default <code>cisco,juniper,arista</code>, unknown targets -&gt; 422).</li>
+</ul>
+<h3 id="migration-plan">Migration plan<a class="headerlink" href="#migration-plan" title="Permanent link">&para;</a></h3>
+<p>Phased plan from the current addresses to a recommendation's subnets. It is stored in the recommendation's <code>result.migration_plan</code>, and generating a new plan replaces it. The planner rebuilds the flow graph with the recommendation's parameters and uses the currently enabled policies.
+- <code>POST /api/v1/recommendations/{id}/migration-plan</code> (201; 404 unknown recommendation, 409 recommendation not completed) body (all optional):
+  <div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"max_apps_per_wave"</span><span class="p">:</span><span class="w"> </span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="nt">"max_endpoints_per_wave"</span><span class="p">:</span><span class="w"> </span><span class="mi">50</span><span class="p">,</span><span class="w"> </span><span class="nt">"strategy"</span><span class="p">:</span><span class="w"> </span><span class="s2">"risk"</span><span class="p">,</span><span class="w"> </span><span class="nt">"infrastructure_last"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"risk_window"</span><span class="p">:</span><span class="w"> </span><span class="mi">10</span><span class="p">,</span><span class="w"> </span><span class="nt">"order"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"app moved first"</span><span class="p">],</span><span class="w"> </span><span class="nt">"exclude"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"app that stays"</span><span class="p">],</span><span class="w"> </span><span class="nt">"use_ai"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="nt">"ai_model"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">}</span>
+</code></pre></div>
+  Response (shortened):
+  <div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"recommendation_id"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"generated_at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"options"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="err">...</span><span class="p">},</span><span class="w"> </span><span class="nt">"assumptions"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"..."</span><span class="p">],</span>
+<span class="w"> </span><span class="nt">"units"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"web"</span><span class="p">,</span><span class="w"> </span><span class="nt">"label"</span><span class="p">:</span><span class="w"> </span><span class="s2">"web"</span><span class="p">,</span><span class="w"> </span><span class="nt">"applications"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"web"</span><span class="p">],</span><span class="w"> </span><span class="nt">"endpoints"</span><span class="p">:</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="nt">"zone"</span><span class="p">:</span><span class="w"> </span><span class="s2">"web"</span><span class="p">,</span><span class="w"> </span><span class="nt">"criticality"</span><span class="p">:</span><span class="w"> </span><span class="s2">"high"</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"infrastructure"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="nt">"risk"</span><span class="p">:</span><span class="w"> </span><span class="mf">41.2</span><span class="p">,</span><span class="w"> </span><span class="nt">"risk_factors"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="err">...</span><span class="p">},</span><span class="w"> </span><span class="nt">"old_subnets"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"10.10.0.0/23"</span><span class="p">],</span>
+<span class="w">            </span><span class="nt">"target_subnets"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"prod-web"</span><span class="p">],</span><span class="w"> </span><span class="nt">"wave"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"moves"</span><span class="p">}],</span>
+<span class="w"> </span><span class="nt">"waves"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"index"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prepare"</span><span class="p">,</span><span class="w"> </span><span class="nt">"subnets_created"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">...</span><span class="p">],</span><span class="w"> </span><span class="nt">"target_rules_activated"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">]},</span>
+<span class="w">           </span><span class="p">{</span><span class="nt">"index"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"move"</span><span class="p">,</span><span class="w"> </span><span class="nt">"units"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"reporting"</span><span class="p">],</span><span class="w"> </span><span class="nt">"applications"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"reporting"</span><span class="p">],</span><span class="w"> </span><span class="nt">"endpoint_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"moves"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"unit"</span><span class="p">:</span><span class="w"> </span><span class="s2">"reporting"</span><span class="p">,</span><span class="w"> </span><span class="nt">"application"</span><span class="p">:</span><span class="w"> </span><span class="s2">"reporting"</span><span class="p">,</span><span class="w"> </span><span class="nt">"ip"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10.20.0.5"</span><span class="p">,</span><span class="w"> </span><span class="nt">"hostname"</span><span class="p">:</span><span class="w"> </span><span class="s2">"rep-01"</span><span class="p">,</span>
+<span class="w">                       </span><span class="nt">"old_subnet"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10.20.0.0/24"</span><span class="p">,</span><span class="w"> </span><span class="nt">"new_subnet"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prod-app"</span><span class="p">,</span><span class="w"> </span><span class="nt">"new_cidr"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10.0.1.0/27"</span><span class="p">,</span><span class="w"> </span><span class="nt">"suggested_ip"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10.0.1.4"</span><span class="p">}],</span>
+<span class="w">            </span><span class="nt">"subnets_opened"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"prod-app"</span><span class="p">],</span><span class="w"> </span><span class="nt">"target_rules_effective"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mi">7</span><span class="p">],</span><span class="w"> </span><span class="nt">"temp_rules_added"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"T1"</span><span class="p">],</span><span class="w"> </span><span class="nt">"temp_rules_removed"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
+<span class="w">            </span><span class="nt">"pre_checks"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"..."</span><span class="p">],</span><span class="w"> </span><span class="nt">"rollback"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"..."</span><span class="p">],</span><span class="w"> </span><span class="nt">"blast_radius"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"peers"</span><span class="p">:</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">120</span><span class="p">},</span><span class="w"> </span><span class="nt">"risk"</span><span class="p">:</span><span class="w"> </span><span class="mf">30.5</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"validation"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"ok"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"flows_checked"</span><span class="p">:</span><span class="w"> </span><span class="mi">211</span><span class="p">,</span><span class="w"> </span><span class="nt">"violations"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"active_temp_rules"</span><span class="p">:</span><span class="w"> </span><span class="mi">4</span><span class="p">}},</span>
+<span class="w">           </span><span class="p">{</span><span class="nt">"index"</span><span class="p">:</span><span class="w"> </span><span class="mi">7</span><span class="p">,</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cleanup"</span><span class="p">,</span><span class="w"> </span><span class="nt">"legacy_rules"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"decommission"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"10.20.0.0/24"</span><span class="p">],</span><span class="w"> </span><span class="nt">"temp_rules_removed"</span><span class="p">:</span><span class="w"> </span><span class="p">[]}],</span>
+<span class="w"> </span><span class="nt">"temp_rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"T1"</span><span class="p">,</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"temporary"</span><span class="p">,</span><span class="w"> </span><span class="nt">"src_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prod-app"</span><span class="p">,</span><span class="w"> </span><span class="nt">"src"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"10.0.1.0/27"</span><span class="p">],</span><span class="w"> </span><span class="nt">"dst_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"orders-db (old)"</span><span class="p">,</span>
+<span class="w">                 </span><span class="nt">"dst"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"10.10.4.12"</span><span class="p">,</span><span class="w"> </span><span class="s2">"10.10.4.13"</span><span class="p">],</span><span class="w"> </span><span class="nt">"protocol"</span><span class="p">:</span><span class="w"> </span><span class="s2">"tcp"</span><span class="p">,</span><span class="w"> </span><span class="nt">"port"</span><span class="p">:</span><span class="w"> </span><span class="mi">5432</span><span class="p">,</span><span class="w"> </span><span class="nt">"port_end"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">32</span><span class="p">,</span>
+<span class="w">                 </span><span class="nt">"applications"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"reporting-&gt;orders-db"</span><span class="p">],</span><span class="w"> </span><span class="nt">"added_in_wave"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"removed_in_wave"</span><span class="p">:</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">}],</span>
+<span class="w"> </span><span class="nt">"target_rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"src_subnet"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"src_cidr"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"activated_in_wave"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">}],</span>
+<span class="w"> </span><span class="nt">"excluded"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span><span class="w"> </span><span class="nt">"unplaced"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span><span class="w"> </span><span class="nt">"decommission"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"10.20.0.0/24"</span><span class="p">],</span><span class="w"> </span><span class="nt">"blocked_flows"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span><span class="w"> </span><span class="nt">"warnings"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"..."</span><span class="p">],</span>
+<span class="w"> </span><span class="nt">"totals"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"waves"</span><span class="p">:</span><span class="w"> </span><span class="mi">6</span><span class="p">,</span><span class="w"> </span><span class="nt">"units"</span><span class="p">:</span><span class="w"> </span><span class="mi">29</span><span class="p">,</span><span class="w"> </span><span class="nt">"endpoints"</span><span class="p">:</span><span class="w"> </span><span class="mi">99</span><span class="p">,</span><span class="w"> </span><span class="nt">"temp_rules"</span><span class="p">:</span><span class="w"> </span><span class="mi">85</span><span class="p">,</span><span class="w"> </span><span class="nt">"temp_rules_peak"</span><span class="p">:</span><span class="w"> </span><span class="mi">62</span><span class="p">,</span><span class="w"> </span><span class="nt">"supplementary_rules"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"retained_rules"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"target_rules"</span><span class="p">:</span><span class="w"> </span><span class="mi">77</span><span class="p">,</span><span class="w"> </span><span class="nt">"blocked_flows"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"flows"</span><span class="p">:</span><span class="w"> </span><span class="mi">279</span><span class="p">},</span>
+<span class="w"> </span><span class="nt">"validation"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"ok"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"states_checked"</span><span class="p">:</span><span class="w"> </span><span class="mi">8</span><span class="p">,</span><span class="w"> </span><span class="nt">"flow_checks"</span><span class="p">:</span><span class="w"> </span><span class="mi">1200</span><span class="p">,</span><span class="w"> </span><span class="nt">"errors"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span><span class="w"> </span><span class="nt">"error_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"blocked_by_design"</span><span class="p">:</span><span class="w"> </span><span class="p">[]},</span>
+<span class="w"> </span><span class="nt">"ai"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"used"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="nt">"accepted"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"summary"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span><span class="w"> </span><span class="nt">"reasons"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span><span class="w"> </span><span class="nt">"changes"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
+<span class="w">        </span><span class="nt">"error"</span><span class="p">:</span><span class="w"> </span><span class="s2">"AI review not requested (use_ai=false)"</span><span class="p">}}</span>
+</code></pre></div>
+  Semantics:
+  * <strong>Units of movement.</strong> Applications move as units, and the apps of a <code>together</code> policy move as one unit. Unmapped endpoints move individually. At <code>level=endpoint</code>, all endpoints of an application form one unit.
+  * <strong>Risk.</strong> Higher risk moves later. Risk adds up criticality (from the inventory), zone (pci &gt; data &gt; dmz &gt; mgmt), endpoint count, traffic volume, distinct peers, a shared-infrastructure role and external exposure.
+  * <strong>Packing.</strong> Each wave starts with the lowest-risk remaining unit. Units coupled to the wave by traffic or a shared target subnet are pulled in if their risk is within <code>risk_window</code>. Then the wave is filled in risk order, up to the per-wave limits. A single unit that is bigger than a limit gets a wave of its own. Units listed in <code>order</code> start the first waves.
+  * <strong>Shared infrastructure</strong> (DNS, NTP, LDAP, syslog, monitoring and similar) is detected by name, by inbound traffic on infrastructure ports, or by many internal inbound peers. With <code>infrastructure_last</code>, it moves in dedicated final waves.
+  * <strong>Rule states.</strong> State <em>k</em> is the network after wave <em>k</em>. Flows between two unmoved nodes (old ↔ old, old ↔ external) are permitted by the existing legacy rules, which are assumed to stay until the cleanup wave. All other flows need one of:
+    * a target rule (all target rules are installed in wave 0),
+    * a temporary rule (new subnet CIDR ↔ old IPs of the peer, per protocol and port),
+    * both ends in the same new subnet.
+  * <strong>Temporary rules.</strong> Each one is removed in the wave where its peer moves. A rule involving an <code>exclude</code>d app becomes <code>retained</code> and stays after cleanup. If the recommendation's rules miss a new ↔ new flow (for example, the data changed since the recommendation), it gets a permanent <code>supplementary</code> rule and a warning.
+  * <strong><code>deny_flow</code>.</strong> Flows matching a <code>deny_flow</code> policy never get a temporary rule. They are listed in <code>blocked_flows</code>, with the wave from which they are blocked, as in the target design.
+  * <strong>Validation.</strong> Units of one wave are cut over in the same change window. <code>validation</code> re-derives every state from the plan and checks each observed flow against the rules active in that state.
+  * <strong>AI review (<code>use_ai</code>).</strong> Uses the configured provider (<code>anthropic</code> or <code>openai</code>-compatible), and the same fallbacks as recommendations. The AI may only reorder and regroup units across waves. Its order is applied only if:
+    * every movable unit appears exactly once,
+    * the per-wave limits and <code>infrastructure_last</code> are respected,
+    * the validator passes,
+    * temporary rules grow by no more than 10%.</p>
+<div class="highlight"><pre><span></span><code>Otherwise the deterministic plan is kept and `ai.changes` says why. AI never fails the plan.
+</code></pre></div>
+<ul>
+<li><code>GET /api/v1/recommendations/{id}/migration-plan</code>: the stored plan (404 if none yet).</li>
+<li><code>GET /api/v1/recommendations/{id}/migration-plan.md</code>: Markdown export with an overview, assumptions, warnings, the wave table, and per-wave subnets, moves, temporary rules, pre-checks and rollback (<code>text/markdown</code>, attachment).</li>
+<li><code>GET /api/v1/recommendations/{id}/migration-plan.csv</code>: one row per action, columns <code>wave,wave_kind,action,object,details</code>. Actions are <code>create-subnet</code>, <code>activate-target-rule</code>, <code>add-temp-rule</code>, <code>add-supplementary-rule</code>, <code>move</code>, <code>remove-temp-rule</code> and <code>cleanup</code>.</li>
+</ul>
+<h3 id="subnet-plans-user-driven-re-subnetting">Subnet plans (user-driven re-subnetting)<a class="headerlink" href="#subnet-plans-user-driven-re-subnetting" title="Permanent link">&para;</a></h3>
+<p>A plan is a subnet layout you design yourself. It is compared with the current subnets and, optionally, a recommendation on the same <strong>endpoint-level</strong> flow graph (allowed flows), so the numbers are directly comparable. UI: "Re-subnet".</p>
+<p>Plan fields: <code>{"name", "description", "base_cidr", "recommendation_id", "seed", "subnets": [{"name", "cidr" | null, "zone", "environment", "description"}], "assignments": {"app:&lt;application&gt;" | "ip:&lt;address&gt;": "&lt;subnet name&gt;"}}</code>.
+* An <code>ip:</code> assignment (a single server) wins over the <code>app:</code> assignment of the endpoint's application; the application's other servers follow the <code>app:</code> assignment. A plan subnet whose CIDR equals a current subnet is that subnet renamed: endpoints that stay put are counted in it, and <code>endpoints_moved</code> compares networks, not names. Endpoints without an assignment <strong>keep their current subnet</strong> (named by its CIDR), so a plan can be a few moves on top of today's addressing or a full new design.
+* Subnets without <code>cidr</code> get the smallest aligned block for <code>ceil(endpoints * 1.5) + 5</code> addresses (never smaller than /28) from <code>base_cidr</code> that overlaps neither another plan subnet nor any current subnet.
+* Errors (422): duplicate or blank subnet names, invalid CIDR, assignments to undefined subnets, keys not starting with <code>app:</code> / <code>ip:</code>.</p>
+<p>Endpoints:
+- <code>GET /api/v1/plans</code> -&gt; <code>[{"id", "name", "recommendation_id", "seed", "subnet_count", "assignment_count", "created_by", "updated_at"}]</code>
+- <code>POST /api/v1/plans</code> <code>{"name", "seed": "current" | "recommendation" | "empty", "recommendation_id", "base_cidr"?}</code> -&gt; 201 plan. <code>current</code> lists today's subnets and assigns nothing; <code>recommendation</code> copies the recommendation's subnets / CIDRs and assigns every application to its proposed subnet (per endpoint for applications the optimizer split); <code>subnets</code> / <code>assignments</code> in the body override the seed.
+- <code>GET /api/v1/plans/{id}</code>, <code>PUT /api/v1/plans/{id}</code> (any subset of the plan fields), <code>DELETE /api/v1/plans/{id}</code> (admin)
+- <code>GET /api/v1/plans/{id}/compare[?recommendation_id=]</code> (defaults to the plan's <code>recommendation_id</code>)
+- <code>POST /api/v1/plans/compare</code> <code>{"plan": {...plan fields}, "recommendation_id"}</code> - same result for an unsaved plan (live preview; viewer role, not audited)
+- <code>GET /api/v1/plans/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|aerleon[&amp;aerleon_targets=]</code> - allow rules the plan needs (deny_flow traffic gets none) + default deny</p>
+<p>Compare result:
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"layouts"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"current"</span><span class="p">:</span><span class="w"> </span><span class="err">L</span><span class="p">,</span><span class="w"> </span><span class="nt">"recommendation"</span><span class="p">:</span><span class="w"> </span><span class="err">L</span><span class="w"> </span><span class="err">|</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"plan"</span><span class="p">:</span><span class="w"> </span><span class="err">L</span><span class="p">},</span>
+<span class="w"> </span><span class="nt">"recommendation"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="s2">"id"</span><span class="p">,</span><span class="w"> </span><span class="s2">"name"</span><span class="p">}</span><span class="w"> </span><span class="err">|</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"endpoint_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">60</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"nodes"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"app:orders"</span><span class="p">,</span><span class="w"> </span><span class="s2">"label"</span><span class="p">,</span><span class="w"> </span><span class="s2">"application"</span><span class="p">,</span><span class="w"> </span><span class="s2">"zone"</span><span class="p">,</span><span class="w"> </span><span class="s2">"environment"</span><span class="p">,</span><span class="w"> </span><span class="s2">"endpoint_count"</span><span class="p">,</span><span class="w"> </span><span class="s2">"connections"</span><span class="p">,</span><span class="w"> </span><span class="s2">"ips"</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"assigned"</span><span class="p">:</span><span class="w"> </span><span class="s2">"subnet"</span><span class="w"> </span><span class="err">|</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"overrides"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"10.2.0.5"</span><span class="p">:</span><span class="w"> </span><span class="s2">"subnet"</span><span class="p">},</span>
+<span class="w">            </span><span class="nt">"endpoints"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="s2">"ip"</span><span class="p">,</span><span class="w"> </span><span class="nt">"key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ip:10.2.0.5"</span><span class="p">,</span><span class="w"> </span><span class="s2">"label"</span><span class="p">,</span><span class="w"> </span><span class="s2">"server_type"</span><span class="p">,</span><span class="w"> </span><span class="s2">"zone"</span><span class="p">,</span><span class="w"> </span><span class="s2">"environment"</span><span class="p">,</span><span class="w"> </span><span class="s2">"assigned"</span><span class="p">,</span><span class="w"> </span><span class="s2">"current"</span><span class="p">,</span><span class="w"> </span><span class="s2">"recommendation"</span><span class="p">,</span><span class="w"> </span><span class="s2">"plan"</span><span class="p">}],</span>
+<span class="w">            </span><span class="nt">"current"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="s2">"subnet"</span><span class="p">,</span><span class="w"> </span><span class="s2">"endpoints"</span><span class="p">}],</span><span class="w"> </span><span class="nt">"recommendation"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">...</span><span class="p">]</span><span class="w"> </span><span class="err">|</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"plan"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">...</span><span class="p">]}],</span>
+<span class="w"> </span><span class="nt">"pairs"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="s2">"source"</span><span class="p">,</span><span class="w"> </span><span class="s2">"target"</span><span class="p">,</span><span class="w"> </span><span class="s2">"source_key"</span><span class="p">,</span><span class="w"> </span><span class="s2">"target_key"</span><span class="p">,</span><span class="w"> </span><span class="s2">"connections"</span><span class="p">,</span><span class="w"> </span><span class="nt">"services"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"tcp/5432"</span><span class="p">],</span>
+<span class="w">            </span><span class="nt">"current"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"crossing"</span><span class="p">:</span><span class="w"> </span><span class="mi">1200</span><span class="p">,</span><span class="w"> </span><span class="nt">"subnets"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"10.2.0.0/24 → 10.2.1.0/24"</span><span class="p">]},</span><span class="w"> </span><span class="nt">"recommendation"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="err">...</span><span class="p">}</span><span class="w"> </span><span class="err">|</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"plan"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="err">...</span><span class="p">}}],</span>
+<span class="w"> </span><span class="nt">"pair_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">36</span><span class="p">,</span><span class="w"> </span><span class="nt">"notes"</span><span class="p">:</span><span class="w"> </span><span class="p">[]}</span>
+</code></pre></div>
+Each layout <code>L</code>: <code>metrics</code> (<code>total_connections</code>, <code>intra_subnet_connections</code>, <code>inter_subnet_connections</code>, <code>crossing_ratio</code>, <code>external_connections</code>, <code>subnet_count</code>, <code>host_subnets</code> (endpoints without a subnet, counted as /32), <code>firewall_rule_count</code>, <code>subnet_pairs</code>, <code>violation_count</code>, <code>endpoints_moved</code> vs current), <code>subnets</code> (<code>name</code>, <code>cidr</code>, <code>kind</code>: current | proposed | planned | host, <code>zone</code>, <code>environment</code>, <code>applications</code>, <code>endpoint_count</code>, <code>intra_connections</code>, <code>boundary_connections</code>, <code>auto_cidr</code>), <code>links</code> (subnet-to-subnet traffic incl. <code>external</code>: <code>source</code>, <code>target</code>, <code>connections</code>, <code>services</code>, <code>applications</code>), <code>violations</code> (mixed isolated segments, <code>separate</code>, <code>isolate_application</code>, <code>together</code>, <code>max_hosts</code> policies) and <code>warnings</code> (CIDR overlaps of planned subnets, too-small CIDRs, endpoints the recommendation doesn't cover). <code>firewall_rules</code> is included for <code>plan</code> only. <code>pairs</code> (application pairs that cross a subnet in at least one layout) is capped at 500, busiest first.</p>
+<h3 id="rule-analysis-existing-rulesets">Rule analysis (existing rulesets)<a class="headerlink" href="#rule-analysis-existing-rulesets" title="Permanent link">&para;</a></h3>
+<p>Import the firewall policy that runs today and compare it with the observed flows (code: <code>lohkaus/analysis/rulesets/</code>, <code>lohkaus/analysis/rule_analysis.py</code>).</p>
+<ul>
+<li><code>POST /api/v1/rulesets/import?name=&amp;vendor=auto&amp;device=&amp;source=</code> -&gt; 201 ruleset incl. <code>rules</code> and <code>warnings</code>. Body: multipart field <code>file</code> (form fields <code>name</code>, <code>vendor</code>, <code>device</code>, <code>source</code> also accepted) or the raw config text. Max 20 MB (413). 422 when the format can't be detected / parsed or no rules are found.</li>
+<li><code>vendor</code>: <code>auto</code> (default) | <code>paloalto</code> (set commands or XML export: address, address-group static, service, service-group, <code>rulebase</code>/<code>pre-rulebase</code>/<code>post-rulebase security rules</code>) | <code>fortigate</code> (<code>config firewall address/addrgrp/service custom/service group/policy</code>, predefined services such as HTTP, HTTPS, SSH, DNS, ALL built in) | <code>asa</code> (object / object-group network+service+protocol, <code>access-list ... extended</code>, <code>inactive</code>, remarks, <code>access-group</code> interface = zone) | <code>iptables</code> (<code>iptables-save</code> filter table or <code>iptables -A</code> scripts; chain policies in <code>meta.policies</code>) | <code>nftables</code> (<code>nft list ruleset</code>, named sets) | <code>mellanox</code> (NVIDIA Onyx <code>ipv4 access-list</code> rules with <code>seq-number</code>, <code>mask</code> / CIDR, <code>dest-port-eq</code> / <code>dest-port-range</code>, bound with <code>interface ... ipv4 port access-group</code> = zone; Cumulus Linux NVUE <code>nv set acl ...</code> commands or <code>nv config show -o json</code>; Cumulus <code>cl-acltool</code> policy files with <code>[iptables]</code> sections) | <code>nsx</code> (VMware NSX-T 3.x / NSX 4.x Policy API JSON: hierarchical <code>GET /policy/api/v1/infra?filter=Type-Domain\|Group\|Service\|SecurityPolicy\|Rule</code>, or concatenated groups / services / security-policy responses; IP-based groups and nested groups are resolved, tag-based membership is unresolved; DFW rules are ordered by category, then policy and rule sequence number; the numeric <code>rule_id</code> matches <code>dfwpktlogs</code>) | <code>azure</code> (Azure Firewall Policy rule collection groups and classic rule collections as JSON from an ARM export, REST or <code>az network firewall policy rule-collection-group list</code>; IP groups in the same input are resolved, FQDNs / FQDN tags / service tags are unresolved; order is DNAT, network, application rules, then parent before child policy, group and collection priority; DNAT rules are evaluated as allow rules to the translated address).
+  Aliases: <code>onyx</code>, <code>cumulus</code>, <code>nvue</code> -&gt; <code>mellanox</code>; <code>nsx-t</code>, <code>dfw</code> -&gt; <code>nsx</code>; <code>azure-firewall</code>, <code>azfw</code> -&gt; <code>azure</code>.</li>
+<li>Unparseable lines and unresolved objects (FQDN objects, ipsets, dynamic groups...) become <code>warnings</code>; unresolved names make that side of the rule match any address and are flagged. conntrack state, loopback, LOG and jump rules are kept with <code>action: "other"</code> and not evaluated.</li>
+<li>Normalised rule: <code>{"name", "position", "group" (rulebase / ACL / chain), "action" (allow|deny|other), "enabled", "src"/"dst" (CIDRs or ["any"]), "src_names"/"dst_names", "src_unresolved"/"dst_unresolved", "src_negate"/"dst_negate", "src_zones"/"dst_zones", "services": [{"protocol", "port_from", "port_to"}], "service_labels", "service_names", "applications", "application_default", "rule_id", "device", "line", "raw", "comment"}</code>.</li>
+<li><code>GET /api/v1/rulesets</code> -&gt; list (without rules) with <code>latest_analysis: {id, created_at, summary}</code>; <code>GET /api/v1/rulesets/{id}</code> -&gt; incl. <code>rules</code>, <code>warnings</code>; <code>DELETE /api/v1/rulesets/{id}</code> -&gt; 204 (also deletes analyses).</li>
+<li><code>POST /api/v1/rulesets/{id}/analyze?window_days=&amp;since=&amp;until=&amp;source=&amp;device=&amp;broad_port_threshold=100&amp;aggregate_prefix=24</code> -&gt; stores and returns the analysis.</li>
+<li>Window: <code>since</code>/<code>until</code> (ISO-8601) or <code>window_days</code> ending at the newest observed flow; default all data. Flows count when their first/last-seen interval overlaps the window.</li>
+<li>Flows: <code>source</code> (default: the ruleset's source) and <code>device</code> (default: the ruleset's device if flows carry that <code>Flow.device</code>; <code>*</code> = all devices).</li>
+<li>Evaluation: first match per rule group in group order, disabled rules skipped. Zones are compared only when both the flow and the rule have them and the rule's zone/interface name occurs in the flow data (otherwise listed in <code>zones_ignored</code>); PAN-OS applications are compared with <code>application_hint</code> the same way. A flow whose <code>rule</code> field names a rule of the ruleset is attributed to that rule; disagreements with first-match are <code>mismatches</code>.</li>
+<li>Result: <code>summary</code> (<code>rules, enabled, disabled, not_evaluated, evaluated, used, unused, broad, broad_high, shadowed, redundant, conflicting, overlaps, deny_groups, possible_breakage, allowed_not_permitted, mismatches, flows, connections, allowed_connections, denied_connections, covered_connections, coverage</code> = covered / allowed connections, <code>first_seen, last_seen</code>), <code>window</code>, <code>params</code>, <code>ruleset</code>, and<ul>
+<li><code>rules[]</code>: rule + <code>hits {connections, flows, bytes, allowed_connections, denied_connections, unique_sources, unique_destinations, unique_services, by_logged_name, by_first_match, evaluated_connections, evaluated_flows, first_seen, last_seen, last_seen_any}</code> + <code>flags</code> (unused, broad, shadowed, conflicting, disabled, unresolved, zones-ignored);</li>
+<li><code>unused[]</code>: enabled rules without hits in the window (neither attributed nor first-match), with <code>last_seen</code> from older traffic;</li>
+<li><code>broad[]</code>: allow rules with <code>reasons</code> (any source / any destination / any service / large port range &gt; threshold / all ports / wide destination /16+), <code>severity</code> (high: any service, large range or any-to-any; medium: unzoned any or wide destination; low: any address inside a zone pair), <code>observed {services, sources, destinations}</code> (top 25 with app names and connections) and <code>suggestion {src, dst, services, text, note}</code> — observed sources aggregated to /<code>aggregate_prefix</code>, destination hosts, observed services; many public peers keep <code>any</code>;</li>
+<li><code>shadowed[]</code>: rules fully covered by one earlier rule of the same group (<code>kind</code> redundant = same action, conflicting = different action, <code>shadowed_by</code>); <code>overlaps[]</code>: partial overlaps with a different action (info);</li>
+<li><code>deny_flows[]</code>: denied flows grouped by source / destination label (application, else zone or external) + service, <code>category</code> (<code>explicit_deny</code>, <code>implicit_deny</code> = no rule, <code>permitted_by_rule</code> = the ruleset would allow it), <code>likelihood</code> of breakage (high: internal app-to-app hitting no rule or a cleanup rule; medium: a specific deny rule or mismatch; low: from outside), sample IPs; <code>allowed_not_permitted[]</code>: allowed flows the ruleset would not permit (<code>denied_by_rule</code> / <code>no_matching_rule</code>);</li>
+<li><code>mismatches[]</code> (<code>logged_rule</code>, <code>evaluated_rule</code>, counts, examples), <code>unknown_logged_rules[]</code> (rule names in flows that are not in the ruleset), <code>zones_ignored[]</code>, <code>group_policies</code> (iptables / nftables chain policies).</li>
+</ul>
+</li>
+<li><code>GET /api/v1/rulesets/{id}/analysis</code> -&gt; latest stored result (404 before the first run). <code>GET /api/v1/rulesets/{id}/analysis.csv</code> -&gt; findings, columns <code>type,severity,rule_position,rule,detail,connections,suggestion</code> (types <code>unused</code>, <code>broad</code>, <code>shadowed-redundant|conflicting</code>, <code>overlap</code>, <code>deny-&lt;category&gt;</code>, <code>allowed-&lt;category&gt;</code>, <code>logged-rule-mismatch</code>).</li>
+</ul>
+<h3 id="load-balancers-reverse-proxies">Load balancers / reverse proxies<a class="headerlink" href="#load-balancers-reverse-proxies" title="Permanent link">&para;</a></h3>
+<p>Import load balancer configurations to see through them: clients talk to a VIP and backends see the load balancer's SNAT addresses, so both halves of every load-balanced connection otherwise look like traffic of the load balancer (code: <code>lohkaus/analysis/loadbalancers/</code>, <code>lohkaus/analysis/lb_analysis.py</code>).</p>
+<ul>
+<li><code>POST /api/v1/loadbalancers/import?name=&amp;vendor=auto&amp;device=</code> -&gt; 201 config incl. <code>config</code> (normalised) and <code>warnings</code>. Body: multipart field <code>file</code> (form fields <code>name</code>, <code>vendor</code>, <code>device</code> also accepted) or the raw config text. Max 20 MB (413). 422 when the format can't be detected / parsed or no virtual servers are found.</li>
+<li><code>vendor</code>: <code>auto</code> (default) | <code>netscaler</code> (Citrix NetScaler / ADC <code>ns.conf</code>: servers, services, service groups, LB vservers, content switching vservers / policies / actions with default-syntax rules such as <code>HTTP.REQ.HOSTNAME.EQ("shop.example.com")</code>, <code>HTTP.REQ.URL.PATH.STARTSWITH("/api")</code>, SNI, pattern sets, classic <code>-domain</code> / <code>-url</code>; SNIPs are the SNAT addresses, <code>-usip YES</code> keeps the client IP, <code>netProfile -srcIP</code>; <code>add dns addRec</code> and GSLB domains give name -&gt; address records) | <code>f5</code> (BIG-IP <code>bigip.conf</code> / <code>tmsh list</code>: nodes, pools, virtuals, virtual addresses, snatpools, self IPs for automap, LTM policies with <code>http-host</code> / <code>http-uri</code> / SNI conditions, iRules with <code>[HTTP::host]</code> / <code>[HTTP::uri]</code> comparisons and <code>switch</code> statements selecting a pool (heuristic); iControl REST JSON with <code>expandSubcollections=true</code>; AS3 declarations) | <code>avi</code> (VMware NSX Advanced Load Balancer configuration export or API JSON: virtual services, VS VIPs with <code>dns_info</code>, pools, pool groups, HTTP policy sets with host / path switching, SNI parent / child, <code>snat_ip</code>) | <code>azure</code> (ARM export or <code>az</code> CLI JSON: Load Balancer rules and inbound NAT rules with NIC-based pools, client IP kept; Application Gateway listeners with host names, Basic and path-based routing rules, backend pools with IPs / FQDNs / NICs, the gateway subnet as SNAT; Front Door Standard / Premium routes with endpoint and custom domain host names and origin groups; classic Front Door). Aliases: <code>citrix</code>, <code>adc</code> -&gt; <code>netscaler</code>; <code>bigip</code>, <code>as3</code> -&gt; <code>f5</code>; <code>nsx-alb</code>, <code>alb</code> -&gt; <code>avi</code>; <code>appgw</code>, <code>front-door</code> -&gt; <code>azure</code>.</li>
+<li>Normalised model: <code>virtual_servers[]</code> <code>{"name", "vip" (null = non-addressable / anycast), "ports" ([] = any), "protocol", "service_type", "kind" (lb|cs|gateway|frontdoor), "hostnames", "routes": [{"name", "hosts", "paths", "pool" | "vserver", "priority", "expression"}], "default_pool", "default_vserver", "snat", "snat_mode" (auto = device SNAT addresses | pool | none = client IP kept | unknown), "enabled", "group"}</code>, <code>pools</code> <code>{name: {"name", "members": [{"ip", "port" (null = frontend port), "name", "fqdn", "enabled"}], "monitor"}}</code>, <code>snat</code> (device-wide), <code>dns</code> <code>[{"fqdn", "ip", "origin"}]</code>. Host patterns: <code>name</code>, <code>*.domain</code>, <code>prefix*</code>, <code>*part*</code>; paths <code>"/api*"</code>.</li>
+<li><code>GET /api/v1/loadbalancers</code> -&gt; list (without <code>config</code>); <code>GET /api/v1/loadbalancers/{id}</code>; <code>DELETE /api/v1/loadbalancers/{id}</code> -&gt; 204.</li>
+<li><code>GET /api/v1/loadbalancers/{id}/analysis?action=allow|deny|unknown|all</code> -&gt; computed on request:</li>
+<li><code>frontends[]</code>: the virtual servers clients reach (VIP, or host names for Front Door) with <code>entries[]</code> - host / path conditions -&gt; <code>chain</code> of virtual servers -&gt; <code>pool</code> -&gt; <code>members</code> (with application) and the source towards the pool (<code>snat_mode</code>, <code>snat</code>) - plus <code>front</code> (client -&gt; VIP:port connections), <code>back</code> (SNAT -&gt; member:port; with SNAT unknown every flow to the members counts, <code>exact: false</code>), <code>clients</code>, <code>backend_apps</code>, <code>vip_app</code>, <code>status</code> (ok | unused = no client traffic | no-backend-traffic | no-backend | disabled), <code>members_idle</code> per entry;</li>
+<li><code>dns[]</code>: DNS name -&gt; address table, one row per name and entry: <code>fqdn</code>, <code>origin</code> (<code>route</code> = host condition, <code>listener</code> = listener / SNI / Front Door host name, <code>dns</code> = a DNS record in the config pointing at the VIP, <code>any</code> = no name known), <code>vip</code>, <code>ports</code>, <code>paths</code>, <code>frontend</code>, <code>chain</code>, <code>pool</code>, <code>members</code> (<code>ip:port</code>), <code>member_ips</code>, <code>member_fqdns</code>, <code>snat</code>, <code>enabled</code>. Names without a host condition on their VIP go to the frontend's default target; DNS records for addresses that are no VIP of the config are listed with <code>frontend: null</code>. <code>GET /api/v1/loadbalancers/dns</code> returns the rows of every config;</li>
+<li><code>e2e[]</code>: both legs joined - client (application, <code>external</code> or IP) -&gt; frontend -&gt; backend applications, with front and back connections;</li>
+<li><code>rules[]</code>: firewall rules for both legs - <code>front</code> (observed client addresses, or <code>any</code> when internet clients use it -&gt; VIP:ports) and <code>back</code> (SNAT addresses, the client addresses when the client IP is kept, else <code>any</code> -&gt; members:ports), <code>observed</code> and <code>connections</code>;</li>
+<li><code>unmatched[]</code>: traffic to VIP addresses on ports no virtual server listens on; <code>suggestions[]</code>: VIPs that serve one application (<code>suggested_app</code>), shared VIPs and SNAT addresses; <code>summary</code>.</li>
+<li><code>GET /api/v1/loadbalancers/{id}/dns.csv</code> (<code>fqdn,origin,vip,ports,protocol,paths,frontend,chain,pool,members,snat,enabled</code>), <code>GET /api/v1/loadbalancers/{id}/rules.csv</code> (<code>leg,frontends,pool,sources,source_apps,destinations,destination_apps,protocol,ports,connections,observed</code>).</li>
+<li><code>POST /api/v1/loadbalancers/{id}/apply</code> <code>{"dns_records": true, "tag_endpoints": true, "assign_vips": false, "overwrite": false}</code> -&gt; <code>{"dns_records", "endpoints_tagged", "vips_assigned", "hostnames_set"}</code>. Idempotent. <code>dns_records</code>: concrete names -&gt; VIP (and FQDN pool members -&gt; IP) as DNS evidence with origin <code>loadbalancer</code>, so the egress view and DNS lookups know them; <code>tag_endpoints</code>: <code>tags.lb</code> = <code>{"role": "vip"|"snat"|"member", ...}</code> on existing endpoints and the first name as hostname of VIPs without one; <code>assign_vips</code>: VIPs that serve exactly one application are assigned to it (only unassigned ones unless <code>overwrite</code>), so the subnet recommendation keeps them with their application.</li>
+</ul>
+<h3 id="internet-exposure">Internet exposure<a class="headerlink" href="#internet-exposure" title="Permanent link">&para;</a></h3>
+<p>What the internet sees on the public addresses, and which load balancer rule answers (code: <code>lohkaus/analysis/exposure_import.py</code>, <code>lohkaus/analysis/exposure.py</code>). Three kinds of data are combined with the imported load balancer configurations and NAT entries.</p>
+<ul>
+<li><code>POST /api/v1/exposure/import?kind=auto&amp;name=</code> -&gt; 201 import (without <code>records</code>). Body: multipart field <code>file</code> (form fields <code>kind</code>, <code>name</code> also accepted) or the raw text. Max 50 MB (413). 422 when the format can't be detected / parsed.</li>
+<li><code>kind=internetdb</code>: Shodan InternetDB responses (<code>GET https://internetdb.shodan.io/&lt;ip&gt;</code> -&gt; <code>{"ip", "ports", "hostnames", "cpes", "tags", "vulns"}</code>): one object, an array or NDJSON; <code>{"detail": "No information available"}</code> entries are skipped; also a CSV with <code>ip,ports</code>. Records are merged per IP.</li>
+<li><code>kind=scan</code>: HTTP / HTTPS probes <em>without a host name</em>. Records <code>{"ip", "port", "scheme" (http|https), "probe" (no-host = no Host header and no SNI | ip-host =</code>Host: <ip><code>| unknown), "status", "server", "title", "location", "tls_names" (CN / SANs of the certificate the server presents), "error"}</code> as NDJSON / JSON / CSV (the output of <code>scripts/exposure_scan.py</code>), ProjectDiscovery <code>httpx -json</code> (an IP input = <code>ip-host</code>) or <code>nmap -oX</code> with <code>-sV --script http-title,ssl-cert</code> (only <code>&lt;!DOCTYPE nmaprun&gt;</code> is accepted, no other DOCTYPE / ENTITY).</li>
+<li><code>kind=dns</code>: public DNS names. DNSDumpster API JSON (<code>GET https://api.dnsdumpster.com/domain/&lt;domain&gt;</code>: <code>a</code>, <code>mx</code>, <code>ns</code>, <code>cname</code> entries with <code>host</code> and <code>ips[]</code> incl. <code>ptr</code>, <code>asn_name</code> and <code>banners</code>), a CSV with a <code>host</code> / <code>hostname</code> / <code>fqdn</code> column (optional <code>ip</code>, <code>type</code>) or one name per line (<code>name [ip ...]</code>). Records <code>{"fqdn", "type", "ips", "ptr", "banners", "asn", "target"}</code>; TXT records are ignored.</li>
+<li><code>GET /api/v1/exposure/imports</code> -&gt; list; <code>GET /api/v1/exposure/imports/{id}</code> (with <code>records</code>, <code>warnings</code>); <code>DELETE /api/v1/exposure/imports/{id}</code> -&gt; 204.</li>
+<li><code>POST /api/v1/exposure/fetch/internetdb</code> <code>{"ips": ["94.237.10.0/28", ...], "name"}</code> and <code>POST /api/v1/exposure/fetch/dnsdumpster</code> <code>{"domain": "example.com", "name"}</code> -&gt; 201 import: the server queries the service itself. Off unless <code>LOHKAUS_EXPOSURE_FETCH=1</code> (403), because it sends the addresses / the domain to that service; DNSDumpster also needs <code>LOHKAUS_DNSDUMPSTER_API_KEY</code>. InternetDB: max 256 addresses, only global ones are sent, empty <code>ips</code> = every public address known to the view. <code>GET /api/v1/auth/me</code> reports <code>features.exposure_fetch</code> / <code>features.dnsdumpster_fetch</code>.</li>
+<li>NAT: <code>GET /api/v1/exposure/nat</code>; <code>POST /api/v1/exposure/nat</code> <code>{"public_ip", "public_port" (null = every port), "private_ip", "private_port" (null = same), "description"}</code> -&gt; 201 (replaces the entry of the same public ip / port); <code>POST /api/v1/exposure/nat/import</code> CSV <code>public_ip,public_port,private_ip,private_port,description</code> -&gt; <code>{"written", "errors", "messages"}</code>; <code>DELETE /api/v1/exposure/nat/{id}</code> -&gt; 204.</li>
+<li><code>GET /api/v1/exposure</code> -&gt; computed on request:</li>
+<li><strong>Mapping</strong> of a public <code>ip:port</code> to a load balancer frontend: an explicit NAT entry (port specific first) -&gt; the address is itself a VIP (Azure public IPs, internet-facing VIPs) -&gt; an <em>inferred</em> NAT: the names that point at the address (DNS, InternetDB host names, certificate names and redirects from the scan) are served by host rules / listeners / DNS records of one VIP, so the address is translated to that VIP (a tie between VIPs is reported as <code>ambiguous</code> and not used) -&gt; the address is an endpoint of an application in the inventory.</li>
+<li><code>services[]</code>: every <code>ip:port</code> from InternetDB or the scan: <code>sources</code>, <code>target</code> <code>{"ip", "port", "via" (nat|direct|inferred|inventory|null)}</code>, <code>frontends[]</code> (virtual servers on the target with <code>host_rules</code>, <code>defaults</code> = the entries without a host condition with pool and backend applications, <code>ip_only</code>), <code>lb_ip_only</code> (<code>default-pool</code> = a request without a known host name reaches a pool | <code>l4</code> = a layer 4 virtual server forwards every connection | <code>rejected</code> = host rules only | <code>no-backend</code>), <code>probes[]</code> with <code>verdict</code> (serves | redirect | auth | forbidden | rejected | no-response) and the worst <code>verdict</code>, <code>names</code>, <code>leaked_names</code> (certificate / redirect names that are not in public DNS), <code>risky</code> (SSH, RDP, databases... ports), <code>observed</code> (connections from public sources in the flows, to the public address or its target, by action), <code>flags</code>.</li>
+<li><code>names[]</code>: public names with <code>sources</code>, <code>routes[]</code> (for each address, ports 443 / 80: the frontend and <code>match</code> = host-rule | listener | default | none with the entries reached) and <code>status</code> (host-rule | default | rejected | no-lb | lb-elsewhere = a load balancer answers for the name but its public address doesn't map to that VIP).</li>
+<li><code>lb_names[]</code>: names in load balancer rules with <code>publicly_known</code>, <code>public_names</code> (for wildcards), <code>public_ips</code> and <code>exposed_via</code> (public addresses that map to the VIP).</li>
+<li><code>nat[]</code>: explicit (<code>kind: explicit</code>) and inferred entries (<code>kind: inferred</code> with <code>names</code>, <code>sources</code>, <code>ambiguous</code>, <code>candidates</code>); <code>hosts[]</code>: per public IP; <code>imports</code>, <code>load_balancers</code>, <code>fetch</code>, <code>summary</code>.</li>
+<li><code>findings[]</code> <code>{"severity" (high|medium|low), "kind", "title", "detail", "ip", "port", "name"}</code>: <code>ip-only-content</code> (the scan got content without a host name), <code>ip-only-redirect</code>, <code>lb-default-pool</code> (the config sends requests without a known host name to a pool; not confirmed by a scan), <code>scan-mismatch</code>, <code>names-leaked</code>, <code>not-behind-lb</code> / <code>unmapped</code> (open port no load balancer rule serves; high on risky ports), <code>disabled-vs</code> (open port whose virtual server is disabled), <code>vulns</code> (InternetDB CVEs), <code>tags</code> (e.g. <code>self-signed</code>, <code>eol-product</code>), <code>name-default-route</code> (a public name no host rule matches reaches the default pool; low when the config lists the name for the VIP), <code>name-unmapped</code>, <code>nat-ambiguous</code>.</li>
+<li><code>GET /api/v1/exposure/findings.csv</code> (<code>severity,kind,title,detail,ip,port,name</code>), <code>GET /api/v1/exposure/services.csv</code> (<code>ip,port,risky,sources,verdict,lb_ip_only,target,frontends,names,flags</code>).</li>
+<li><code>POST /api/v1/exposure/apply</code> <code>{"dns_records": true, "accept_nat": false, "nat": []}</code> -&gt; <code>{"dns_records", "nat_added"}</code>. Idempotent. <code>dns_records</code>: public names -&gt; IPs as DNS evidence with origin <code>public-dns</code>; <code>accept_nat</code>: store the unambiguous inferred NAT entries (only the listed public IPs when <code>nat</code> is given).</li>
+</ul>
+<h3 id="internet-egress-fqdn">Internet egress (FQDN)<a class="headerlink" href="#internet-egress-fqdn" title="Permanent link">&para;</a></h3>
+<p>Mounted only when <code>LOHKAUS_EGRESS_ENABLED</code> is not <code>0</code> (default on; <code>GET /api/v1/auth/me</code> reports <code>"features": {"egress": true|false}</code> and the UI hides the view when it is off). Logic: <code>lohkaus/analysis/egress.py</code>.</p>
+<p><strong>What counts as egress.</strong> Each destination is classified with the admin-defined network ranges: inside a <code>managed</code> range -&gt; egress with scope = the range name (most specific range wins); a non-global address (RFC 1918, CGNAT, link-local, ULA, multicast) or inside an <code>internal</code> range -&gt; not egress; anything else -&gt; scope <code>internet</code>. FQDN-only records count as <code>internet</code>.</p>
+<p><strong>Names.</strong> Traffic imported with <code>dst_fqdn</code> / <code>url</code> is named directly (<code>resolved_by: "observed"</code>). Flows with only an IP are named from DNS evidence (<code>/egress/dns/import</code>, plus every observed name / IP pair) when the IP maps to exactly one name (<code>"dns"</code>); an IP behind several names keeps the IP as destination and lists them in <code>dns_names</code>. Parts of a flow already counted by named records are not counted twice.</p>
+<ul>
+<li><code>GET /api/v1/egress/ranges</code> -&gt; <code>[{"id", "name", "cidr", "kind", "description", "created_by", "created_at"}]</code></li>
+<li><code>POST /api/v1/egress/ranges</code> <code>{"name": "partner-x", "cidr": "145.40.12.0/24", "kind": "internal|managed", "description"}</code> -&gt; 201 (<strong>admin</strong>). <code>PATCH</code> / <code>DELETE /api/v1/egress/ranges/{id}</code> (admin). The name <code>internet</code> is reserved.</li>
+<li><code>GET /api/v1/egress/destinations?source=&amp;application=&amp;scope=&amp;status=allowed|denied|unapproved&amp;flag=new|ip_only|nonstandard_port|blocked&amp;category=&amp;q=&amp;days_new=1&amp;limit=2000</code> -&gt; <code>{"summary", "total", "items"}</code>. One item per (source application, scope, destination, protocol, port): <code>application</code> (null = no application), <code>scope</code>, <code>destination</code> (FQDN or IP), <code>fqdn</code>, <code>domain</code>, <code>protocol</code>, <code>port</code>, <code>connections</code>, <code>bytes</code>, <code>allowed_connections</code>, <code>denied_connections</code>, <code>first_seen</code>, <code>last_seen</code>, <code>source_ips</code> / <code>source_ip_count</code>, <code>dst_ips</code> / <code>dst_ip_count</code>, <code>dns_names</code>, <code>resolved_by</code>, <code>category</code>, <code>category_source</code>, <code>sources</code>, <code>status</code>, <code>rule_id</code>, <code>flags</code>, <code>suggested_pattern</code>. <code>application=-</code> selects sources without an application. <code>new</code> = first seen within <code>days_new</code> days of the newest egress traffic (only when the data goes back further). <code>summary</code>: <code>destinations</code>, <code>connections</code>, <code>bytes</code>, <code>by_status</code>, <code>by_scope</code>, <code>new</code>, <code>ip_only</code>, <code>named</code>, <code>applications[]</code>, <code>domains[]</code> (top 50), <code>by_category[]</code> (<code>category</code>, <code>destinations</code>, <code>connections</code>, <code>unapproved</code>), <code>categories</code> (all names), <code>scopes</code>, <code>reference_time</code>.
+<strong>Categories.</strong> Every destination gets <code>category</code> / <code>category_source</code>: from custom entries first (<code>custom</code>), then the built-in catalogue in <code>lohkaus/analysis/egress_categories.py</code> (<code>builtin</code>), else <code>uncategorized</code>. The most specific matching pattern wins. Patterns: <code>example.com</code> (domain and subdomains), <code>*.example.com</code> (subdomains only), IP / CIDR (custom only, for unnamed destinations).</li>
+<li><code>GET /api/v1/egress/categories</code> -&gt; <code>{"custom": [{"id", "name", "pattern", "description", "created_by", "created_at"}], "builtin": {"&lt;name&gt;": ["domain", ...]}, "names": [...], "uncategorized": "uncategorized"}</code></li>
+<li><code>POST /api/v1/egress/categories</code> <code>{"name": "business-partners", "pattern": "partner.example", "description"}</code> -&gt; 201 (409 if the entry exists); <code>POST /api/v1/egress/categories/bulk</code> <code>{"categories": [...]}</code> -&gt; <code>{"created", "skipped"}</code>; <code>PATCH</code> / <code>DELETE /api/v1/egress/categories/{id}</code>.</li>
+<li>Allowlist: <code>GET /api/v1/egress/rules</code>; <code>POST /api/v1/egress/rules</code> <code>{"application": "web-shop" | null, "pattern": "api.stripe.com" | "*.stripe.com" | "category:payments" | "*" | "203.0.113.0/24", "ports": "443,8443" | [443] | "", "action": "allow|deny", "scope": "" | "internet" | "&lt;managed range&gt;", "description"}</code> -&gt; 201; <code>POST /api/v1/egress/rules/bulk</code> <code>{"rules": [...]}</code> -&gt; <code>{"created", "skipped", "rules"}</code> (exact duplicates skipped); <code>PATCH</code> / <code>DELETE /api/v1/egress/rules/{id}</code>. <code>*.domain</code> matches subdomains, not the domain itself; <code>category:&lt;name&gt;</code> matches every destination of that category and is expanded to the category's patterns on export. A rule for the source application beats a rule for every source; among equally specific rules a deny beats an allow.</li>
+<li><code>GET /api/v1/egress/export?format=json|csv|azure|paloalto|fortigate|squid&amp;include_deny=true</code> -&gt; the allowlist as config (attachment). Rules are grouped per (action, application, scope, ports); deny first. Sources = the application's CIDR mappings plus endpoint IPs outside them. <code>azure</code>: a Firewall Policy rule collection group (<code>properties.ruleCollections</code>); names on 80/443 (or no ports) -&gt; application rules (<code>targetFqdns</code>), other ports -&gt; network rules with <code>destinationFqdns</code> (needs DNS proxy; wildcards skipped with a note in <code>_notes</code>), IP patterns -&gt; network rules. <code>paloalto</code>: custom URL categories for web ports, FQDN address objects otherwise. <code>fortigate</code>: FQDN / wildcard FQDN addresses (FortiOS 6.4+). <code>squid</code>: <code>dstdomain</code> ACLs + <code>http_access</code> lines ending in <code>http_access deny all</code>.</li>
+<li><code>POST /api/v1/egress/dns/import</code> (multipart <code>file</code> or raw body) -&gt; <code>{"records", "pairs", "errors"}</code>. CSV / JSON / NDJSON with a name column (<code>fqdn</code>, <code>name</code>, <code>query</code>, <code>qname</code>, <code>domain</code>) and an IP column (<code>ip</code>, <code>answer</code>, <code>address</code>, <code>rdata</code>; several IPs comma / space separated or a JSON list), optional <code>timestamp</code>; or text lines <code>name ip</code> and dnsmasq <code>reply name is ip</code>. Non-IP answers (CNAME) are ignored. <code>GET /api/v1/egress/dns?fqdn=&amp;ip=&amp;limit=200</code>, <code>DELETE /api/v1/egress/dns</code> (admin) clears it.</li>
+</ul>
+<h3 id="ai-backend-status">AI backend status<a class="headerlink" href="#ai-backend-status" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>GET /api/v1/ai/status</code> -&gt; which AI backend recommendations use. Never returns secrets; <code>base_url</code> is reduced to <code>scheme://host[:port]</code>.
+  <div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openai"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"llama3.1:70b"</span><span class="p">,</span><span class="w"> </span><span class="nt">"base_url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"http://localhost:11434"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"credentials_configured"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="nt">"json_mode"</span><span class="p">:</span><span class="w"> </span><span class="s2">"schema"</span><span class="p">,</span><span class="w"> </span><span class="nt">"timeout"</span><span class="p">:</span><span class="w"> </span><span class="mf">300.0</span><span class="p">,</span><span class="w"> </span><span class="nt">"sdk_installed"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"ready"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"problems"</span><span class="p">:</span><span class="w"> </span><span class="p">[]}</span>
+</code></pre></div>
+  <code>ready</code> is false when <code>problems</code> lists something blocking (AI disabled, SDK missing, model unset, no OpenAI key without a self-hosted base URL). For <code>anthropic</code>, <code>credentials_configured</code> only checks env vars; an <code>ant auth login</code> profile may still work.</li>
+</ul>
+<h3 id="ui">UI<a class="headerlink" href="#ui" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>GET /</code> serves the single-page UI from <code>lohkaus/static/index.html</code>; static assets under <code>/static/</code>.</li>
+</ul>
+<h3 id="schema-upgrades">Schema upgrades<a class="headerlink" href="#schema-upgrades" title="Permanent link">&para;</a></h3>
+<p>Tables are created with <code>create_all</code>; on startup <code>db.migrate()</code> additionally adds columns introduced later (currently <code>endpoints.server_type</code>, <code>endpoints.environment</code>, <code>endpoints.zone</code>, <code>recommendations.approved_by</code>, <code>recommendations.approved_at</code>) to existing SQLite / PostgreSQL / SQL Server databases (<code>ALTER TABLE .. ADD [COLUMN] ..</code>, type compiled per dialect). It is idempotent.</p>
+<h2 id="authentication">Authentication<a class="headerlink" href="#authentication" title="Permanent link">&para;</a></h2>
+<p><code>LOHKAUS_AUTH_MODE</code>:</p>
+<ul>
+<li><code>none</code> (default) - no login. Reads are open. Writes are open unless <code>LOHKAUS_API_KEY</code> is set; then they need <code>X-API-Key: &lt;key&gt;</code> (401 otherwise). API tokens (below) work too.</li>
+<li><code>oidc</code> - every request except the public ones needs one of:</li>
+<li>a browser session (cookie <code>nfv_session</code>, set by the login flow),</li>
+<li><code>Authorization: Bearer &lt;JWT&gt;</code> - an ID or access token from the configured issuer, validated against its JWKS (signature, <code>iss</code>, <code>aud</code> = <code>LOHKAUS_OIDC_AUDIENCE</code> or the client id, <code>exp</code>),</li>
+<li>an API token <code>nfv_...</code> in <code>X-API-Key</code> or <code>Authorization: Bearer</code>,</li>
+<li>the legacy <code>LOHKAUS_API_KEY</code> (admin-equivalent; a warning is logged at start).</li>
+</ul>
+<p>Public (no auth in any mode): <code>GET /</code>, <code>/static/*</code>, <code>/auth/*</code>, <code>GET /api/v1/health</code>, <code>GET /api/v1/auth/me</code>, <code>/docs</code>, <code>/openapi.json</code>.</p>
+<p>Errors: <code>401</code> (no / invalid credentials; <code>WWW-Authenticate: Bearer</code>), <code>403</code> (authenticated, role too low, or a source-scoped token used outside its scope).</p>
+<h3 id="browser-login-oidc-authorization-code-pkce">Browser login (OIDC authorization code + PKCE)<a class="headerlink" href="#browser-login-oidc-authorization-code-pkce" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>GET /auth/login?next=/#/flows</code> -&gt; 302 to the IdP (<code>state</code>, <code>nonce</code>, S256 <code>code_challenge</code>; short-lived signed cookie <code>nfv_oidc</code>).</li>
+<li><code>GET /auth/callback?code&amp;state</code> -&gt; exchanges the code at the token endpoint (<code>client_secret</code> sent when configured; public PKCE clients work without), validates the ID token (signature via JWKS, <code>iss</code>, <code>aud</code>, <code>exp</code>, <code>nonce</code>), maps the role, sets <code>nfv_session</code> (HttpOnly, SameSite=Lax, Secure when <code>LOHKAUS_PUBLIC_URL</code> is https; lifetime <code>LOHKAUS_SESSION_MAX_AGE</code>, default 8 h) and redirects to <code>next</code> (relative paths only). No mapped role -&gt; 403 page.</li>
+<li><code>GET /auth/logout</code> -&gt; clears the session; redirects to the IdP's <code>end_session_endpoint</code> when it has one.</li>
+<li><code>GET /api/v1/auth/me</code> -&gt; <code>{"mode": "none|oidc", "authenticated": bool, "user", "email", "role", "kind": "anonymous|session|bearer|token|api_key", "source_scope", "api_key_required", "login_url", "logout_url"}</code>. In <code>none</code> mode without a key the anonymous role is <code>admin</code> (everything open); with <code>LOHKAUS_API_KEY</code> it is <code>viewer</code>.</li>
+</ul>
+<h3 id="roles">Roles<a class="headerlink" href="#roles" title="Permanent link">&para;</a></h3>
+<p>Roles come from the claim <code>LOHKAUS_OIDC_ROLES_CLAIM</code> (default <code>roles</code>; dotted path for nested claims, e.g. <code>realm_access.roles</code>; list or space/comma separated string) mapped by <code>LOHKAUS_OIDC_ROLE_MAP</code> (<code>admin:LohkausAdmins,analyst:LohkausAnalysts|Ops,viewer:*</code>; highest matching role wins; <code>*</code> matches everyone; empty map = claim values <code>admin</code> / <code>analyst</code> / <code>viewer</code> used as-is). No match -&gt; <code>LOHKAUS_OIDC_DEFAULT_ROLE</code> (empty = no role -&gt; 403).</p>
+<h3 id="role-matrix">Role matrix<a class="headerlink" href="#role-matrix" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Request</th>
+<th>viewer</th>
+<th>analyst</th>
+<th>admin</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET</code> anything under <code>/api/v1</code> (flows, graph, inventory, policies, recommendations, exports, ...)</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>POST/PUT/PATCH</code> - imports (flows, servers), inventory edits (applications, endpoints, mappings), sources, policies, run recommendations / analyses / migration plans</td>
+<td>-</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/plans/compare</code> (read-only preview of an unsaved plan)</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>DELETE</code> anything</td>
+<td>-</td>
+<td>-</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/recommendations/{id}/approve</code></td>
+<td>-</td>
+<td>-</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>/api/v1/tokens</code>, <code>/api/v1/audit</code>, <code>/api/v1/settings*</code> (any method)</td>
+<td>-</td>
+<td>-</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>POST/PATCH/DELETE /api/v1/egress/ranges*</code> (what counts as egress)</td>
+<td>-</td>
+<td>-</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<p>Implemented in <code>lohkaus/auth.py</code> (<code>required_role</code>) as one global FastAPI dependency, so new routers follow the same rules.</p>
+<h3 id="api-tokens-admin">API tokens (admin)<a class="headerlink" href="#api-tokens-admin" title="Permanent link">&para;</a></h3>
+<p>For exporters and scripts. Only the SHA-256 is stored; the value is shown once.
+- <code>GET /api/v1/tokens[?include_revoked=true]</code> -&gt; <code>[{"id", "name", "prefix", "role", "source_scope", "created_by", "created_at", "last_used_at", "revoked"}]</code>
+- <code>POST /api/v1/tokens</code> <code>{"name": "fw-dc1 exporter", "role": "analyst", "source_scope": "fw-dc1"}</code> -&gt; 201, same fields + <code>"token": "nfv_..."</code>. A token with <code>source_scope</code> may <strong>only</strong> call <code>POST /api/v1/flows/import*</code>, and only for that source: <code>source</code> must be the scope (or omitted/<code>default</code>, which is pinned to the scope); records with another per-record <code>source</code> -&gt; 403 (JSON body) or counted as failed (file import). <code>role</code> must be analyst or admin for scoped tokens.
+- <code>DELETE /api/v1/tokens/{id}</code> -&gt; 204 (revoked; further use -&gt; 401).</p>
+<p>Use: <code>X-API-Key: nfv_...</code> or <code>Authorization: Bearer nfv_...</code>.</p>
+<h3 id="audit-log-admin">Audit log (admin)<a class="headerlink" href="#audit-log-admin" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>GET /api/v1/audit?action=&amp;actor=&amp;since=&amp;limit=100&amp;offset=0</code> -&gt; <code>{"total", "items": [{"id", "at", "actor", "role", "action", "target", "details", "ip"}]}</code> newest first. <code>action</code> matches exactly or as prefix (<code>policies</code> matches <code>policies.create</code>).</li>
+</ul>
+<p>Recorded actions: <code>flows.import</code> (target = source, details = format / received / imported / failed), <code>servers.import</code> (counts), <code>recommendation.approve</code>, <code>token.create</code>, <code>token.revoke</code>, <code>auth.login</code>, <code>auth.logout</code>, <code>auth.login_denied</code>, and every other successful write under <code>/api/v1</code> generically as <code>&lt;resource&gt;.&lt;create|update|delete&gt;</code> or <code>&lt;resource&gt;.&lt;sub-action&gt;</code> (e.g. <code>policies.create</code>, <code>endpoints.update</code>, <code>mappings.apply</code>, <code>recommendations.delete</code>; target = the id in the path).</p>
+<h3 id="recommendation-approval">Recommendation approval<a class="headerlink" href="#recommendation-approval" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>POST /api/v1/recommendations/{id}/approve</code> (admin) -&gt; the recommendation with <code>approved_by</code> / <code>approved_at</code> set (idempotent; 409 if the run failed). <code>GET /api/v1/recommendations[/{id}]</code> include both fields (null when not approved).</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.top", "content.code.copy", "search.highlight"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
