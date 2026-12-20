@@ -615,6 +615,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#review-in-an-ai-chat-mcp-and-copypaste" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Review in an AI chat (MCP and copy/paste)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#ui" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1110,6 +1121,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#review-in-an-ai-chat-mcp-and-copypaste" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Review in an AI chat (MCP and copy/paste)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#ui" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1534,7 +1556,7 @@
 <span class="w">  </span><span class="nt">"firewall_rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dmz-web_to_app-db_tcp_5432"</span><span class="p">,</span><span class="w"> </span><span class="nt">"src_subnet"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dmz-web"</span><span class="p">,</span><span class="w"> </span><span class="nt">"src_cidr"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10.0.0.0/26"</span><span class="p">,</span>
 <span class="w">                      </span><span class="nt">"dst_subnet"</span><span class="p">:</span><span class="w"> </span><span class="s2">"app-db"</span><span class="p">,</span><span class="w"> </span><span class="nt">"dst_cidr"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10.0.1.0/27"</span><span class="p">,</span><span class="w"> </span><span class="nt">"protocol"</span><span class="p">:</span><span class="w"> </span><span class="s2">"tcp"</span><span class="p">,</span><span class="w"> </span><span class="nt">"port"</span><span class="p">:</span><span class="w"> </span><span class="mi">5432</span><span class="p">,</span>
 <span class="w">                      </span><span class="nt">"action"</span><span class="p">:</span><span class="w"> </span><span class="s2">"allow"</span><span class="p">,</span><span class="w"> </span><span class="nt">"connections"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span><span class="p">,</span><span class="w"> </span><span class="nt">"applications"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"web-&gt;db"</span><span class="p">],</span><span class="w"> </span><span class="nt">"comment"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">}],</span>
-<span class="w">  </span><span class="nt">"ai"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"used"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"anthropic"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"claude-opus-5-5"</span><span class="p">,</span><span class="w"> </span><span class="nt">"summary"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"changes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"..."</span><span class="p">],</span><span class="w"> </span><span class="nt">"error"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">}</span>
+<span class="w">  </span><span class="nt">"ai"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"used"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"anthropic"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;model&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"summary"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"changes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"..."</span><span class="p">],</span><span class="w"> </span><span class="nt">"error"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">}</span>
 <span class="p">}</span>
 </code></pre></div>
   <code>ai.provider</code> is <code>anthropic</code> or <code>openai</code> (OpenAI-compatible endpoint); <code>provider</code>/<code>model</code> are null when AI was not requested or is disabled. When <code>used</code> is false, <code>error</code> says why (missing credentials or model, unreachable endpoint, unparseable answer, ...) and the deterministic result is returned. For <code>openai</code>, <code>changes</code> may start with notes such as <code>endpoint does not support response_format 'schema'; fell back to 'json_object'</code>.
@@ -1705,6 +1727,43 @@ Each layout <code>L</code>: <code>metrics</code> (<code>total_connections</code>
 </code></pre></div>
   <code>ready</code> is false when <code>problems</code> lists something blocking (AI disabled, SDK missing, model unset, no OpenAI key without a self-hosted base URL). For <code>anthropic</code>, <code>credentials_configured</code> only checks env vars; an <code>ant auth login</code> profile may still work.</li>
 </ul>
+<h3 id="review-in-an-ai-chat-mcp-and-copypaste">Review in an AI chat (MCP and copy/paste)<a class="headerlink" href="#review-in-an-ai-chat-mcp-and-copypaste" title="Permanent link">&para;</a></h3>
+<p>Have an AI chat app or coding agent review a recommendation without an AI API key on the server. Both ways re-run the optimizer with the run parameters of the chosen recommendation (deterministic), apply the proposal with the same validation as the API-key review (<code>ai.apply_proposal</code>: hard constraints, crossing tolerance) and store a <strong>new</strong> recommendation whose <code>ai.provider</code> is <code>mcp</code> or <code>paste</code>.</p>
+<p><strong>Chat links (admin).</strong> Short-lived tokens for the MCP endpoint. Only the SHA-256 is stored.
+- <code>POST /api/v1/ai/chat-links</code> <code>{"recommendation_id": 12 | null, "ttl_minutes": 60, "name": null}</code> (<code>ttl_minutes</code> 5..1440) -&gt; 201 <code>{"id", "name", "prefix", "recommendation_id", "params", "created_by", "created_at", "expires_at", "last_used_at", "submissions", "revoked", "expired", "token": "lhc_...", "mcp_url": "&lt;base&gt;/mcp/t/lhc_...", "mcp_endpoint": "&lt;base&gt;/mcp"}</code>. <code>&lt;base&gt;</code> is <code>LOHKAUS_PUBLIC_URL</code> or the request's base URL. <code>recommendation_id: null</code> uses the default run parameters.
+- <code>GET /api/v1/ai/chat-links[?include_inactive=true]</code> (active links by default), <code>DELETE /api/v1/ai/chat-links/{id}</code> -&gt; 204 (revoked).
+- A link allows at most 20 submitted reviews.</p>
+<p><strong>MCP endpoint.</strong> <code>POST /mcp/t/&lt;token&gt;</code> or <code>POST /mcp</code> with <code>Authorization: Bearer &lt;token&gt;</code>. Streamable HTTP with JSON responses, stateless (no <code>Mcp-Session-Id</code>, <code>GET</code>/<code>DELETE</code> -&gt; 405). Modern clients (protocol <code>2026-07-28</code>: <code>_meta</code> version on each request, <code>server/discover</code>, <code>MCP-Protocol-Version</code> / <code>Mcp-Method</code> / <code>Mcp-Name</code> headers checked against the body, <code>-32020</code> / <code>-32022</code> errors) and legacy clients (<code>2024-11-05</code> .. <code>2025-11-25</code>: <code>initialize</code>, <code>ping</code>) are both served. A request with an <code>Origin</code> header from another site -&gt; 403. Bad, expired or revoked token -&gt; 401. Tools:</p>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>get_review_context</code></td>
+<td>Reviewer instructions, the environment summary (units, top edges, constraints, the optimizer's subnets and metrics; the same JSON the API-key review sends) and the response JSON schema</td>
+</tr>
+<tr>
+<td><code>submit_review</code></td>
+<td><code>{moves, subnet_names, rationales, summary, name?, model?}</code> -&gt; validated and stored as a new recommendation; returns <code>{id, name, status, metrics, changes, violations, url}</code>. Refused on a read-only server</td>
+</tr>
+<tr>
+<td><code>list_recommendations</code></td>
+<td>Recommendations with key metrics</td>
+</tr>
+<tr>
+<td><code>get_recommendation</code></td>
+<td><code>{id}</code> -&gt; parameters, metrics, subnets, <code>ai</code> block, violations</td>
+</tr>
+</tbody>
+</table>
+<p>Submissions are audited as <code>recommendation.chat_review</code> (actor = the link's name, details <code>via: mcp</code>).</p>
+<p><strong>Copy/paste.</strong>
+- <code>GET /api/v1/ai/chat-prompt?recommendation_id=12</code> -&gt; <code>{"recommendation_id", "name", "params", "prompt"}</code>: the instructions, summary and JSON schema as one prompt for any chat.
+- <code>POST /api/v1/ai/chat-review</code> <code>{"response": "&lt;the chat's answer&gt;", "recommendation_id": 12, "name": null, "model": null}</code> (analyst) -&gt; 201 <code>{id, name, status, error, metrics, changes, violations}</code>. The answer may be plain JSON, a ```json block or JSON inside text; unparseable -&gt; 422.</p>
 <h3 id="ui">UI<a class="headerlink" href="#ui" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>GET /</code> serves the single-page UI from <code>lohkaus/static/index.html</code>; static assets under <code>/static/</code>.</li>
@@ -1721,7 +1780,7 @@ Each layout <code>L</code>: <code>metrics</code> (<code>total_connections</code>
 <li>an API token <code>nfv_...</code> in <code>X-API-Key</code> or <code>Authorization: Bearer</code>,</li>
 <li>the legacy <code>LOHKAUS_API_KEY</code> (admin-equivalent; a warning is logged at start).</li>
 </ul>
-<p>Public (no auth in any mode): <code>GET /</code>, <code>/static/*</code>, <code>/auth/*</code>, <code>GET /api/v1/health</code>, <code>GET /api/v1/auth/me</code>, <code>/docs</code>, <code>/openapi.json</code>.</p>
+<p>Public (no auth in any mode): <code>GET /</code>, <code>/static/*</code>, <code>/auth/*</code>, <code>GET /api/v1/health</code>, <code>GET /api/v1/auth/me</code>, <code>/docs</code>, <code>/openapi.json</code>. <code>/mcp</code> checks its own chat-link tokens (see <a href="#review-in-an-ai-chat-mcp-and-copypaste">Review in an AI chat</a>).</p>
 <p>Errors: <code>401</code> (no / invalid credentials; <code>WWW-Authenticate: Bearer</code>), <code>403</code> (authenticated, role too low, or a source-scoped token used outside its scope).</p>
 <h3 id="browser-login-oidc-authorization-code-pkce">Browser login (OIDC authorization code + PKCE)<a class="headerlink" href="#browser-login-oidc-authorization-code-pkce" title="Permanent link">&para;</a></h3>
 <ul>
@@ -1774,7 +1833,7 @@ Each layout <code>L</code>: <code>metrics</code> (<code>total_connections</code>
 <td>yes</td>
 </tr>
 <tr>
-<td><code>/api/v1/tokens</code>, <code>/api/v1/audit</code>, <code>/api/v1/settings*</code> (any method)</td>
+<td><code>/api/v1/tokens</code>, <code>/api/v1/audit</code>, <code>/api/v1/settings*</code>, <code>/api/v1/ai/chat-links*</code> (any method)</td>
 <td>-</td>
 <td>-</td>
 <td>yes</td>
@@ -1798,7 +1857,7 @@ Each layout <code>L</code>: <code>metrics</code> (<code>total_connections</code>
 <ul>
 <li><code>GET /api/v1/audit?action=&amp;actor=&amp;since=&amp;limit=100&amp;offset=0</code> -&gt; <code>{"total", "items": [{"id", "at", "actor", "role", "action", "target", "details", "ip"}]}</code> newest first. <code>action</code> matches exactly or as prefix (<code>policies</code> matches <code>policies.create</code>).</li>
 </ul>
-<p>Recorded actions: <code>flows.import</code> (target = source, details = format / received / imported / failed), <code>servers.import</code> (counts), <code>recommendation.approve</code>, <code>token.create</code>, <code>token.revoke</code>, <code>auth.login</code>, <code>auth.logout</code>, <code>auth.login_denied</code>, and every other successful write under <code>/api/v1</code> generically as <code>&lt;resource&gt;.&lt;create|update|delete&gt;</code> or <code>&lt;resource&gt;.&lt;sub-action&gt;</code> (e.g. <code>policies.create</code>, <code>endpoints.update</code>, <code>mappings.apply</code>, <code>recommendations.delete</code>; target = the id in the path).</p>
+<p>Recorded actions: <code>flows.import</code> (target = source, details = format / received / imported / failed), <code>servers.import</code> (counts), <code>recommendation.approve</code>, <code>recommendation.chat_review</code>, <code>chat_link.create</code>, <code>chat_link.revoke</code>, <code>token.create</code>, <code>token.revoke</code>, <code>auth.login</code>, <code>auth.logout</code>, <code>auth.login_denied</code>, and every other successful write under <code>/api/v1</code> generically as <code>&lt;resource&gt;.&lt;create|update|delete&gt;</code> or <code>&lt;resource&gt;.&lt;sub-action&gt;</code> (e.g. <code>policies.create</code>, <code>endpoints.update</code>, <code>mappings.apply</code>, <code>recommendations.delete</code>; target = the id in the path).</p>
 <h3 id="recommendation-approval">Recommendation approval<a class="headerlink" href="#recommendation-approval" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>POST /api/v1/recommendations/{id}/approve</code> (admin) -&gt; the recommendation with <code>approved_by</code> / <code>approved_at</code> set (idempotent; 409 if the run failed). <code>GET /api/v1/recommendations[/{id}]</code> include both fields (null when not approved).</li>

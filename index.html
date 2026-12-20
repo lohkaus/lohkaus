@@ -360,6 +360,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#review-in-an-ai-chat-or-coding-agent-no-api-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Review in an AI chat or coding agent (no API key)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -711,6 +722,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#review-in-an-ai-chat-or-coding-agent-no-api-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Review in an AI chat or coding agent (no API key)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -843,7 +865,7 @@
 <blockquote>
 <p><strong>About the name.</strong> <em>Lohkaus</em> (say "LOH-kows") is Finnish for splitting something into blocks or segments. It comes from <em>lohko</em>, "block, segment", which is what the tool does to a network: it divides flat networks into segments based on the traffic that really flows between them.</p>
 </blockquote>
-<p>Lohkaus shows the network flows between applications in an existing environment. It then recommends a subnet structure that keeps as much traffic as possible inside subnets while still meeting your segmentation requirements, and generates the firewall rules that design needs. Claude can review and refine the recommendation.</p>
+<p>Lohkaus shows the network flows between applications in an existing environment. It then recommends a subnet structure that keeps as much traffic as possible inside subnets while still meeting your segmentation requirements, and generates the firewall rules that design needs. An AI model can review and refine the recommendation.</p>
 <p><img alt="Flow map with zone and environment border crossings highlighted" src="screenshots/flow-map.png" /></p>
 <h2 id="how-it-works">How it works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code> firewalls ──syslog──► syslog server ──► exporters/syslog_exporter ──┐
@@ -853,7 +875,7 @@
                                                                       ▼
                                       ┌──────────────── lohkaus (FastAPI) ────────────────┐
                                       │ flow DB (SQLite / PostgreSQL)  ◄── REST API /api/v1   │
-                                      │ graph builder ─► subnet optimizer ─► Claude review    │
+                                      │ graph builder ─► subnet optimizer ─► AI review        │
                                       │                     │                                 │
                                       │                     └─► firewall rules (7 formats)    │
                                       │ web UI (flow map, inventory, policies, recommendations)│
@@ -862,7 +884,7 @@
 <ul>
 <li><strong>Generic flow database and API.</strong> Every source is converted into one <a href="API/#canonical-flow-record">canonical flow record</a>. Only <code>src_ip</code> and <code>dst_ip</code> are required. Flows are stored aggregated per (source, src, dst, protocol, port, action), so importing the same traffic again only adds to the counters. Endpoints are mapped to applications from app hints in the flows, from CIDR mapping rules, or from an imported server list.</li>
 <li><strong>Visualization.</strong> An interactive map at application or endpoint level. Nodes can be coloured or grouped by zone, environment or current subnet. Connections that cross <strong>security zone</strong> or <strong>environment</strong> borders are highlighted, and there is a border-crossings table. You can filter by environment, zone or selected applications (with or without their neighbours). Group view collapses each zone, environment or subnet into one node, so only group-to-group connections are drawn; servers without a group stay as individual nodes. You can expand a group to drill into it. On busy maps the smallest connections are hidden until you click "show".</li>
-<li><strong>Subnet recommendation.</strong> Hard segmentation requirements are applied first: zone isolation, environment isolation, apps kept together or apart, isolated apps, max hosts per subnet, and denied zone pairs. Within those limits, apps are grouped to minimise traffic crossing subnets. Address blocks are then allocated from your base range, with each zone kept contiguous so it can be summarised. An LLM then reviews the proposal: Claude (<code>claude-opus-5-5</code>, default) or any OpenAI-compatible model, including self-hosted ones (see <a href="#ai-backends">AI backends</a>). It can propose moves between subnets, names and rationales. Every move is checked against the hard constraints, and the AI version is only kept if cross-subnet traffic doesn't get worse. If no API credentials are configured, the deterministic result is used.</li>
+<li><strong>Subnet recommendation.</strong> Hard segmentation requirements are applied first: zone isolation, environment isolation, apps kept together or apart, isolated apps, max hosts per subnet, and denied zone pairs. Within those limits, apps are grouped to minimise traffic crossing subnets. Address blocks are then allocated from your base range, with each zone kept contiguous so it can be summarised. An LLM then reviews the proposal: the Anthropic API (default) or any OpenAI-compatible model, including self-hosted ones (see <a href="#ai-backends">AI backends</a>). It can propose moves between subnets, names and rationales. Every move is checked against the hard constraints, and the AI version is only kept if cross-subnet traffic doesn't get worse. If no API credentials are configured, the deterministic result is used.</li>
 <li><strong>User-driven re-subnetting</strong> (<a href="API/#subnet-plans-user-driven-re-subnetting">API</a>, UI "Re-subnet"). Design your own layout: start from today's subnets or from a recommendation, create subnets and move applications into them, or expand an application and move single servers (the rest follow their application); anything you don't move stays where it is, and new subnets get CIDRs that don't clash with today's. The plan is evaluated live, side by side with the current subnets and a recommendation, on the same endpoint-level flows: crossing traffic, firewall rules needed, subnet pairs, requirement violations and endpoints re-addressed, three subnet-traffic graphs, and a per application pair table showing whether each flow stays inside a subnet or crosses (and between which subnets) in each layout. The plan's firewall rules export in the same seven formats.</li>
 <li><strong>Firewall rules</strong> for the target design are exported as JSON, CSV, iptables, nftables, Palo Alto (set commands), FortiGate or Cisco ASA, or as an <a href="INTEGRATIONS/#aerleon-policy-export">Aerleon</a> policy that <code>aclgen</code> turns into configs for Cisco IOS / NX-OS / IOS XR, Juniper, Arista, Nokia SR Linux, SONiC, OpenConfig, NSX-T, PF, nftables, Windows and more.</li>
 <li><strong>Rule analysis of existing firewalls</strong> (<a href="API/#rule-analysis-existing-rulesets">API</a>, UI "Rule analysis"). Import today's ruleset (PAN-OS set commands or XML, FortiGate, Cisco ASA, iptables-save, <code>nft list ruleset</code>, NVIDIA/Mellanox switch ACLs from Onyx or Cumulus Linux, VMware NSX distributed / gateway firewall rules from the Policy API, Azure Firewall policies from an ARM export or the <code>az</code> CLI; objects and groups are resolved) and compare it with the observed flows: hits per rule (the <code>rule</code> name in flow logs counts directly, first-match evaluation otherwise), unused rules, overly broad rules (any/any, large port ranges, /16+ destinations) with the traffic that really uses them and a suggested tightened rule, shadowed rules (redundant or conflicting), denied flows that may indicate breakage, and allowed flows no rule permits. Findings export as CSV. Synthetic sample configs for the demo data are in <code>tests/fixtures/rulesets/</code>.</li>
@@ -878,7 +900,7 @@
 * <strong>PowerShell module</strong> (<a href="powershell/">powershell/</a>, also manages the internet egress ranges, allowlist and categories, and imports internet exposure data) for Windows PowerShell 5.1 and PowerShell 7+: import flows and server lists from files or from any objects in the pipeline, import firewall rulesets and load balancer configs, and export flows, the inventory, firewall rules, migration plans and rule analysis findings to files or as objects.
 * <strong>Syslog exporters</strong> (<a href="exporters/">exporters/</a>) are standard-library Python only. They parse Palo Alto, FortiGate, Cisco ASA/FTD, Check Point, Juniper SRX, VMware NSX distributed firewall (<code>dfwpktlogs</code>), Azure Firewall diagnostic logs, Squid proxy access logs, pfSense/OPNsense, iptables/nftables (also Cumulus Linux ACL <code>LOG</code> lines), CEF/LEEF and generic key=value logs. Destination host names (SNI / HTTP Host, FortiGate <code>hostname</code>, PAN-OS URL logs, Azure Firewall application rules, Squid, CEF <code>dhost</code> / <code>request</code>, key=value <code>sni</code> / <code>http_host</code> / <code>url</code>) are passed on as <code>dst_fqdn</code> for the egress view. Output is canonical files, or batches pushed to the API, with resume state for cron runs or a follow mode.</p>
 <h2 id="quick-start">Quick start<a class="headerlink" href="#quick-start" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[ai]"</span><span class="w">            </span><span class="c1"># Python 3.10+; [ai]=Claude, [openai]=OpenAI-compatible, [ai-all]=both, none=no AI</span>
+<div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[ai]"</span><span class="w">            </span><span class="c1"># Python 3.10+; [ai]=Anthropic, [openai]=OpenAI-compatible, [ai-all]=both, none=no AI</span>
 lohkaus<span class="w"> </span>sample<span class="w">                 </span><span class="c1"># load a synthetic demo environment (optional)</span>
 lohkaus<span class="w"> </span>serve<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span><span class="w">      </span><span class="c1"># UI at http://localhost:8000, API docs at /docs</span>
 </code></pre></div>
@@ -1015,7 +1037,7 @@ python3<span class="w"> </span>-m<span class="w"> </span>syslog_exporter<span cl
 <tr>
 <td><code>LOHKAUS_AI_PROVIDER</code></td>
 <td><code>anthropic</code></td>
-<td><code>anthropic</code> (Claude) or <code>openai</code> (any OpenAI-compatible Chat Completions endpoint: OpenAI, Azure OpenAI, vLLM, Ollama, LM Studio, LocalAI, llama.cpp server, LiteLLM)</td>
+<td><code>anthropic</code> (Anthropic API) or <code>openai</code> (any OpenAI-compatible Chat Completions endpoint: OpenAI, Azure OpenAI, vLLM, Ollama, LM Studio, LocalAI, llama.cpp server, LiteLLM)</td>
 </tr>
 <tr>
 <td><code>LOHKAUS_AI_MODEL</code></td>
@@ -1047,7 +1069,7 @@ python3<span class="w"> </span>-m<span class="w"> </span>syslog_exporter<span cl
 <p>Provider, base URL and key are server-side settings only; the API never accepts them. <code>GET /api/v1/ai/status</code> shows the active backend (no secrets).</p>
 <h3 id="ai-backends">AI backends<a class="headerlink" href="#ai-backends" title="Permanent link">&para;</a></h3>
 <p>The prompt, the JSON response schema, validation, the hard-constraint check and the "crossing must not get worse" rule are the same for every backend. Only the transport differs.</p>
-<div class="highlight"><pre><span></span><code><span class="c1"># Anthropic Claude (default)</span>
+<div class="highlight"><pre><span></span><code><span class="c1"># Anthropic (default)</span>
 pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[ai]"</span>
 <span class="nb">export</span><span class="w"> </span><span class="nv">ANTHROPIC_API_KEY</span><span class="o">=</span>sk-ant-...
 
@@ -1071,6 +1093,21 @@ pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </s
 <span class="nb">export</span><span class="w"> </span><span class="nv">LOHKAUS_AI_JSON_MODE</span><span class="o">=</span>none
 </code></pre></div>
 <p>Small local models often give poor or invalid proposals. That is safe: unparseable answers and moves that break a constraint or increase crossing traffic are rejected, and the deterministic result is kept. The <code>ai</code> block of each recommendation reports <code>provider</code>, <code>model</code>, the changes applied and any error.</p>
+<h3 id="review-in-an-ai-chat-or-coding-agent-no-api-key">Review in an AI chat or coding agent (no API key)<a class="headerlink" href="#review-in-an-ai-chat-or-coding-agent-no-api-key" title="Permanent link">&para;</a></h3>
+<p>An AI chat app or coding agent can also review a recommendation, with no AI API key on the server. Open a recommendation and choose <strong>✦ Review in AI chat</strong>.</p>
+<ul>
+<li><strong>MCP link (admin).</strong> Creates a short-lived link (30 minutes to 24 hours, revocable under Admin → AI chat links) to Lohkaus's remote MCP endpoint. The link can only read the review context and recommendations and submit reviews. Add it to your client and ask <em>"Review the Lohkaus subnet recommendation with the lohkaus tools and submit your review."</em> The model reads the same summary the API-key review sends, and its review goes through the same checks: moves that break a hard constraint are rejected, and all moves are reverted if cross-subnet traffic would grow past the tolerance. The result is saved as a new recommendation.</li>
+</ul>
+<p><div class="highlight"><pre><span></span><code><span class="c1"># Codex: ~/.codex/config.toml</span>
+<span class="k">[mcp_servers.lohkaus]</span>
+<span class="n">url</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://lohkaus.example.com/mcp/t/lhc_..."</span>
+</code></pre></div>
+  <div class="highlight"><pre><span></span><code><span class="c1">// OpenCode: opencode.json</span>
+<span class="p">{</span><span class="nt">"mcp"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"lohkaus"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"remote"</span><span class="p">,</span><span class="w"> </span><span class="nt">"url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://lohkaus.example.com/mcp/t/lhc_..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"oauth"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">}}}</span>
+</code></pre></div>
+  Chat apps with custom MCP connectors: add the link as a connector. Any other MCP client that speaks Streamable HTTP can use <code>https://&lt;host&gt;/mcp</code> with <code>Authorization: Bearer lhc_...</code>. The endpoint supports both the current MCP revision (2026-07-28, stateless) and older clients that start with <code>initialize</code>.</p>
+<p><strong>Private networks:</strong> a web chat app connects from its provider's servers, so it needs a URL reachable from the internet. A coding agent (Codex, OpenCode, ...) connects from the machine it runs on, so inside your network an internal <code>http://</code> URL works and the review is still pushed back to Lohkaus. Set <code>LOHKAUS_PUBLIC_URL</code> if the links should use another host name than the one the browser uses.
+* <strong>Copy and paste.</strong> For a chat that can't reach the server at all: <strong>Copy prompt</strong>, paste it into any AI chat, then paste the JSON answer back into the dialog.</p>
 <h2 id="databases">Databases<a class="headerlink" href="#databases" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -1189,7 +1226,7 @@ openssl<span class="w"> </span>rand<span class="w"> </span>-hex<span class="w"> 
 </tr>
 <tr>
 <td><code>lohkaus/analysis/</code></td>
-<td>Subnet optimizer, AI refinement (Claude / OpenAI-compatible), firewall rule generation</td>
+<td>Subnet optimizer, AI refinement (Anthropic / OpenAI-compatible), firewall rule generation</td>
 </tr>
 <tr>
 <td><code>lohkaus/static/</code></td>
