@@ -1,4 +1,4 @@
-// Admin: API tokens (create / revoke, value shown once), Claude chat links (MCP) and the audit log.
+// Admin: API tokens (create / revoke, value shown once), AI chat links (MCP) and the audit log.
 import { api, session, hasRole } from '../api.js';
 import { html, setHTML, fmtDate, fmtNum, loading, emptyState, toast, toastError, openModal, confirmDialog, formData } from '../util.js';
 
@@ -13,7 +13,7 @@ export async function render(el) {
     setHTML(el, emptyState('Admins only', `Your role (${session.role || 'none'}) can't open the admin view.`));
     return null;
   }
-  setHTML(el, html`<div class="page-head"><h1>Admin</h1><span class="sub">API tokens, Claude chat links and audit log</span></div>
+  setHTML(el, html`<div class="page-head"><h1>Admin</h1><span class="sub">API tokens, AI chat links and audit log</span></div>
     ${authOff ? html`<div class="card note" id="auth-off-note" style="margin-bottom:16px"><b>Authentication is off</b> (<code>LOHKAUS_AUTH_MODE=none</code>).
       Reads are open${session.api_key_required ? ' and writes need the API key' : ' and so are writes'}. API tokens still work for exporters; set
       <code>LOHKAUS_AUTH_MODE=oidc</code> to require sign-in (see README → Authentication).</div>` : ''}
@@ -23,7 +23,7 @@ export async function render(el) {
       <div id="tok-list">${loading()}</div>
     </div>
     <div class="card flush" style="margin-bottom:16px">
-      <div class="card-head" style="padding:12px 16px"><h2>Claude chat links</h2><span class="sub small muted">short-lived MCP links for reviewing recommendations in Claude or a coding agent: create one from a recommendation (✦ Review in Claude chat)</span></div>
+      <div class="card-head" style="padding:12px 16px"><h2>AI chat links</h2><span class="sub small muted">short-lived MCP links for reviewing recommendations in an AI chat or coding agent: create one from a recommendation (✦ Review in AI chat)</span></div>
       <div id="chat-links">${loading()}</div>
     </div>
     <div class="card flush">
@@ -77,7 +77,7 @@ async function loadChatLinks() {
   let list;
   try { list = (await api.get('/ai/chat-links')) || []; } catch (e) { setHTML(box, emptyState('Could not load chat links', e.message)); return; }
   if (!list.length) {
-    setHTML(box, emptyState('No active chat links', 'Open a recommendation and choose “Review in Claude chat”.'));
+    setHTML(box, emptyState('No active chat links', 'Open a recommendation and choose “Review in AI chat”.'));
     return;
   }
   setHTML(box, html`<div class="table-wrap"><table class="tbl" id="chat-link-table"><thead><tr><th>Name</th><th>Token</th><th>Recommendation</th><th>Expires</th><th>Last used</th><th class="num">Reviews</th><th></th></tr></thead>
@@ -92,7 +92,7 @@ async function loadChatLinks() {
     const b = e.target.closest('[data-revoke-link]');
     if (!b) return;
     const t = list.find((x) => String(x.id) === b.dataset.revokeLink);
-    if (!t || !(await confirmDialog(`Revoke chat link “${t.name}”? Claude can't use it any more.`, { okLabel: 'Revoke' }))) return;
+    if (!t || !(await confirmDialog(`Revoke chat link “${t.name}”? Clients using it stop working.`, { okLabel: 'Revoke' }))) return;
     try { await api.del(`/ai/chat-links/${t.id}`); toast('Chat link revoked', 'success'); loadChatLinks(); loadAudit(); } catch (err) { toastError(err); }
   };
 }

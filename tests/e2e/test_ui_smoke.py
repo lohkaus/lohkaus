@@ -365,7 +365,7 @@ def test_review_in_claude_chat(page):
     assert "[mcp_servers.lohkaus]" in out and '"type": "remote"' in out
     page.fill("#cr-answer", '{"moves": [], "subnet_names": [], "rationales": [], "summary": "ok"}')
     page.click("#cr-submit")
-    page.wait_for_selector("#rec-detail >> text=reviewed in Claude chat")
+    page.wait_for_selector("#rec-detail >> text=reviewed in AI chat")
     goto(page, "admin")
     page.wait_for_selector("#chat-link-table tbody tr")
     page.click("#chat-link-table [data-revoke-link]")

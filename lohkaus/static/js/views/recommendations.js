@@ -34,7 +34,7 @@ export async function render(el, args) {
             <label class="field">Smallest subnet (min prefix)<input type="number" name="min_prefix" min="8" max="30" value="28"></label>
             <label class="field">Headroom<input type="number" name="headroom" min="0" max="5" step="0.05" value="0.5"><span class="hint">0.5 = 50% spare addresses for growth</span></label>
             <label class="field">Min connections<input type="number" name="min_connections" min="0" value="0"><span class="hint">ignore smaller flows</span></label>
-            <label class="check span-2"><input type="checkbox" name="use_ai" checked> Refine with AI (Claude) when configured</label>
+            <label class="check span-2"><input type="checkbox" name="use_ai" checked> Refine with AI when configured</label>
             <label class="check span-2"><input type="checkbox" name="include_deny"> Include denied flows in the analysis</label>
           </div><div class="form-actions"><button class="btn primary" type="submit" id="rec-run">✦ Run optimizer</button></div></form>
         </div>
@@ -141,7 +141,7 @@ function renderDetail(box, rec) {
       <div class="card-head"><h2 style="font-size:17px">${rec.name || `Recommendation #${rec.id}`}</h2>
         <span class="badge ${failed ? 'bad' : 'good'}">${rec.status || 'completed'}</span><span class="spacer"></span>
         ${rec.approved_at ? html`<span class="badge good" id="rec-approved" title="${fmtDate(rec.approved_at)}">✓ approved by ${rec.approved_by}</span>` : failed ? '' : html`<button class="btn small admin-only" id="rec-approve">Approve</button>`}
-        ${failed ? '' : html`<button class="btn small" id="rec-chat" title="Let Claude review this layout in a chat or a coding agent, without an API key on the server">✦ Review in Claude chat</button>`}
+        ${failed ? '' : html`<button class="btn small" id="rec-chat" title="Let an AI chat app or coding agent review this layout, without an API key on the server">✦ Review in AI chat</button>`}
         ${failed ? '' : html`<a class="btn small write-only" id="rec-plan" href="#/plans?rec=${rec.id}" title="Start your own subnet plan from this recommendation and compare the traffic flows">Re-subnet from this</a>`}
         <button class="btn small danger admin-only" id="rec-del">Delete</button></div>
       <div class="small muted">${fmtDate(rec.created_at)} · base <span class="mono">${p.base_cidr || '?'}</span> · level ${p.level || 'application'}

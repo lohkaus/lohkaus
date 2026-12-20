@@ -36,7 +36,7 @@ class ExternalReview:
 
     proposal: ai.Proposal
     via: str = "chat"
-    model: str = "Claude chat"
+    model: str = "AI chat"
 
 
 def normalize_params(params: dict[str, Any] | Any) -> dict[str, Any]:
@@ -86,7 +86,7 @@ def compute_result(
 ) -> dict[str, Any]:
     """Pure pipeline (no DB): optimizer -> AI -> firewall. Raises OptimizerError on bad input.
 
-    ``review``: a proposal written in a Claude chat (MCP or copy/paste) instead of calling the AI backend."""
+    ``review``: a proposal written in an AI chat (MCP or copy/paste) instead of calling the AI backend."""
     problem = Problem(graph, policies, params)
     layout = problem.solve()
     if review is not None:

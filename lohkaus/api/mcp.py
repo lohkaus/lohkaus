@@ -1,7 +1,7 @@
-"""Remote MCP endpoint: a Claude chat reviews recommendations without a server-side API key.
+"""Remote MCP endpoint: an AI chat or coding agent reviews recommendations without a server-side API key.
 
-``POST /mcp/t/<token>`` (for claude.ai custom connectors, which take a URL) or ``POST /mcp`` with
-``Authorization: Bearer <token>`` (Claude Code: ``claude mcp add --transport http ...``). Tokens are the
+``POST /mcp/t/<token>`` (for chat apps whose custom connectors take a URL) or ``POST /mcp`` with
+``Authorization: Bearer <token>`` (coding agents). Tokens are the
 short-lived chat links an admin creates (``api/chat.py``); a link only reaches the tools below.
 
 Streamable HTTP, stateless, JSON responses (no SSE, no sessions). Dual-era:
@@ -91,7 +91,7 @@ TOOLS: list[dict[str, Any]] = [
                 "name": {"type": "string", "maxLength": 200,
                          "description": "Optional name for the new recommendation"},
                 "model": {"type": "string", "maxLength": 100,
-                          "description": "Your model name, e.g. claude-opus-5-5 (shown with the review)"},
+                          "description": "Your model name (shown with the review)"},
             },
             "required": ["moves", "subnet_names", "rationales", "summary"],
         },
@@ -138,7 +138,7 @@ def _rpc_error(req_id: Any, err: RpcError) -> JSONResponse:
 def _origin_ok(request: Request) -> bool:
     origin = request.headers.get("origin")
     if not origin:
-        return True  # server-to-server clients (claude.ai's connector backend, Claude Code) send none
+        return True  # server-to-server clients (chat app connector backends, coding agents) send none
     allowed = {f"{request.url.scheme}://{request.headers.get('host', '')}"}
     if get_settings().public_url:
         u = urlsplit(get_settings().public_url)
@@ -302,11 +302,11 @@ def tool_submit_review(db, link: ChatLink, request: Request, args: dict) -> dict
     except ValidationError as exc:
         raise ToolError(f"Invalid review: {exc}") from exc
     model = str(args.get("model") or "").strip()
-    model = f"{model} (chat)" if model else "Claude chat"
+    model = f"{model} (chat)" if model else "AI chat"
     name = str(args.get("name") or "").strip()
     if not name:
         src = db.get(Recommendation, link.recommendation_id) if link.recommendation_id else None
-        name = f"{src.name if src else 'proposal'}: reviewed in Claude chat"
+        name = f"{src.name if src else 'proposal'}: reviewed in AI chat"
     rec = chat.submit_review(db, link.params or {}, proposal, name, "mcp", model)
     link.submissions += 1
     db.commit()

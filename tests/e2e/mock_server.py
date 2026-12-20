@@ -868,7 +868,7 @@ def create_app() -> FastAPI:
         audit_add("token.revoke", str(tid), {"name": t["name"]})
         return Response(status_code=204)
 
-    # Claude chat review: MCP links and the copy/paste fallback
+    # AI chat review: MCP links and the copy/paste fallback
     chat_links: list[dict] = []
 
     @app.get(V + "/ai/chat-links")
@@ -881,7 +881,7 @@ def create_app() -> FastAPI:
         lid = len(chat_links) + 1
         value = f"lhc_mock{lid:04d}secretvalue"
         now = datetime.now(timezone.utc)
-        link = {"id": lid, "name": f"Claude review of #{body.get('recommendation_id')}", "prefix": value[:8],
+        link = {"id": lid, "name": f"AI chat review of #{body.get('recommendation_id')}", "prefix": value[:8],
                 "recommendation_id": body.get("recommendation_id"), "params": {}, "created_by": "anonymous",
                 "created_at": now.isoformat(), "last_used_at": None, "submissions": 0, "revoked": False, "expired": False,
                 "expires_at": (now + timedelta(minutes=int(body.get("ttl_minutes") or 60))).isoformat()}
@@ -910,7 +910,7 @@ def create_app() -> FastAPI:
             json.loads(body["response"][body["response"].index("{"):body["response"].rindex("}") + 1])
         except ValueError:
             raise HTTPException(422, "could not parse pasted response")
-        rec = st.create_recommendation({"name": "reviewed in Claude chat", "use_ai": False})
+        rec = st.create_recommendation({"name": "reviewed in AI chat", "use_ai": False})
         return {"id": rec["id"], "name": rec["name"], "status": rec["status"], "error": None, "metrics": None,
                 "changes": [], "violations": 0}
 

@@ -57,7 +57,7 @@ def call(client, url, name, args=None):
 def test_chat_link_lifecycle(client, data):
     link = make_link(client, data["id"], ttl_minutes=30)
     assert link["token"].startswith("lhc_") and link["mcp_url"].endswith("/mcp/t/" + link["token"])
-    assert link["params"]["base_cidr"] == "10.100.0.0/16" and link["name"] == "Claude review of base"
+    assert link["params"]["base_cidr"] == "10.100.0.0/16" and link["name"] == "AI chat review of base"
     listed = client.get("/api/v1/ai/chat-links").json()
     assert [x["id"] for x in listed] == [link["id"]] and "token" not in listed[0]
     assert client.post("/api/v1/ai/chat-links", json={"recommendation_id": 9999}).status_code == 404
@@ -111,7 +111,7 @@ def test_modern_client_full_review(client, data):
     rec = client.get(f"/api/v1/recommendations/{out['id']}").json()
     blk = rec["result"]["ai"]
     assert blk["used"] is True and blk["provider"] == "mcp" and blk["model"] == "claude-test (chat)"
-    assert blk["summary"] == "Reviewed in a chat." and rec["name"] == "base: reviewed in Claude chat"
+    assert blk["summary"] == "Reviewed in a chat." and rec["name"] == "base: reviewed in AI chat"
     assert rec["params"]["base_cidr"] == "10.100.0.0/16"
     named = {s["name"]: s for s in rec["result"]["subnets"]}
     assert named["renamed-by-chat"]["rationale"] == "Chat rationale."

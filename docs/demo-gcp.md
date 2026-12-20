@@ -4,7 +4,7 @@ The public demo at <https://demo.lohkaus.eu> is the released container image wit
 
 - **Image:** [`deploy/demo/Dockerfile`](https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/Dockerfile) puts the demo data on top of `ghcr.io/lohkaus/lohkaus:latest`. [`deploy/demo/seed.py`](https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/seed.py) fills it with:
     - about 5000 flows between 25 applications in deliberately messy subnets (PCI systems next to ordinary app servers, test databases next to production ones), plus 6 segmentation policies;
-    - a subnet recommendation from the optimizer and a second one reviewed by Claude, both with migration plans. The review was written by Claude for this data and is kept in [`deploy/demo/claude_review.json`](https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/claude_review.json), so the demo needs no API key. The seed replays it through the same validation as a live review;
+    - a subnet recommendation from the optimizer and a second one reviewed by an AI model, both with migration plans. The review was written by the model for this data and is kept in [`deploy/demo/claude_review.json`](https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/claude_review.json), so the demo needs no API key. The seed replays it through the same validation as a live review;
     - two re-subnet plans: one copied from the best recommendation, and a hand-made "quick wins" plan that only moves the PCI and test systems out of the flat network;
     - seven analysed firewall rulesets (PAN-OS, FortiGate, Cisco ASA, NSX, Azure Firewall, iptables, NVIDIA Onyx);
     - four load balancer configurations (NetScaler, F5 BIG-IP, NSX Advanced LB, Azure App Gateway / Front Door / Load Balancer);

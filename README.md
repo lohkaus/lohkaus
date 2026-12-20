@@ -4,7 +4,7 @@
 
 > **About the name.** *Lohkaus* (say "LOH-kows") is Finnish for splitting something into blocks or segments. It comes from *lohko*, "block, segment", which is what the tool does to a network: it divides flat networks into segments based on the traffic that really flows between them.
 
-Lohkaus shows the network flows between applications in an existing environment. It then recommends a subnet structure that keeps as much traffic as possible inside subnets while still meeting your segmentation requirements, and generates the firewall rules that design needs. Claude can review and refine the recommendation.
+Lohkaus shows the network flows between applications in an existing environment. It then recommends a subnet structure that keeps as much traffic as possible inside subnets while still meeting your segmentation requirements, and generates the firewall rules that design needs. An AI model can review and refine the recommendation.
 
 ![Flow map with zone and environment border crossings highlighted](docs/screenshots/flow-map.png)
 
@@ -18,7 +18,7 @@ Lohkaus shows the network flows between applications in an existing environment.
                                                                       ▼
                                       ┌──────────────── lohkaus (FastAPI) ────────────────┐
                                       │ flow DB (SQLite / PostgreSQL)  ◄── REST API /api/v1   │
-                                      │ graph builder ─► subnet optimizer ─► Claude review    │
+                                      │ graph builder ─► subnet optimizer ─► AI review        │
                                       │                     │                                 │
                                       │                     └─► firewall rules (7 formats)    │
                                       │ web UI (flow map, inventory, policies, recommendations)│
@@ -27,7 +27,7 @@ Lohkaus shows the network flows between applications in an existing environment.
 
 * **Generic flow database and API.** Every source is converted into one [canonical flow record](docs/API.md#canonical-flow-record). Only `src_ip` and `dst_ip` are required. Flows are stored aggregated per (source, src, dst, protocol, port, action), so importing the same traffic again only adds to the counters. Endpoints are mapped to applications from app hints in the flows, from CIDR mapping rules, or from an imported server list.
 * **Visualization.** An interactive map at application or endpoint level. Nodes can be coloured or grouped by zone, environment or current subnet. Connections that cross **security zone** or **environment** borders are highlighted, and there is a border-crossings table. You can filter by environment, zone or selected applications (with or without their neighbours). Group view collapses each zone, environment or subnet into one node, so only group-to-group connections are drawn; servers without a group stay as individual nodes. You can expand a group to drill into it. On busy maps the smallest connections are hidden until you click "show".
-* **Subnet recommendation.** Hard segmentation requirements are applied first: zone isolation, environment isolation, apps kept together or apart, isolated apps, max hosts per subnet, and denied zone pairs. Within those limits, apps are grouped to minimise traffic crossing subnets. Address blocks are then allocated from your base range, with each zone kept contiguous so it can be summarised. An LLM then reviews the proposal: Claude (`claude-opus-5-5`, default) or any OpenAI-compatible model, including self-hosted ones (see [AI backends](#ai-backends)). It can propose moves between subnets, names and rationales. Every move is checked against the hard constraints, and the AI version is only kept if cross-subnet traffic doesn't get worse. If no API credentials are configured, the deterministic result is used.
+* **Subnet recommendation.** Hard segmentation requirements are applied first: zone isolation, environment isolation, apps kept together or apart, isolated apps, max hosts per subnet, and denied zone pairs. Within those limits, apps are grouped to minimise traffic crossing subnets. Address blocks are then allocated from your base range, with each zone kept contiguous so it can be summarised. An LLM then reviews the proposal: the Anthropic API (default) or any OpenAI-compatible model, including self-hosted ones (see [AI backends](#ai-backends)). It can propose moves between subnets, names and rationales. Every move is checked against the hard constraints, and the AI version is only kept if cross-subnet traffic doesn't get worse. If no API credentials are configured, the deterministic result is used.
 * **User-driven re-subnetting** ([API](docs/API.md#subnet-plans-user-driven-re-subnetting), UI "Re-subnet"). Design your own layout: start from today's subnets or from a recommendation, create subnets and move applications into them, or expand an application and move single servers (the rest follow their application); anything you don't move stays where it is, and new subnets get CIDRs that don't clash with today's. The plan is evaluated live, side by side with the current subnets and a recommendation, on the same endpoint-level flows: crossing traffic, firewall rules needed, subnet pairs, requirement violations and endpoints re-addressed, three subnet-traffic graphs, and a per application pair table showing whether each flow stays inside a subnet or crosses (and between which subnets) in each layout. The plan's firewall rules export in the same seven formats.
 * **Firewall rules** for the target design are exported as JSON, CSV, iptables, nftables, Palo Alto (set commands), FortiGate or Cisco ASA, or as an [Aerleon](docs/INTEGRATIONS.md#aerleon-policy-export) policy that `aclgen` turns into configs for Cisco IOS / NX-OS / IOS XR, Juniper, Arista, Nokia SR Linux, SONiC, OpenConfig, NSX-T, PF, nftables, Windows and more.
 * **Rule analysis of existing firewalls** ([API](docs/API.md#rule-analysis-existing-rulesets), UI "Rule analysis"). Import today's ruleset (PAN-OS set commands or XML, FortiGate, Cisco ASA, iptables-save, `nft list ruleset`, NVIDIA/Mellanox switch ACLs from Onyx or Cumulus Linux, VMware NSX distributed / gateway firewall rules from the Policy API, Azure Firewall policies from an ARM export or the `az` CLI; objects and groups are resolved) and compare it with the observed flows: hits per rule (the `rule` name in flow logs counts directly, first-match evaluation otherwise), unused rules, overly broad rules (any/any, large port ranges, /16+ destinations) with the traffic that really uses them and a suggested tightened rule, shadowed rules (redundant or conflicting), denied flows that may indicate breakage, and allowed flows no rule permits. Findings export as CSV. Synthetic sample configs for the demo data are in `tests/fixtures/rulesets/`.
@@ -48,7 +48,7 @@ Lohkaus shows the network flows between applications in an existing environment.
 ## Quick start
 
 ```sh
-pip install -e ".[ai]"            # Python 3.10+; [ai]=Claude, [openai]=OpenAI-compatible, [ai-all]=both, none=no AI
+pip install -e ".[ai]"            # Python 3.10+; [ai]=Anthropic, [openai]=OpenAI-compatible, [ai-all]=both, none=no AI
 lohkaus sample                 # load a synthetic demo environment (optional)
 lohkaus serve --port 8000      # UI at http://localhost:8000, API docs at /docs
 ```
@@ -106,7 +106,7 @@ python3 -m syslog_exporter '/var/log/firewalls/*.log' --state /var/lib/lohkaus/e
 | `LOHKAUS_DNSDUMPSTER_API_KEY` | empty | DNSDumpster API key for the fetch; `LOHKAUS_INTERNETDB_URL` / `LOHKAUS_DNSDUMPSTER_URL` override the service URLs |
 | `LOHKAUS_AKVORADO_CLICKHOUSE_URL` | empty | Akvorado's ClickHouse HTTP URL (e.g. `http://clickhouse:8123`) to import flows from; `_USER`, `_PASSWORD`, `_DATABASE` (default `default`) set the read-only login. See [Integrations](docs/INTEGRATIONS.md) |
 | `LOHKAUS_AI_ENABLED` | `1` | Set to `0` to never call the AI |
-| `LOHKAUS_AI_PROVIDER` | `anthropic` | `anthropic` (Claude) or `openai` (any OpenAI-compatible Chat Completions endpoint: OpenAI, Azure OpenAI, vLLM, Ollama, LM Studio, LocalAI, llama.cpp server, LiteLLM) |
+| `LOHKAUS_AI_PROVIDER` | `anthropic` | `anthropic` (Anthropic API) or `openai` (any OpenAI-compatible Chat Completions endpoint: OpenAI, Azure OpenAI, vLLM, Ollama, LM Studio, LocalAI, llama.cpp server, LiteLLM) |
 | `LOHKAUS_AI_MODEL` | `claude-opus-5-5` (anthropic); `OPENAI_MODEL` or unset (openai) | Model used for recommendation review. Required for `openai`: if unset, AI is skipped with a message asking you to set it. Can be overridden per run with `ai_model` in the recommendation request |
 | `LOHKAUS_AI_BASE_URL` | SDK default | API base URL, e.g. `http://localhost:11434/v1` (Ollama), `http://vllm:8000/v1` |
 | `LOHKAUS_AI_API_KEY` | empty | API key. Falls back to `OPENAI_API_KEY` (openai) or `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `ant auth login` profile (anthropic). For a self-hosted server without auth leave it empty; a placeholder key is sent |
@@ -120,7 +120,7 @@ Provider, base URL and key are server-side settings only; the API never accepts 
 The prompt, the JSON response schema, validation, the hard-constraint check and the "crossing must not get worse" rule are the same for every backend. Only the transport differs.
 
 ```sh
-# Anthropic Claude (default)
+# Anthropic (default)
 pip install -e ".[ai]"
 export ANTHROPIC_API_KEY=sk-ant-...
 
@@ -146,16 +146,12 @@ export LOHKAUS_AI_JSON_MODE=none
 
 Small local models often give poor or invalid proposals. That is safe: unparseable answers and moves that break a constraint or increase crossing traffic are rejected, and the deterministic result is kept. The `ai` block of each recommendation reports `provider`, `model`, the changes applied and any error.
 
-### Review in a Claude chat (no API key)
+### Review in an AI chat or coding agent (no API key)
 
-You can also have Claude review a recommendation without any API key on the server. Open a recommendation and choose **✦ Review in Claude chat**.
+An AI chat app or coding agent can also review a recommendation, with no AI API key on the server. Open a recommendation and choose **✦ Review in AI chat**.
 
-* **MCP link (admin).** Creates a short-lived link (30 minutes to 24 hours, revocable under Admin → Claude chat links) to Lohkaus's remote MCP endpoint. The link can only read the review context and recommendations and submit reviews. Add it to your client and ask *"Review the Lohkaus subnet recommendation with the lohkaus tools and submit your review."* Claude reads the same summary the API-key review sends, and its review goes through the same checks: moves that break a hard constraint are rejected, and all moves are reverted if cross-subnet traffic would grow past the tolerance. The result is saved as a new recommendation.
+* **MCP link (admin).** Creates a short-lived link (30 minutes to 24 hours, revocable under Admin → AI chat links) to Lohkaus's remote MCP endpoint. The link can only read the review context and recommendations and submit reviews. Add it to your client and ask *"Review the Lohkaus subnet recommendation with the lohkaus tools and submit your review."* The model reads the same summary the API-key review sends, and its review goes through the same checks: moves that break a hard constraint are rejected, and all moves are reverted if cross-subnet traffic would grow past the tolerance. The result is saved as a new recommendation.
 
-  ```sh
-  # Claude Code
-  claude mcp add --transport http lohkaus "https://lohkaus.example.com/mcp/t/lhc_..."
-  ```
   ```toml
   # Codex: ~/.codex/config.toml
   [mcp_servers.lohkaus]
@@ -165,10 +161,10 @@ You can also have Claude review a recommendation without any API key on the serv
   // OpenCode: opencode.json
   {"mcp": {"lohkaus": {"type": "remote", "url": "https://lohkaus.example.com/mcp/t/lhc_...", "oauth": false}}}
   ```
-  claude.ai and Claude Desktop: *Settings → Connectors → Add custom connector* with the link. Any other MCP client that speaks Streamable HTTP can use `https://<host>/mcp` with `Authorization: Bearer lhc_...`. The endpoint supports both the current MCP revision (2026-07-28, stateless) and older clients that start with `initialize`.
+  Chat apps with custom MCP connectors: add the link as a connector. Any other MCP client that speaks Streamable HTTP can use `https://<host>/mcp` with `Authorization: Bearer lhc_...`. The endpoint supports both the current MCP revision (2026-07-28, stateless) and older clients that start with `initialize`.
 
-  **Private networks:** Claude in the browser connects from Anthropic's servers, so it needs a URL reachable from the internet. A coding agent (Claude Code, Codex, OpenCode, ...) connects from the machine it runs on, so inside your network an internal `http://` URL works and the review is still pushed back to Lohkaus. Set `LOHKAUS_PUBLIC_URL` if the links should use another host name than the one the browser uses.
-* **Copy and paste.** For a chat that can't reach the server at all: **Copy prompt**, paste it into any Claude chat, then paste Claude's JSON answer back into the dialog.
+  **Private networks:** a web chat app connects from its provider's servers, so it needs a URL reachable from the internet. A coding agent (Codex, OpenCode, ...) connects from the machine it runs on, so inside your network an internal `http://` URL works and the review is still pushed back to Lohkaus. Set `LOHKAUS_PUBLIC_URL` if the links should use another host name than the one the browser uses.
+* **Copy and paste.** For a chat that can't reach the server at all: **Copy prompt**, paste it into any AI chat, then paste the JSON answer back into the dialog.
 
 ## Databases
 
@@ -275,7 +271,7 @@ Every response sets `Content-Security-Policy` (same-origin scripts only, no inli
 | `lohkaus/api/` | REST endpoints (contract in [docs/API.md](docs/API.md)) |
 | `lohkaus/auth.py`, `audit.py`, `dbcompat.py` | Authentication / role matrix / API tokens, audit log, portable-SQL helpers (SQL Server) |
 | `lohkaus/services/` | Ingest, format parsing, CIDR mapping, server import, graph builder |
-| `lohkaus/analysis/` | Subnet optimizer, AI refinement (Claude / OpenAI-compatible), firewall rule generation |
+| `lohkaus/analysis/` | Subnet optimizer, AI refinement (Anthropic / OpenAI-compatible), firewall rule generation |
 | `lohkaus/static/` | Web UI (plain ES modules, Cytoscape.js bundled, no build step) |
 | `exporters/` | Standalone syslog exporters |
 | `powershell/` | `Lohkaus` PowerShell module for importing and exporting data |

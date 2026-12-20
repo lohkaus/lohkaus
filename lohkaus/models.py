@@ -240,7 +240,7 @@ class ApiToken(Base):
 
 
 class ChatLink(Base):
-    """A short-lived link that lets a Claude chat review a recommendation through the MCP endpoint.
+    """A short-lived link that lets an AI chat or coding agent review a recommendation through the MCP endpoint.
 
     ``<public url>/mcp/t/<token>`` (or ``/mcp`` with ``Authorization: Bearer <token>``). Only the SHA-256 of
     the token is stored. The link can read the review context and recommendations and submit reviews, which

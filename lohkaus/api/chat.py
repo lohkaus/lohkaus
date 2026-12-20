@@ -1,8 +1,8 @@
-"""Review recommendations in a Claude chat instead of with a server-side API key.
+"""Review recommendations in an AI chat instead of with a server-side API key.
 
 * ``/api/v1/ai/chat-links`` (admin): short-lived links for the MCP endpoint (``api/mcp.py``). An admin
-  adds the link to Claude as a connector and asks for a review in the chat.
-* ``/api/v1/ai/chat-prompt`` + ``/api/v1/ai/chat-review``: the copy/paste fallback for servers Claude can't
+  adds the link to a chat app or coding agent as a connector and asks for a review in the chat.
+* ``/api/v1/ai/chat-prompt`` + ``/api/v1/ai/chat-review``: the copy/paste fallback for servers the chat can't
   reach: copy the prompt into any chat, paste the JSON answer back.
 
 Either way the proposal goes through the same checks as the API-key review (``ai.apply_proposal``) and
@@ -98,7 +98,7 @@ def create_chat_link(body: ChatLinkCreate, request: Request, db: Session = DB) -
     value = CHAT_TOKEN_PREFIX + secrets.token_urlsafe(32)
     p = auth.current_principal(request)
     link = ChatLink(
-        name=(body.name or "").strip() or f"Claude review of {rec_name}", token_hash=auth.hash_token(value),
+        name=(body.name or "").strip() or f"AI chat review of {rec_name}", token_hash=auth.hash_token(value),
         prefix=value[:8], recommendation_id=body.recommendation_id, params=params,
         created_by=p.actor if p else None, submissions=0, revoked=False,
         expires_at=datetime.now(timezone.utc) + timedelta(minutes=body.ttl_minutes),
@@ -141,7 +141,7 @@ def link_for_token(db: Session, token: str) -> ChatLink:
 # --------------------------------------------------------------------------- copy/paste fallback
 @router.get("/chat-prompt")
 def chat_prompt(recommendation_id: int | None = Query(None), db: Session = DB) -> dict:
-    """The review prompt for any Claude chat: the same instructions and environment summary the API-key
+    """The review prompt for any AI chat: the same instructions and environment summary the API-key
     review sends. Paste the answer to ``POST /api/v1/ai/chat-review``."""
     params, name = base_params(db, recommendation_id)
     try:
@@ -152,10 +152,10 @@ def chat_prompt(recommendation_id: int | None = Query(None), db: Session = DB) -
 
 
 class ChatReviewIn(BaseModel):
-    response: str = Field(..., min_length=2, max_length=2_000_000, description="Claude's JSON answer, as pasted")
+    response: str = Field(..., min_length=2, max_length=2_000_000, description="The chat's JSON answer, as pasted")
     recommendation_id: int | None = None
     name: str | None = Field(None, max_length=200)
-    model: str | None = Field(None, max_length=100, description="Who wrote the review, e.g. claude-opus-5-5")
+    model: str | None = Field(None, max_length=100, description="Who wrote the review, e.g. the model name")
 
 
 @router.post("/chat-review", status_code=201)
@@ -165,9 +165,9 @@ def chat_review(body: ChatReviewIn, request: Request, db: Session = DB) -> dict:
     try:
         proposal = ai.parse_proposal(body.response, "pasted", lenient=True)
     except ai.AIUnavailable as exc:
-        raise HTTPException(status_code=422, detail=f"{exc}. Paste the whole JSON object Claude wrote.") from exc
-    model = (body.model or "").strip() or "Claude chat (pasted)"
-    rec = submit_review(db, params, proposal, (body.name or "").strip() or f"{rec_name}: reviewed in Claude chat",
+        raise HTTPException(status_code=422, detail=f"{exc}. Paste the whole JSON object from the answer.") from exc
+    model = (body.model or "").strip() or "AI chat (pasted)"
+    rec = submit_review(db, params, proposal, (body.name or "").strip() or f"{rec_name}: reviewed in AI chat",
                         "paste", model)
     record(request, "recommendation.chat_review", rec.id, {"via": "paste", "from": body.recommendation_id,
                                                           "moves": len(proposal.moves)})
