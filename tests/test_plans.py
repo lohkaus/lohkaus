@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from netflowviz.analysis import plans
-from netflowviz.sample import load_sample
+from lohkaus.analysis import plans
+from lohkaus.sample import load_sample
 
 # ----------------------------------------------------------------------------- pure core
 
@@ -215,7 +215,7 @@ def test_plans_api_seed_current_and_errors(client, session):
 
 
 def test_plan_compare_is_viewer_level():
-    from netflowviz.auth import required_role
+    from lohkaus.auth import required_role
 
     assert required_role("POST", "/api/v1/plans/compare") == "viewer"
     assert required_role("POST", "/api/v1/plans") == "analyst"

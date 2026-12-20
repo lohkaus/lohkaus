@@ -1,6 +1,6 @@
 ##
 ## SYNTHETIC NVIDIA Onyx running-config for tests and demos - not a real switch.
-## Top-of-rack switch in front of the database subnet of `netflowviz sample`.
+## Top-of-rack switch in front of the database subnet of `lohkaus sample`.
 ##
    hostname sw-db-tor-01
 ##

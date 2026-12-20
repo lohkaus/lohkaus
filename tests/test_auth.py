@@ -14,12 +14,12 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
-from netflowviz import auth
-from netflowviz import db as dbmod
-from netflowviz.main import create_app
+from lohkaus import auth
+from lohkaus import db as dbmod
+from lohkaus.main import create_app
 
 ISSUER = "https://idp.test/realms/netflow"
-CLIENT_ID = "netflowviz"
+CLIENT_ID = "lohkaus"
 FLOWS = [{"src_ip": "10.0.0.1", "dst_ip": "10.0.1.1", "dst_port": 443},
          {"src_ip": "10.0.0.2", "dst_ip": "10.0.1.1", "dst_port": 5432}]
 
@@ -72,15 +72,15 @@ def idp(monkeypatch):
 
 @pytest.fixture()
 def oidc_app(tmp_path, monkeypatch, idp):
-    monkeypatch.delenv("NETFLOWVIZ_API_KEY", raising=False)
-    monkeypatch.setenv("NETFLOWVIZ_AI_ENABLED", "0")
-    monkeypatch.setenv("NETFLOWVIZ_AUTH_MODE", "oidc")
-    monkeypatch.setenv("NETFLOWVIZ_OIDC_ISSUER", ISSUER)
-    monkeypatch.setenv("NETFLOWVIZ_OIDC_CLIENT_ID", CLIENT_ID)
-    monkeypatch.setenv("NETFLOWVIZ_OIDC_ROLES_CLAIM", "realm_access.roles")
-    monkeypatch.setenv("NETFLOWVIZ_OIDC_ROLE_MAP", "admin:nf-admin,analyst:nf-analyst|nf-ops,viewer:nf-viewer")
-    monkeypatch.setenv("NETFLOWVIZ_SESSION_SECRET", "s3cret-for-tests")
-    monkeypatch.setenv("NETFLOWVIZ_PUBLIC_URL", "http://testserver")
+    monkeypatch.delenv("LOHKAUS_API_KEY", raising=False)
+    monkeypatch.setenv("LOHKAUS_AI_ENABLED", "0")
+    monkeypatch.setenv("LOHKAUS_AUTH_MODE", "oidc")
+    monkeypatch.setenv("LOHKAUS_OIDC_ISSUER", ISSUER)
+    monkeypatch.setenv("LOHKAUS_OIDC_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setenv("LOHKAUS_OIDC_ROLES_CLAIM", "realm_access.roles")
+    monkeypatch.setenv("LOHKAUS_OIDC_ROLE_MAP", "admin:nf-admin,analyst:nf-analyst|nf-ops,viewer:nf-viewer")
+    monkeypatch.setenv("LOHKAUS_SESSION_SECRET", "s3cret-for-tests")
+    monkeypatch.setenv("LOHKAUS_PUBLIC_URL", "http://testserver")
     application = create_app(f"sqlite:///{tmp_path / 'auth.db'}")
     yield application
     if dbmod._engine is not None:
@@ -117,7 +117,7 @@ def test_none_mode_unchanged(client):
 
 
 def test_legacy_api_key_none_mode(client, monkeypatch):
-    monkeypatch.setenv("NETFLOWVIZ_API_KEY", "k3y")
+    monkeypatch.setenv("LOHKAUS_API_KEY", "k3y")
     assert client.get("/api/v1/stats").status_code == 200  # reads stay open
     assert client.post("/api/v1/flows/import", json={"flows": FLOWS}).status_code == 401
     assert client.post("/api/v1/flows/import", json={"flows": FLOWS}, headers={"X-API-Key": "nope"}).status_code == 401
@@ -128,7 +128,7 @@ def test_legacy_api_key_none_mode(client, monkeypatch):
 
 
 def test_api_tokens_in_none_mode_with_key(client, monkeypatch):
-    monkeypatch.setenv("NETFLOWVIZ_API_KEY", "k3y")
+    monkeypatch.setenv("LOHKAUS_API_KEY", "k3y")
     tok = make_token(client, {"X-API-Key": "k3y"}, role="analyst")
     assert client.post("/api/v1/flows/import", json={"flows": FLOWS}, headers={"X-API-Key": tok}).status_code == 200
     assert client.delete("/api/v1/flows", headers={"X-API-Key": tok}).status_code == 403
@@ -191,7 +191,7 @@ def test_admin_can_delete_manage_tokens_and_approve(oc, idp):
 
 def test_no_role_is_forbidden_and_default_role(oc, idp, monkeypatch):
     assert oc.get("/api/v1/stats", headers=bearer(idp, None)).status_code == 403
-    monkeypatch.setenv("NETFLOWVIZ_OIDC_DEFAULT_ROLE", "viewer")
+    monkeypatch.setenv("LOHKAUS_OIDC_DEFAULT_ROLE", "viewer")
     assert oc.get("/api/v1/stats", headers=bearer(idp, None)).status_code == 200
 
 
@@ -216,8 +216,8 @@ def test_bearer_signed_by_unknown_key_rejected(oc, idp):
 
 
 def test_extra_audience(oc, idp, monkeypatch):
-    monkeypatch.setenv("NETFLOWVIZ_OIDC_AUDIENCE", "api://netflowviz,netflowviz")
-    assert oc.get("/api/v1/stats", headers=bearer(idp, "viewer", aud="api://netflowviz")).status_code == 200
+    monkeypatch.setenv("LOHKAUS_OIDC_AUDIENCE", "api://lohkaus,lohkaus")
+    assert oc.get("/api/v1/stats", headers=bearer(idp, "viewer", aud="api://lohkaus")).status_code == 200
 
 
 def test_role_mapping_helpers():
@@ -240,9 +240,9 @@ def test_role_mapping_helpers():
 
 
 def test_oidc_requires_settings(tmp_path, monkeypatch):
-    monkeypatch.setenv("NETFLOWVIZ_AUTH_MODE", "oidc")
-    monkeypatch.delenv("NETFLOWVIZ_OIDC_ISSUER", raising=False)
-    with pytest.raises(RuntimeError, match="NETFLOWVIZ_OIDC_ISSUER"):
+    monkeypatch.setenv("LOHKAUS_AUTH_MODE", "oidc")
+    monkeypatch.delenv("LOHKAUS_OIDC_ISSUER", raising=False)
+    with pytest.raises(RuntimeError, match="LOHKAUS_OIDC_ISSUER"):
         create_app(f"sqlite:///{tmp_path / 'x.db'}")
 
 
@@ -338,7 +338,7 @@ def test_scoped_viewer_token_refused(oc, idp):
 
 
 def test_legacy_key_is_admin_in_oidc_mode(oc, monkeypatch):
-    monkeypatch.setenv("NETFLOWVIZ_API_KEY", "legacy")
+    monkeypatch.setenv("LOHKAUS_API_KEY", "legacy")
     h = {"X-API-Key": "legacy"}
     assert oc.get("/api/v1/stats", headers=h).status_code == 200
     assert oc.delete("/api/v1/flows?confirm=true", headers=h).status_code == 200

@@ -11,14 +11,14 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from netflowviz.analysis.exposure import analyze, probe_verdict
-from netflowviz.analysis.exposure_import import (
+from lohkaus.analysis.exposure import analyze, probe_verdict
+from lohkaus.analysis.exposure_import import (
     ExposureError,
     detect_kind,
     parse_exposure,
 )
-from netflowviz.analysis.loadbalancers import parse_lb
-from netflowviz.models import DnsRecord
+from lohkaus.analysis.loadbalancers import parse_lb
+from lohkaus.models import DnsRecord
 
 FIX = Path(__file__).parent / "fixtures"
 EX = FIX / "exposure"
@@ -255,10 +255,10 @@ def test_fetch_disabled(client):
 
 
 def test_fetch(client, monkeypatch):
-    import netflowviz.api.exposure as ex
+    import lohkaus.api.exposure as ex
 
-    monkeypatch.setenv("NETFLOWVIZ_EXPOSURE_FETCH", "1")
-    monkeypatch.setenv("NETFLOWVIZ_DNSDUMPSTER_API_KEY", "k")
+    monkeypatch.setenv("LOHKAUS_EXPOSURE_FETCH", "1")
+    monkeypatch.setenv("LOHKAUS_DNSDUMPSTER_API_KEY", "k")
     seen = []
 
     def handler(req: httpx.Request) -> httpx.Response:

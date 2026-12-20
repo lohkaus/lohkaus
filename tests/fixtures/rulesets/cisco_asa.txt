@@ -1,5 +1,5 @@
 : SYNTHETIC Cisco ASA running-config for tests and demos - not a real device.
-: Internet edge in front of the DMZ of `netflowviz sample`.
+: Internet edge in front of the DMZ of `lohkaus sample`.
 hostname asa-edge-01
 !
 interface GigabitEthernet0/0

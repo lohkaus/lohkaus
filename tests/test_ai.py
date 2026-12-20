@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from netflowviz.analysis import ai
-from netflowviz.analysis.optimizer import Problem
-from netflowviz.analysis.service import compute_result
+from lohkaus.analysis import ai
+from lohkaus.analysis.optimizer import Problem
+from lohkaus.analysis.service import compute_result
 
 
 class FakeStream:
@@ -172,7 +172,7 @@ def test_sdk_auth_error_falls_back():
 def test_disabled_and_not_requested(monkeypatch):
     p, lay, _ = base()
     assert "use_ai=false" in ai.refine(p, lay, use_ai=False).block["error"]
-    monkeypatch.setenv("NETFLOWVIZ_AI_ENABLED", "0")
+    monkeypatch.setenv("LOHKAUS_AI_ENABLED", "0")
     assert "disabled" in ai.refine(p, lay).block["error"]
 
 
@@ -200,7 +200,7 @@ def test_recommendation_api_end_to_end(client):
     assert r.status_code == 201, r.text
     rec = r.json()
     assert rec["status"] == "completed", rec["error"]
-    assert rec["result"]["ai"]["used"] is False  # NETFLOWVIZ_AI_ENABLED=0 in conftest
+    assert rec["result"]["ai"]["used"] is False  # LOHKAUS_AI_ENABLED=0 in conftest
     assert rec["result"]["firewall_rules"][-1]["action"] == "deny"
     rid = rec["id"]
     lst = client.get("/api/v1/recommendations").json()

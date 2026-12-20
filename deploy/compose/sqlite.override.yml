@@ -4,7 +4,7 @@ services:
   app:
     depends_on: !reset {}
     environment:
-      NETFLOWVIZ_DATABASE_URL: sqlite:////data/netflowviz.db
+      LOHKAUS_DATABASE_URL: sqlite:////data/lohkaus.db
     volumes:
       - app-data:/data
 volumes:

@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from netflowviz import __version__
-from netflowviz.sample import generate_records, load_sample
+from lohkaus import __version__
+from lohkaus.sample import generate_records, load_sample
 
 API = "/api/v1"
 
@@ -371,7 +371,7 @@ def test_stats(client):
 
 
 def test_api_key_enforced(client, monkeypatch):
-    monkeypatch.setenv("NETFLOWVIZ_API_KEY", "s3cret")
+    monkeypatch.setenv("LOHKAUS_API_KEY", "s3cret")
     assert client.get(f"{API}/flows").status_code == 200  # GET is open
     r = client.post(f"{API}/flows/import", json={"flows": FLOWS})
     assert r.status_code == 401
@@ -380,7 +380,7 @@ def test_api_key_enforced(client, monkeypatch):
     r = client.post(f"{API}/flows/import", json={"flows": FLOWS}, headers={"X-API-Key": "s3cret"})
     assert r.status_code == 200
     assert client.delete(f"{API}/flows", params={"confirm": "true"}).status_code == 401
-    monkeypatch.delenv("NETFLOWVIZ_API_KEY")
+    monkeypatch.delenv("LOHKAUS_API_KEY")
     assert client.post(f"{API}/policies", json={"name": "m", "kind": "max_hosts",
                                                 "params": {"max_hosts": 5}}).status_code == 201
 

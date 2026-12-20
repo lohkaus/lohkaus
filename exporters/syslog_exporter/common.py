@@ -121,7 +121,7 @@ def clean_fqdn(value) -> Optional[str]:
     """Lowercase host name (no scheme, port, path, trailing dot); None for IPs and non-names.
 
     Accepts URLs too (``https://a.example.com/x`` -> ``a.example.com``). Same rules as the
-    server's ``netflowviz.services.fqdn.clean_fqdn``.
+    server's ``lohkaus.services.fqdn.clean_fqdn``.
     """
     if value is None:
         return None

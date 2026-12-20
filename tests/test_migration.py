@@ -10,10 +10,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from netflowviz.analysis import migration
-from netflowviz.analysis.service import DEFAULT_PARAMS, compute_result, load_policies
-from netflowviz.sample import load_sample
-from netflowviz.services.graph import build_graph
+from lohkaus.analysis import migration
+from lohkaus.analysis.service import DEFAULT_PARAMS, compute_result, load_policies
+from lohkaus.sample import load_sample
+from lohkaus.services.graph import build_graph
 
 # ----------------------------------------------------------------------------- helpers
 
@@ -325,7 +325,7 @@ def test_ai_review_failure_and_disabled():
 
 
 def test_ai_review_disabled_without_client(monkeypatch):
-    monkeypatch.setenv("NETFLOWVIZ_AI_ENABLED", "0")
+    monkeypatch.setenv("LOHKAUS_AI_ENABLED", "0")
     model, plan = pairs_env()
     _, block = migration.ai_review(model, plan)
     assert not block["used"] and "disabled" in block["error"]

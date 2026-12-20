@@ -1,6 +1,6 @@
-"""Mock Netflow Visualizer API for UI development and the Playwright smoke test.
+"""Mock Lohkaus API for UI development and the Playwright smoke test.
 
-Serves ``netflowviz/static`` exactly like the real backend (``/`` and ``/static``) and an
+Serves ``lohkaus/static`` exactly like the real backend (``/`` and ``/static``) and an
 in-memory implementation of the ``/api/v1`` contract in ``docs/API.md`` with deterministic
 demo data (a small shop with dmz / app / data / pci / mgmt zones), including a computed
 recommendation result.
@@ -24,7 +24,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-STATIC = Path(__file__).resolve().parents[2] / "netflowviz" / "static"
+STATIC = Path(__file__).resolve().parents[2] / "lohkaus" / "static"
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
 
 # name, zone, current subnet, host count
@@ -480,14 +480,14 @@ def render_rules(rules: list[dict], fmt: str) -> str:
             s, d = ipaddress.ip_network(r["src_cidr"]), ipaddress.ip_network(r["dst_cidr"])
             lines.append(f"access-list NFV extended permit {r['protocol']} {s.network_address} {s.netmask} {d.network_address} {d.netmask} eq {port}")
     if fmt == "nftables":
-        return "table inet netflowviz {\n chain forward {\n  type filter hook forward priority 0; policy drop;\n" + "\n".join(lines) + "\n }\n}\n"
+        return "table inet lohkaus {\n chain forward {\n  type filter hook forward priority 0; policy drop;\n" + "\n".join(lines) + "\n }\n}\n"
     if fmt == "fortigate":
         return "config firewall policy\n" + "\n".join(lines) + "\nend\n"
     return "\n".join(lines) + "\n"
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="netflowviz mock")
+    app = FastAPI(title="lohkaus mock")
     st = Store()
     app.state.store = st
     V = "/api/v1"
@@ -887,7 +887,7 @@ def create_app() -> FastAPI:
     def _migration():
         import sys
         sys.path.insert(0, str(STATIC.parents[1]))
-        from netflowviz.analysis import migration
+        from lohkaus.analysis import migration
         return migration
 
     @app.post(V + "/recommendations/{rid}/migration-plan", status_code=201)
@@ -941,8 +941,8 @@ def create_app() -> FastAPI:
 
 def _add_plan_routes(app: FastAPI, st: Store, V: str) -> None:
     """/api/v1/plans: in-memory, using the real (pure) plan evaluator over the mock endpoint graph."""
-    from netflowviz.analysis import firewall
-    from netflowviz.analysis.plans import PlanError, compare, seed_plan
+    from lohkaus.analysis import firewall
+    from lohkaus.analysis.plans import PlanError, compare, seed_plan
 
     plans: list[dict[str, Any]] = []
 
@@ -1036,8 +1036,8 @@ def _add_plan_routes(app: FastAPI, st: Store, V: str) -> None:
 
 def _add_ruleset_routes(app: FastAPI, st: Store, V: str) -> None:
     """/api/v1/rulesets: in-memory, using the real parsers and analysis engine (issue #6)."""
-    from netflowviz.analysis.rule_analysis import FINDING_FIELDS, analyze, findings_rows
-    from netflowviz.analysis.rulesets import Rule, RulesetError, parse_ruleset
+    from lohkaus.analysis.rule_analysis import FINDING_FIELDS, analyze, findings_rows
+    from lohkaus.analysis.rulesets import Rule, RulesetError, parse_ruleset
 
     rulesets: list[dict[str, Any]] = []
     analyses: dict[int, dict[str, Any]] = {}
@@ -1134,8 +1134,8 @@ def _add_ruleset_routes(app: FastAPI, st: Store, V: str) -> None:
 
 def _add_lb_routes(app: FastAPI, st: Store, V: str) -> None:
     """/api/v1/loadbalancers: in-memory, using the real parsers and analysis engine."""
-    from netflowviz.analysis.lb_analysis import DNS_FIELDS, RULE_FIELDS, analyze, csv_rows, dns_map
-    from netflowviz.analysis.loadbalancers import LbError, ParsedLb, parse_lb
+    from lohkaus.analysis.lb_analysis import DNS_FIELDS, RULE_FIELDS, analyze, csv_rows, dns_map
+    from lohkaus.analysis.loadbalancers import LbError, ParsedLb, parse_lb
 
     configs: list[dict[str, Any]] = []
     st.lb_configs = configs  # the exposure routes map to these
@@ -1229,9 +1229,9 @@ def _add_lb_routes(app: FastAPI, st: Store, V: str) -> None:
 
 def _add_exposure_routes(app: FastAPI, st: Store, V: str) -> None:
     """/api/v1/exposure: in-memory, using the real parsers and analysis engine."""
-    from netflowviz.analysis.exposure import analyze
-    from netflowviz.analysis.exposure_import import KIND_LABELS, ExposureError, parse_exposure
-    from netflowviz.analysis.loadbalancers import ParsedLb
+    from lohkaus.analysis.exposure import analyze
+    from lohkaus.analysis.exposure_import import KIND_LABELS, ExposureError, parse_exposure
+    from lohkaus.analysis.loadbalancers import ParsedLb
 
     imports: list[dict[str, Any]] = []
     nat: list[dict[str, Any]] = []

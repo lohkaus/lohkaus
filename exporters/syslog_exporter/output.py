@@ -1,4 +1,4 @@
-"""Outputs: CSV / NDJSON / JSON files (or stdout) and the Netflow Visualizer import API."""
+"""Outputs: CSV / NDJSON / JSON files (or stdout) and the Lohkaus import API."""
 
 from __future__ import annotations
 
@@ -141,7 +141,7 @@ class ApiOutput:
     def _post(self, batch: List[dict]) -> None:
         body = json.dumps({"source": self.source, "source_kind": self.source_kind, "flows": batch}).encode()
         headers = {"Content-Type": "application/json", "Accept": "application/json",
-                   "User-Agent": "netflowviz-syslog-exporter/%s" % __version__}
+                   "User-Agent": "lohkaus-syslog-exporter/%s" % __version__}
         if self.api_key:
             headers["X-API-Key"] = self.api_key
         attempt = 0

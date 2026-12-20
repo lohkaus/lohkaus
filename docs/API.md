@@ -1,12 +1,12 @@
-# Netflow Visualizer API (v1)
+# Lohkaus API (v1)
 
 Base path: `/api/v1`. JSON everywhere unless stated. Interactive docs: `/docs` (FastAPI OpenAPI).
 
-Authentication depends on `NETFLOWVIZ_AUTH_MODE` (see [Authentication](#authentication)). Default (`none`): reads are open; if `NETFLOWVIZ_API_KEY` is set, every non-GET request needs header `X-API-Key: <key>`.
+Authentication depends on `LOHKAUS_AUTH_MODE` (see [Authentication](#authentication)). Default (`none`): reads are open; if `LOHKAUS_API_KEY` is set, every non-GET request needs header `X-API-Key: <key>`.
 
 ## Canonical flow record
 
-Defined in `netflowviz/schemas.py` (`FlowRecord`). Field list (`CANONICAL_FIELDS`):
+Defined in `lohkaus/schemas.py` (`FlowRecord`). Field list (`CANONICAL_FIELDS`):
 
 | field | type | notes |
 |---|---|---|
@@ -51,7 +51,7 @@ Formats accepted for import and produced by export: `json` (array of records or 
 - `DELETE /api/v1/flows?confirm=true[&source=<name>]` -> `{"deleted": n}`
 
 ### Akvorado
-Flows from [Akvorado](INTEGRATIONS.md#akvorado-as-a-flow-source)'s ClickHouse (server settings `NETFLOWVIZ_AKVORADO_CLICKHOUSE_*`).
+Flows from [Akvorado](INTEGRATIONS.md#akvorado-as-a-flow-source)'s ClickHouse (server settings `LOHKAUS_AKVORADO_CLICKHOUSE_*`).
 - `GET /api/v1/akvorado/status` -> `{"configured": false}` or `{"configured": true, "host", "database", "table"}`
 - `POST /api/v1/akvorado/import` `{source="akvorado", since?, until?, lookback_hours=24, netname_as="none"|"app"|"zone"}` -> `ImportResult` + `window` `{since, until, rows, truncated, sampled}`.
   Without `since` the window starts at the newest `last_seen` of the source (new source: `until - lookback_hours`); `until` defaults to now - 1 minute. Source kind `akvorado`. 409 when not configured, 502 when ClickHouse fails. Analyst role; scoped API tokens may only import into their source.
@@ -81,7 +81,7 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
 
   Upsert by IP: only columns present (non-empty) in the row change the endpoint; later rows win for the same IP. New endpoints get CIDR mappings applied. Unknown columns are ignored.
 - `GET /api/v1/servers/export?format=csv|json|ndjson` -> one record per endpoint: the columns above plus `external`, `effective_environment`, `effective_zone` (CSV `tags` as `k=v;flag`). Round-trips through import.
-- CLI: `netflowviz import-servers FILE [--format csv|ndjson|json] [--db URL]` (alias `netflowviz servers`). Sample list: `python scripts/generate_sample_data.py --servers servers.csv`.
+- CLI: `lohkaus import-servers FILE [--format csv|ndjson|json] [--db URL]` (alias `lohkaus servers`). Sample list: `python scripts/generate_sample_data.py --servers servers.csv`.
 
 ### Applications
 - `GET /api/v1/applications` -> `[Application]` = `{id, name, description, owner, environment, criticality, zone, tags, endpoint_count}`
@@ -170,7 +170,7 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
    "max_hosts_per_subnet": 250, "min_prefix": 28, "headroom": 0.5,
    "use_ai": true, "include_deny": false, "min_connections": 0, "ai_model": null}
   ```
-  `ai_model` (optional) overrides `NETFLOWVIZ_AI_MODEL` for this run. The AI provider, base URL and API key are server-side configuration only.
+  `ai_model` (optional) overrides `LOHKAUS_AI_MODEL` for this run. The AI provider, base URL and API key are server-side configuration only.
   -> Recommendation (201) `{id, name, status, params, result, error, created_at, approved_by, approved_at}` (approval: see [Recommendation approval](#recommendation-approval)). Result:
   ```json
   {
@@ -278,7 +278,7 @@ Compare result:
 Each layout `L`: `metrics` (`total_connections`, `intra_subnet_connections`, `inter_subnet_connections`, `crossing_ratio`, `external_connections`, `subnet_count`, `host_subnets` (endpoints without a subnet, counted as /32), `firewall_rule_count`, `subnet_pairs`, `violation_count`, `endpoints_moved` vs current), `subnets` (`name`, `cidr`, `kind`: current | proposed | planned | host, `zone`, `environment`, `applications`, `endpoint_count`, `intra_connections`, `boundary_connections`, `auto_cidr`), `links` (subnet-to-subnet traffic incl. `external`: `source`, `target`, `connections`, `services`, `applications`), `violations` (mixed isolated segments, `separate`, `isolate_application`, `together`, `max_hosts` policies) and `warnings` (CIDR overlaps of planned subnets, too-small CIDRs, endpoints the recommendation doesn't cover). `firewall_rules` is included for `plan` only. `pairs` (application pairs that cross a subnet in at least one layout) is capped at 500, busiest first.
 
 ### Rule analysis (existing rulesets)
-Import the firewall policy that runs today and compare it with the observed flows (code: `netflowviz/analysis/rulesets/`, `netflowviz/analysis/rule_analysis.py`).
+Import the firewall policy that runs today and compare it with the observed flows (code: `lohkaus/analysis/rulesets/`, `lohkaus/analysis/rule_analysis.py`).
 
 - `POST /api/v1/rulesets/import?name=&vendor=auto&device=&source=` -> 201 ruleset incl. `rules` and `warnings`. Body: multipart field `file` (form fields `name`, `vendor`, `device`, `source` also accepted) or the raw config text. Max 20 MB (413). 422 when the format can't be detected / parsed or no rules are found.
   * `vendor`: `auto` (default) | `paloalto` (set commands or XML export: address, address-group static, service, service-group, `rulebase`/`pre-rulebase`/`post-rulebase security rules`) | `fortigate` (`config firewall address/addrgrp/service custom/service group/policy`, predefined services such as HTTP, HTTPS, SSH, DNS, ALL built in) | `asa` (object / object-group network+service+protocol, `access-list ... extended`, `inactive`, remarks, `access-group` interface = zone) | `iptables` (`iptables-save` filter table or `iptables -A` scripts; chain policies in `meta.policies`) | `nftables` (`nft list ruleset`, named sets) | `mellanox` (NVIDIA Onyx `ipv4 access-list` rules with `seq-number`, `mask` / CIDR, `dest-port-eq` / `dest-port-range`, bound with `interface ... ipv4 port access-group` = zone; Cumulus Linux NVUE `nv set acl ...` commands or `nv config show -o json`; Cumulus `cl-acltool` policy files with `[iptables]` sections) | `nsx` (VMware NSX-T 3.x / NSX 4.x Policy API JSON: hierarchical `GET /policy/api/v1/infra?filter=Type-Domain\|Group\|Service\|SecurityPolicy\|Rule`, or concatenated groups / services / security-policy responses; IP-based groups and nested groups are resolved, tag-based membership is unresolved; DFW rules are ordered by category, then policy and rule sequence number; the numeric `rule_id` matches `dfwpktlogs`) | `azure` (Azure Firewall Policy rule collection groups and classic rule collections as JSON from an ARM export, REST or `az network firewall policy rule-collection-group list`; IP groups in the same input are resolved, FQDNs / FQDN tags / service tags are unresolved; order is DNAT, network, application rules, then parent before child policy, group and collection priority; DNAT rules are evaluated as allow rules to the translated address).
@@ -300,7 +300,7 @@ Import the firewall policy that runs today and compare it with the observed flow
 - `GET /api/v1/rulesets/{id}/analysis` -> latest stored result (404 before the first run). `GET /api/v1/rulesets/{id}/analysis.csv` -> findings, columns `type,severity,rule_position,rule,detail,connections,suggestion` (types `unused`, `broad`, `shadowed-redundant|conflicting`, `overlap`, `deny-<category>`, `allowed-<category>`, `logged-rule-mismatch`).
 
 ### Load balancers / reverse proxies
-Import load balancer configurations to see through them: clients talk to a VIP and backends see the load balancer's SNAT addresses, so both halves of every load-balanced connection otherwise look like traffic of the load balancer (code: `netflowviz/analysis/loadbalancers/`, `netflowviz/analysis/lb_analysis.py`).
+Import load balancer configurations to see through them: clients talk to a VIP and backends see the load balancer's SNAT addresses, so both halves of every load-balanced connection otherwise look like traffic of the load balancer (code: `lohkaus/analysis/loadbalancers/`, `lohkaus/analysis/lb_analysis.py`).
 
 - `POST /api/v1/loadbalancers/import?name=&vendor=auto&device=` -> 201 config incl. `config` (normalised) and `warnings`. Body: multipart field `file` (form fields `name`, `vendor`, `device` also accepted) or the raw config text. Max 20 MB (413). 422 when the format can't be detected / parsed or no virtual servers are found.
   * `vendor`: `auto` (default) | `netscaler` (Citrix NetScaler / ADC `ns.conf`: servers, services, service groups, LB vservers, content switching vservers / policies / actions with default-syntax rules such as `HTTP.REQ.HOSTNAME.EQ("shop.example.com")`, `HTTP.REQ.URL.PATH.STARTSWITH("/api")`, SNI, pattern sets, classic `-domain` / `-url`; SNIPs are the SNAT addresses, `-usip YES` keeps the client IP, `netProfile -srcIP`; `add dns addRec` and GSLB domains give name -> address records) | `f5` (BIG-IP `bigip.conf` / `tmsh list`: nodes, pools, virtuals, virtual addresses, snatpools, self IPs for automap, LTM policies with `http-host` / `http-uri` / SNI conditions, iRules with `[HTTP::host]` / `[HTTP::uri]` comparisons and `switch` statements selecting a pool (heuristic); iControl REST JSON with `expandSubcollections=true`; AS3 declarations) | `avi` (VMware NSX Advanced Load Balancer configuration export or API JSON: virtual services, VS VIPs with `dns_info`, pools, pool groups, HTTP policy sets with host / path switching, SNI parent / child, `snat_ip`) | `azure` (ARM export or `az` CLI JSON: Load Balancer rules and inbound NAT rules with NIC-based pools, client IP kept; Application Gateway listeners with host names, Basic and path-based routing rules, backend pools with IPs / FQDNs / NICs, the gateway subnet as SNAT; Front Door Standard / Premium routes with endpoint and custom domain host names and origin groups; classic Front Door). Aliases: `citrix`, `adc` -> `netscaler`; `bigip`, `as3` -> `f5`; `nsx-alb`, `alb` -> `avi`; `appgw`, `front-door` -> `azure`.
@@ -316,14 +316,14 @@ Import load balancer configurations to see through them: clients talk to a VIP a
 - `POST /api/v1/loadbalancers/{id}/apply` `{"dns_records": true, "tag_endpoints": true, "assign_vips": false, "overwrite": false}` -> `{"dns_records", "endpoints_tagged", "vips_assigned", "hostnames_set"}`. Idempotent. `dns_records`: concrete names -> VIP (and FQDN pool members -> IP) as DNS evidence with origin `loadbalancer`, so the egress view and DNS lookups know them; `tag_endpoints`: `tags.lb` = `{"role": "vip"|"snat"|"member", ...}` on existing endpoints and the first name as hostname of VIPs without one; `assign_vips`: VIPs that serve exactly one application are assigned to it (only unassigned ones unless `overwrite`), so the subnet recommendation keeps them with their application.
 
 ### Internet exposure
-What the internet sees on the public addresses, and which load balancer rule answers (code: `netflowviz/analysis/exposure_import.py`, `netflowviz/analysis/exposure.py`). Three kinds of data are combined with the imported load balancer configurations and NAT entries.
+What the internet sees on the public addresses, and which load balancer rule answers (code: `lohkaus/analysis/exposure_import.py`, `lohkaus/analysis/exposure.py`). Three kinds of data are combined with the imported load balancer configurations and NAT entries.
 
 - `POST /api/v1/exposure/import?kind=auto&name=` -> 201 import (without `records`). Body: multipart field `file` (form fields `kind`, `name` also accepted) or the raw text. Max 50 MB (413). 422 when the format can't be detected / parsed.
   * `kind=internetdb`: Shodan InternetDB responses (`GET https://internetdb.shodan.io/<ip>` -> `{"ip", "ports", "hostnames", "cpes", "tags", "vulns"}`): one object, an array or NDJSON; `{"detail": "No information available"}` entries are skipped; also a CSV with `ip,ports`. Records are merged per IP.
   * `kind=scan`: HTTP / HTTPS probes *without a host name*. Records `{"ip", "port", "scheme" (http|https), "probe" (no-host = no Host header and no SNI | ip-host = `Host: <ip>` | unknown), "status", "server", "title", "location", "tls_names" (CN / SANs of the certificate the server presents), "error"}` as NDJSON / JSON / CSV (the output of `scripts/exposure_scan.py`), ProjectDiscovery `httpx -json` (an IP input = `ip-host`) or `nmap -oX` with `-sV --script http-title,ssl-cert` (only `<!DOCTYPE nmaprun>` is accepted, no other DOCTYPE / ENTITY).
   * `kind=dns`: public DNS names. DNSDumpster API JSON (`GET https://api.dnsdumpster.com/domain/<domain>`: `a`, `mx`, `ns`, `cname` entries with `host` and `ips[]` incl. `ptr`, `asn_name` and `banners`), a CSV with a `host` / `hostname` / `fqdn` column (optional `ip`, `type`) or one name per line (`name [ip ...]`). Records `{"fqdn", "type", "ips", "ptr", "banners", "asn", "target"}`; TXT records are ignored.
 - `GET /api/v1/exposure/imports` -> list; `GET /api/v1/exposure/imports/{id}` (with `records`, `warnings`); `DELETE /api/v1/exposure/imports/{id}` -> 204.
-- `POST /api/v1/exposure/fetch/internetdb` `{"ips": ["94.237.10.0/28", ...], "name"}` and `POST /api/v1/exposure/fetch/dnsdumpster` `{"domain": "example.com", "name"}` -> 201 import: the server queries the service itself. Off unless `NETFLOWVIZ_EXPOSURE_FETCH=1` (403), because it sends the addresses / the domain to that service; DNSDumpster also needs `NETFLOWVIZ_DNSDUMPSTER_API_KEY`. InternetDB: max 256 addresses, only global ones are sent, empty `ips` = every public address known to the view. `GET /api/v1/auth/me` reports `features.exposure_fetch` / `features.dnsdumpster_fetch`.
+- `POST /api/v1/exposure/fetch/internetdb` `{"ips": ["94.237.10.0/28", ...], "name"}` and `POST /api/v1/exposure/fetch/dnsdumpster` `{"domain": "example.com", "name"}` -> 201 import: the server queries the service itself. Off unless `LOHKAUS_EXPOSURE_FETCH=1` (403), because it sends the addresses / the domain to that service; DNSDumpster also needs `LOHKAUS_DNSDUMPSTER_API_KEY`. InternetDB: max 256 addresses, only global ones are sent, empty `ips` = every public address known to the view. `GET /api/v1/auth/me` reports `features.exposure_fetch` / `features.dnsdumpster_fetch`.
 - NAT: `GET /api/v1/exposure/nat`; `POST /api/v1/exposure/nat` `{"public_ip", "public_port" (null = every port), "private_ip", "private_port" (null = same), "description"}` -> 201 (replaces the entry of the same public ip / port); `POST /api/v1/exposure/nat/import` CSV `public_ip,public_port,private_ip,private_port,description` -> `{"written", "errors", "messages"}`; `DELETE /api/v1/exposure/nat/{id}` -> 204.
 - `GET /api/v1/exposure` -> computed on request:
   * **Mapping** of a public `ip:port` to a load balancer frontend: an explicit NAT entry (port specific first) -> the address is itself a VIP (Azure public IPs, internet-facing VIPs) -> an *inferred* NAT: the names that point at the address (DNS, InternetDB host names, certificate names and redirects from the scan) are served by host rules / listeners / DNS records of one VIP, so the address is translated to that VIP (a tie between VIPs is reported as `ambiguous` and not used) -> the address is an endpoint of an application in the inventory.
@@ -336,7 +336,7 @@ What the internet sees on the public addresses, and which load balancer rule ans
 - `POST /api/v1/exposure/apply` `{"dns_records": true, "accept_nat": false, "nat": []}` -> `{"dns_records", "nat_added"}`. Idempotent. `dns_records`: public names -> IPs as DNS evidence with origin `public-dns`; `accept_nat`: store the unambiguous inferred NAT entries (only the listed public IPs when `nat` is given).
 
 ### Internet egress (FQDN)
-Mounted only when `NETFLOWVIZ_EGRESS_ENABLED` is not `0` (default on; `GET /api/v1/auth/me` reports `"features": {"egress": true|false}` and the UI hides the view when it is off). Logic: `netflowviz/analysis/egress.py`.
+Mounted only when `LOHKAUS_EGRESS_ENABLED` is not `0` (default on; `GET /api/v1/auth/me` reports `"features": {"egress": true|false}` and the UI hides the view when it is off). Logic: `lohkaus/analysis/egress.py`.
 
 **What counts as egress.** Each destination is classified with the admin-defined network ranges: inside a `managed` range -> egress with scope = the range name (most specific range wins); a non-global address (RFC 1918, CGNAT, link-local, ULA, multicast) or inside an `internal` range -> not egress; anything else -> scope `internet`. FQDN-only records count as `internet`.
 
@@ -345,7 +345,7 @@ Mounted only when `NETFLOWVIZ_EGRESS_ENABLED` is not `0` (default on; `GET /api/
 - `GET /api/v1/egress/ranges` -> `[{"id", "name", "cidr", "kind", "description", "created_by", "created_at"}]`
 - `POST /api/v1/egress/ranges` `{"name": "partner-x", "cidr": "145.40.12.0/24", "kind": "internal|managed", "description"}` -> 201 (**admin**). `PATCH` / `DELETE /api/v1/egress/ranges/{id}` (admin). The name `internet` is reserved.
 - `GET /api/v1/egress/destinations?source=&application=&scope=&status=allowed|denied|unapproved&flag=new|ip_only|nonstandard_port|blocked&category=&q=&days_new=1&limit=2000` -> `{"summary", "total", "items"}`. One item per (source application, scope, destination, protocol, port): `application` (null = no application), `scope`, `destination` (FQDN or IP), `fqdn`, `domain`, `protocol`, `port`, `connections`, `bytes`, `allowed_connections`, `denied_connections`, `first_seen`, `last_seen`, `source_ips` / `source_ip_count`, `dst_ips` / `dst_ip_count`, `dns_names`, `resolved_by`, `category`, `category_source`, `sources`, `status`, `rule_id`, `flags`, `suggested_pattern`. `application=-` selects sources without an application. `new` = first seen within `days_new` days of the newest egress traffic (only when the data goes back further). `summary`: `destinations`, `connections`, `bytes`, `by_status`, `by_scope`, `new`, `ip_only`, `named`, `applications[]`, `domains[]` (top 50), `by_category[]` (`category`, `destinations`, `connections`, `unapproved`), `categories` (all names), `scopes`, `reference_time`.
-**Categories.** Every destination gets `category` / `category_source`: from custom entries first (`custom`), then the built-in catalogue in `netflowviz/analysis/egress_categories.py` (`builtin`), else `uncategorized`. The most specific matching pattern wins. Patterns: `example.com` (domain and subdomains), `*.example.com` (subdomains only), IP / CIDR (custom only, for unnamed destinations).
+**Categories.** Every destination gets `category` / `category_source`: from custom entries first (`custom`), then the built-in catalogue in `lohkaus/analysis/egress_categories.py` (`builtin`), else `uncategorized`. The most specific matching pattern wins. Patterns: `example.com` (domain and subdomains), `*.example.com` (subdomains only), IP / CIDR (custom only, for unnamed destinations).
 - `GET /api/v1/egress/categories` -> `{"custom": [{"id", "name", "pattern", "description", "created_by", "created_at"}], "builtin": {"<name>": ["domain", ...]}, "names": [...], "uncategorized": "uncategorized"}`
 - `POST /api/v1/egress/categories` `{"name": "business-partners", "pattern": "partner.example", "description"}` -> 201 (409 if the entry exists); `POST /api/v1/egress/categories/bulk` `{"categories": [...]}` -> `{"created", "skipped"}`; `PATCH` / `DELETE /api/v1/egress/categories/{id}`.
 - Allowlist: `GET /api/v1/egress/rules`; `POST /api/v1/egress/rules` `{"application": "web-shop" | null, "pattern": "api.stripe.com" | "*.stripe.com" | "category:payments" | "*" | "203.0.113.0/24", "ports": "443,8443" | [443] | "", "action": "allow|deny", "scope": "" | "internet" | "<managed range>", "description"}` -> 201; `POST /api/v1/egress/rules/bulk` `{"rules": [...]}` -> `{"created", "skipped", "rules"}` (exact duplicates skipped); `PATCH` / `DELETE /api/v1/egress/rules/{id}`. `*.domain` matches subdomains, not the domain itself; `category:<name>` matches every destination of that category and is expanded to the category's patterns on export. A rule for the source application beats a rule for every source; among equally specific rules a deny beats an allow.
@@ -362,21 +362,21 @@ Mounted only when `NETFLOWVIZ_EGRESS_ENABLED` is not `0` (default on; `GET /api/
   `ready` is false when `problems` lists something blocking (AI disabled, SDK missing, model unset, no OpenAI key without a self-hosted base URL). For `anthropic`, `credentials_configured` only checks env vars; an `ant auth login` profile may still work.
 
 ### UI
-- `GET /` serves the single-page UI from `netflowviz/static/index.html`; static assets under `/static/`.
+- `GET /` serves the single-page UI from `lohkaus/static/index.html`; static assets under `/static/`.
 
 ### Schema upgrades
 Tables are created with `create_all`; on startup `db.migrate()` additionally adds columns introduced later (currently `endpoints.server_type`, `endpoints.environment`, `endpoints.zone`, `recommendations.approved_by`, `recommendations.approved_at`) to existing SQLite / PostgreSQL / SQL Server databases (`ALTER TABLE .. ADD [COLUMN] ..`, type compiled per dialect). It is idempotent.
 
 ## Authentication
 
-`NETFLOWVIZ_AUTH_MODE`:
+`LOHKAUS_AUTH_MODE`:
 
-* `none` (default) - no login. Reads are open. Writes are open unless `NETFLOWVIZ_API_KEY` is set; then they need `X-API-Key: <key>` (401 otherwise). API tokens (below) work too.
+* `none` (default) - no login. Reads are open. Writes are open unless `LOHKAUS_API_KEY` is set; then they need `X-API-Key: <key>` (401 otherwise). API tokens (below) work too.
 * `oidc` - every request except the public ones needs one of:
   * a browser session (cookie `nfv_session`, set by the login flow),
-  * `Authorization: Bearer <JWT>` - an ID or access token from the configured issuer, validated against its JWKS (signature, `iss`, `aud` = `NETFLOWVIZ_OIDC_AUDIENCE` or the client id, `exp`),
+  * `Authorization: Bearer <JWT>` - an ID or access token from the configured issuer, validated against its JWKS (signature, `iss`, `aud` = `LOHKAUS_OIDC_AUDIENCE` or the client id, `exp`),
   * an API token `nfv_...` in `X-API-Key` or `Authorization: Bearer`,
-  * the legacy `NETFLOWVIZ_API_KEY` (admin-equivalent; a warning is logged at start).
+  * the legacy `LOHKAUS_API_KEY` (admin-equivalent; a warning is logged at start).
 
 Public (no auth in any mode): `GET /`, `/static/*`, `/auth/*`, `GET /api/v1/health`, `GET /api/v1/auth/me`, `/docs`, `/openapi.json`.
 
@@ -384,12 +384,12 @@ Errors: `401` (no / invalid credentials; `WWW-Authenticate: Bearer`), `403` (aut
 
 ### Browser login (OIDC authorization code + PKCE)
 - `GET /auth/login?next=/#/flows` -> 302 to the IdP (`state`, `nonce`, S256 `code_challenge`; short-lived signed cookie `nfv_oidc`).
-- `GET /auth/callback?code&state` -> exchanges the code at the token endpoint (`client_secret` sent when configured; public PKCE clients work without), validates the ID token (signature via JWKS, `iss`, `aud`, `exp`, `nonce`), maps the role, sets `nfv_session` (HttpOnly, SameSite=Lax, Secure when `NETFLOWVIZ_PUBLIC_URL` is https; lifetime `NETFLOWVIZ_SESSION_MAX_AGE`, default 8 h) and redirects to `next` (relative paths only). No mapped role -> 403 page.
+- `GET /auth/callback?code&state` -> exchanges the code at the token endpoint (`client_secret` sent when configured; public PKCE clients work without), validates the ID token (signature via JWKS, `iss`, `aud`, `exp`, `nonce`), maps the role, sets `nfv_session` (HttpOnly, SameSite=Lax, Secure when `LOHKAUS_PUBLIC_URL` is https; lifetime `LOHKAUS_SESSION_MAX_AGE`, default 8 h) and redirects to `next` (relative paths only). No mapped role -> 403 page.
 - `GET /auth/logout` -> clears the session; redirects to the IdP's `end_session_endpoint` when it has one.
-- `GET /api/v1/auth/me` -> `{"mode": "none|oidc", "authenticated": bool, "user", "email", "role", "kind": "anonymous|session|bearer|token|api_key", "source_scope", "api_key_required", "login_url", "logout_url"}`. In `none` mode without a key the anonymous role is `admin` (everything open); with `NETFLOWVIZ_API_KEY` it is `viewer`.
+- `GET /api/v1/auth/me` -> `{"mode": "none|oidc", "authenticated": bool, "user", "email", "role", "kind": "anonymous|session|bearer|token|api_key", "source_scope", "api_key_required", "login_url", "logout_url"}`. In `none` mode without a key the anonymous role is `admin` (everything open); with `LOHKAUS_API_KEY` it is `viewer`.
 
 ### Roles
-Roles come from the claim `NETFLOWVIZ_OIDC_ROLES_CLAIM` (default `roles`; dotted path for nested claims, e.g. `realm_access.roles`; list or space/comma separated string) mapped by `NETFLOWVIZ_OIDC_ROLE_MAP` (`admin:NetflowAdmins,analyst:NetflowAnalysts|Ops,viewer:*`; highest matching role wins; `*` matches everyone; empty map = claim values `admin` / `analyst` / `viewer` used as-is). No match -> `NETFLOWVIZ_OIDC_DEFAULT_ROLE` (empty = no role -> 403).
+Roles come from the claim `LOHKAUS_OIDC_ROLES_CLAIM` (default `roles`; dotted path for nested claims, e.g. `realm_access.roles`; list or space/comma separated string) mapped by `LOHKAUS_OIDC_ROLE_MAP` (`admin:LohkausAdmins,analyst:LohkausAnalysts|Ops,viewer:*`; highest matching role wins; `*` matches everyone; empty map = claim values `admin` / `analyst` / `viewer` used as-is). No match -> `LOHKAUS_OIDC_DEFAULT_ROLE` (empty = no role -> 403).
 
 ### Role matrix
 
@@ -403,7 +403,7 @@ Roles come from the claim `NETFLOWVIZ_OIDC_ROLES_CLAIM` (default `roles`; dotted
 | `/api/v1/tokens`, `/api/v1/audit`, `/api/v1/settings*` (any method) | - | - | yes |
 | `POST/PATCH/DELETE /api/v1/egress/ranges*` (what counts as egress) | - | - | yes |
 
-Implemented in `netflowviz/auth.py` (`required_role`) as one global FastAPI dependency, so new routers follow the same rules.
+Implemented in `lohkaus/auth.py` (`required_role`) as one global FastAPI dependency, so new routers follow the same rules.
 
 ### API tokens (admin)
 For exporters and scripts. Only the SHA-256 is stored; the value is shown once.

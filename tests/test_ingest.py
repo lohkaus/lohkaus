@@ -5,12 +5,12 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import select
 
-from netflowviz.models import Application, CidrMapping, Endpoint, Flow, ImportBatch, Source
-from netflowviz.sample import generate_records, load_sample
-from netflowviz.services.formats import detect_format, dumps_records, parse_records
-from netflowviz.services.graph import build_graph
-from netflowviz.services.ingest import as_utc, ingest_records, normalise_action, normalise_protocol
-from netflowviz.services.mapping import Matcher, apply_mappings
+from lohkaus.models import Application, CidrMapping, Endpoint, Flow, ImportBatch, Source
+from lohkaus.sample import generate_records, load_sample
+from lohkaus.services.formats import detect_format, dumps_records, parse_records
+from lohkaus.services.graph import build_graph
+from lohkaus.services.ingest import as_utc, ingest_records, normalise_action, normalise_protocol
+from lohkaus.services.mapping import Matcher, apply_mappings
 
 
 @pytest.mark.parametrize("value,expected", [

@@ -10,10 +10,10 @@ from sqlalchemy import DateTime, String, event, func, insert, select, update
 from sqlalchemy.dialects import mssql
 from sqlalchemy.schema import CreateIndex, CreateTable
 
-from netflowviz import db as dbmod
-from netflowviz.db import Base, add_column_ddl
-from netflowviz.dbcompat import MSSQL_MAX_PARAMS, chunks, pair_in
-from netflowviz.models import ApiToken, AuditLog, Endpoint, Flow, SegmentationPolicy
+from lohkaus import db as dbmod
+from lohkaus.db import Base, add_column_ddl
+from lohkaus.dbcompat import MSSQL_MAX_PARAMS, chunks, pair_in
+from lohkaus.models import ApiToken, AuditLog, Endpoint, Flow, SegmentationPolicy
 
 DIALECT = mssql.dialect()
 
@@ -23,7 +23,7 @@ def sql(stmt) -> str:
 
 
 def test_create_table_for_every_table():
-    from netflowviz import models  # noqa: F401
+    from lohkaus import models  # noqa: F401
 
     assert {"flows", "endpoints", "api_tokens", "audit_log", "recommendations"} <= set(Base.metadata.tables)
     for table in Base.metadata.sorted_tables:
@@ -89,7 +89,7 @@ def test_chunks_keep_params_below_limit():
     for part in chunks(ips):
         compiled = select(Endpoint.ip).where(Endpoint.ip.in_(part)).compile(dialect=DIALECT)
         assert len(compiled.params) + 10 < MSSQL_MAX_PARAMS
-    from netflowviz.services.ingest import CHUNK
+    from lohkaus.services.ingest import CHUNK
 
     pairs = [(f"a{i}", f"b{i}") for i in range(CHUNK)]
     compiled = select(Flow.id).where(Flow.source_id == 1, pair_in(Flow.src_ip, Flow.dst_ip, pairs, "mssql")) \

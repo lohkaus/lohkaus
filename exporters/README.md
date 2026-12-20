@@ -1,7 +1,7 @@
-# Syslog exporter for Netflow Visualizer
+# Syslog exporter for Lohkaus
 
 `syslog_exporter` reads firewall traffic logs from a syslog server and turns them into
-Netflow Visualizer's canonical flow records (see `docs/API.md`). Firewalls usually send their
+Lohkaus's canonical flow records (see `docs/API.md`). Firewalls usually send their
 logs to a syslog server (rsyslog, syslog-ng). The exporter can:
 
 - read the files that server writes: plain or `.gz`, globs, rotated files, or stdin,
@@ -11,7 +11,7 @@ logs to a syslog server (rsyslog, syslog-ng). The exporter can:
 It parses each line with a vendor parser and aggregates the results into flows. Then it writes
 CSV/NDJSON/JSON files or pushes the flows to `POST /api/v1/flows/import`.
 
-It uses **only the Python standard library (3.9+)** and does not depend on the `netflowviz`
+It uses **only the Python standard library (3.9+)** and does not depend on the `lohkaus`
 package. You can copy the `syslog_exporter/` directory, or the single-file zipapp, to a syslog
 server on its own.
 
@@ -34,8 +34,8 @@ exporters/
 ```sh
 # Option 1: zipapp (one file, needs only python3 on the syslog server)
 ./build_pyz.sh                       # -> exporters/dist/syslog-exporter.pyz
-scp dist/syslog-exporter.pyz syslog01:/opt/netflowviz/
-ssh syslog01 python3 /opt/netflowviz/syslog-exporter.pyz --help
+scp dist/syslog-exporter.pyz syslog01:/opt/lohkaus/
+ssh syslog01 python3 /opt/lohkaus/syslog-exporter.pyz --help
 
 # Option 2: copy the package and run it as a module
 cd exporters && python3 -m syslog_exporter --help
@@ -54,16 +54,16 @@ zcat old.log.gz | python3 -m syslog_exporter - -o flows.json   # JSON = ready-to
 
 # Push to the API in batches of 5000, resuming from where the last cron run stopped
 python3 -m syslog_exporter '/var/log/firewalls/*.log' \
-    --state /var/lib/netflowviz/exporter.state \
-    --api-url http://netflowviz:8000 --source fw-dc1 --source-kind paloalto --api-key "$KEY"
+    --state /var/lib/lohkaus/exporter.state \
+    --api-url http://lohkaus:8000 --source fw-dc1 --source-kind paloalto --api-key "$KEY"
 # stdout: {"stats": {...}, "output": {"batches": 3, "received": 12000, "imported": 12000, "failed": 0, ...}}
 
 # Long-running: follow files (handles rotation and truncation) and flush every 60 s
 python3 -m syslog_exporter '/var/log/firewalls/*.log' --follow --flush-interval 60 \
-    --state /var/lib/netflowviz/follow.state --api-url http://netflowviz:8000 --source fw-dc1
+    --state /var/lib/lohkaus/follow.state --api-url http://lohkaus:8000 --source fw-dc1
 
 # Built-in receiver: point the firewalls straight at it
-python3 -m syslog_exporter listen --udp 5514 --tcp 5514 --api-url http://netflowviz:8000 --source fw-dc1
+python3 -m syslog_exporter listen --udp 5514 --tcp 5514 --api-url http://lohkaus:8000 --source fw-dc1
 
 python3 -m syslog_exporter formats      # list parsers
 ```
@@ -89,7 +89,7 @@ The default subcommand is `read`, so `python3 -m syslog_exporter FILE ...` is th
 | `--since` / `--until` | time window: ISO-8601 or relative (`2h`, `30m`, `1d`) |
 | `--sample-limit N` | stop after N records (testing) |
 | `-o PATH` | `.csv`, `.ndjson`/`.jsonl`, `.json`, or `-`. strftime codes allowed (`flows-%Y%m%d-%H%M.ndjson`, one file per flush) |
-| `--api-url URL --source NAME --source-kind KIND --api-key KEY` | push to the API (`X-API-Key` header). `--api-key` defaults to `$NETFLOWVIZ_API_KEY`. Use an API token (`nfv_...`, created in the Admin view) scoped to the `--source`, so the exporter can only import into its own source |
+| `--api-url URL --source NAME --source-kind KIND --api-key KEY` | push to the API (`X-API-Key` header). `--api-key` defaults to `$LOHKAUS_API_KEY`. Use an API token (`nfv_...`, created in the Admin view) scoped to the `--source`, so the exporter can only import into its own source |
 | `--batch-size 5000 --retries 5 --backoff 1.0 --timeout 60` | API batching and retry. Retries cover connection errors, 408/425/429/5xx and `Retry-After`; the delay doubles each time |
 | `--state FILE` | resume position (read mode) |
 | `--follow`, `--from-end`, `--poll-interval`, `--flush-interval`, `--max-runtime` | follow mode |
@@ -101,7 +101,7 @@ bad mapping), `3` output/API failure, `4` no input file matched.
 
 ## Output records
 
-Each record has the canonical fields, in the CSV column order of `netflowviz.schemas.CANONICAL_FIELDS`
+Each record has the canonical fields, in the CSV column order of `lohkaus.schemas.CANONICAL_FIELDS`
 (the list is copied into `syslog_exporter/__init__.py`, and a test checks that both stay the same):
 
 `src_ip, dst_ip, src_port, dst_port, protocol, action, connections, bytes, packets, first_seen,
@@ -198,8 +198,8 @@ with rsyslog `omprog`.
 
 See `examples/`:
 
-- `netflowviz-exporter.service` + `.timer`: a oneshot run every 5 minutes.
-- `netflowviz-exporter-follow.service`: a long-running follower.
+- `lohkaus-exporter.service` + `.timer`: a oneshot run every 5 minutes.
+- `lohkaus-exporter-follow.service`: a long-running follower.
 - `crontab.example`: cron with `flock`.
 - `rsyslog-firewalls.conf` / `syslog-ng-firewalls.conf`: a per-vendor file layout.
 - `logrotate-firewalls`: rotation with `delaycompress`.
@@ -242,12 +242,12 @@ file anywhere and load it with `--plugin /path/myvendor.py`. Use
 ## Tests
 
 ```sh
-cd /home/user/netflow-visualizer && python -m pytest -q tests/test_exporters.py
+cd /home/user/lohkaus && python -m pytest -q tests/test_exporters.py
 ```
 
 The sample logs in `tests/fixtures/syslog/` are **synthetic**. They were written from the vendors'
 published log formats and are not captured traffic. The test suite also runs a push against a
-local HTTP stub (batching, API key, retry on 503). When `netflowviz` is importable, it imports
+local HTTP stub (batching, API key, retry on 503). When `lohkaus` is importable, it imports
 the exporter output through the real app.
 
 ## Known limitations

@@ -521,7 +521,7 @@ def test_gz_input_and_cli(tmp_path, capsys):
 # ----------------------------------------------------------------------------- outputs
 
 def test_canonical_fields_match_server_schema():
-    schemas = pytest.importorskip("netflowviz.schemas")
+    schemas = pytest.importorskip("lohkaus.schemas")
     assert CANONICAL_FIELDS == schemas.CANONICAL_FIELDS
 
 
@@ -689,21 +689,21 @@ def test_listener_device_falls_back_to_sender_ip():
 
 # ----------------------------------------------------------------------------- integration with the real API
 
-def test_integration_import_into_netflowviz(tmp_path, monkeypatch):
+def test_integration_import_into_lohkaus(tmp_path, monkeypatch):
     pytest.importorskip("fastapi")
     try:
         from fastapi.testclient import TestClient
 
-        from netflowviz.main import create_app
-    except Exception as exc:  # pragma: no cover - netflowviz not installed
-        pytest.skip("netflowviz not importable: %s" % exc)
+        from lohkaus.main import create_app
+    except Exception as exc:  # pragma: no cover - lohkaus not installed
+        pytest.skip("lohkaus not importable: %s" % exc)
     out = tmp_path / "all.ndjson"
     rc = cli_main([str(FIX / "*.log"), "-o", str(out), "-q", "--mapping", str(FIX / "mapping.json")])
     assert rc == 0
     n = len(out.read_text().splitlines())
     assert n > 30
-    monkeypatch.delenv("NETFLOWVIZ_API_KEY", raising=False)
-    monkeypatch.setenv("NETFLOWVIZ_AI_ENABLED", "0")
+    monkeypatch.delenv("LOHKAUS_API_KEY", raising=False)
+    monkeypatch.setenv("LOHKAUS_AI_ENABLED", "0")
     app = create_app("sqlite:///%s" % (tmp_path / "it.db"))
     try:
         with TestClient(app) as client:
@@ -718,7 +718,7 @@ def test_integration_import_into_netflowviz(tmp_path, monkeypatch):
             assert flows["total"] > 0
             assert {f["action"] for f in flows["items"]} >= {"allow", "deny"}
     finally:
-        from netflowviz import db as dbmod
+        from lohkaus import db as dbmod
 
         if getattr(dbmod, "_engine", None) is not None:
             dbmod._engine.dispose()

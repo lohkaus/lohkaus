@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from netflowviz.analysis import ai
-from netflowviz.config import get_settings
+from lohkaus.analysis import ai
+from lohkaus.config import get_settings
 
 from test_ai import base, proposal  # tests/ is on sys.path (rootdir conftest)
 
@@ -23,11 +23,11 @@ except ImportError:  # pragma: no cover
 
 @pytest.fixture(autouse=True)
 def openai_env(monkeypatch):
-    for k in ("NETFLOWVIZ_AI_MODEL", "NETFLOWVIZ_AI_BASE_URL", "NETFLOWVIZ_AI_API_KEY", "NETFLOWVIZ_AI_JSON_MODE",
-              "NETFLOWVIZ_AI_TIMEOUT", "NETFLOWVIZ_AI_ENABLED", "OPENAI_API_KEY", "OPENAI_MODEL"):
+    for k in ("LOHKAUS_AI_MODEL", "LOHKAUS_AI_BASE_URL", "LOHKAUS_AI_API_KEY", "LOHKAUS_AI_JSON_MODE",
+              "LOHKAUS_AI_TIMEOUT", "LOHKAUS_AI_ENABLED", "OPENAI_API_KEY", "OPENAI_MODEL"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setenv("NETFLOWVIZ_AI_PROVIDER", "openai")
-    monkeypatch.setenv("NETFLOWVIZ_AI_MODEL", "llama3.1:70b")
+    monkeypatch.setenv("LOHKAUS_AI_PROVIDER", "openai")
+    monkeypatch.setenv("LOHKAUS_AI_MODEL", "llama3.1:70b")
 
 
 def completion(content, finish_reason="stop", refusal=None):
@@ -103,7 +103,7 @@ def test_unrelated_bad_request_is_not_retried():
 
 
 def test_prompt_only_mode_extracts_fenced_json(monkeypatch):
-    monkeypatch.setenv("NETFLOWVIZ_AI_JSON_MODE", "none")
+    monkeypatch.setenv("LOHKAUS_AI_JSON_MODE", "none")
     p, lay, _ = base()
     text = "<think>let me reason</think>\n```json\n" + json.dumps(proposal(summary="fenced")) + "\n```"
     client = FakeOpenAI(text)
@@ -113,7 +113,7 @@ def test_prompt_only_mode_extracts_fenced_json(monkeypatch):
 
 
 def test_json_object_mode(monkeypatch):
-    monkeypatch.setenv("NETFLOWVIZ_AI_JSON_MODE", "json_object")
+    monkeypatch.setenv("LOHKAUS_AI_JSON_MODE", "json_object")
     p, lay, _ = base()
     client = FakeOpenAI(proposal())
     assert ai.refine(p, lay, client=client).block["used"] is True
@@ -157,11 +157,11 @@ def test_finish_reasons(kwargs, needle):
 
 
 def test_auth_error(monkeypatch):
-    monkeypatch.setenv("NETFLOWVIZ_AI_BASE_URL", "http://user:secret@llm.local:8000/v1")
+    monkeypatch.setenv("LOHKAUS_AI_BASE_URL", "http://user:secret@llm.local:8000/v1")
     p, lay, _ = base()
     out = ai.refine(p, lay, client=FakeOpenAI(status_error(openai.AuthenticationError, 401, "bad key")))
     err = out.block["error"]
-    assert out.block["used"] is False and "API key rejected" in err and "NETFLOWVIZ_AI_API_KEY" in err
+    assert out.block["used"] is False and "API key rejected" in err and "LOHKAUS_AI_API_KEY" in err
     assert "http://llm.local:8000" in err and "secret" not in err
 
 
@@ -181,10 +181,10 @@ def test_connection_error():
 
 
 def test_missing_model_message(monkeypatch):
-    monkeypatch.delenv("NETFLOWVIZ_AI_MODEL")
+    monkeypatch.delenv("LOHKAUS_AI_MODEL")
     p, lay, _ = base()
     out = ai.refine(p, lay, client=FakeOpenAI(proposal()))
-    assert out.block["used"] is False and "NETFLOWVIZ_AI_MODEL" in out.block["error"]
+    assert out.block["used"] is False and "LOHKAUS_AI_MODEL" in out.block["error"]
     monkeypatch.setenv("OPENAI_MODEL", "gpt-4o-mini")
     assert get_settings().ai_model == "gpt-4o-mini"
 
@@ -200,22 +200,22 @@ def test_provider_selection_from_env(monkeypatch):
     assert s.ai_provider == "openai" and s.ai_model == "llama3.1:70b" and s.ai_timeout == 300
     monkeypatch.setenv("OPENAI_API_KEY", "sk-fallback")
     assert get_settings().ai_api_key == "sk-fallback"
-    monkeypatch.setenv("NETFLOWVIZ_AI_API_KEY", "sk-explicit")
+    monkeypatch.setenv("LOHKAUS_AI_API_KEY", "sk-explicit")
     assert get_settings().ai_api_key == "sk-explicit"
     assert "sk-explicit" not in repr(get_settings())
-    monkeypatch.setenv("NETFLOWVIZ_AI_PROVIDER", "anthropic")
-    monkeypatch.delenv("NETFLOWVIZ_AI_MODEL")
-    monkeypatch.delenv("NETFLOWVIZ_AI_API_KEY")
+    monkeypatch.setenv("LOHKAUS_AI_PROVIDER", "anthropic")
+    monkeypatch.delenv("LOHKAUS_AI_MODEL")
+    monkeypatch.delenv("LOHKAUS_AI_API_KEY")
     s = get_settings()
     assert s.ai_provider == "anthropic" and s.ai_model == "claude-opus-5-5" and s.ai_api_key == ""
-    monkeypatch.setenv("NETFLOWVIZ_AI_PROVIDER", "gemini")
+    monkeypatch.setenv("LOHKAUS_AI_PROVIDER", "gemini")
     p, lay, _ = base()
     assert "unknown AI provider" in ai.refine(p, lay, client=FakeOpenAI()).block["error"]
 
 
 def test_make_client_uses_settings(monkeypatch):
-    monkeypatch.setenv("NETFLOWVIZ_AI_BASE_URL", "http://localhost:11434/v1")
-    monkeypatch.setenv("NETFLOWVIZ_AI_TIMEOUT", "42")
+    monkeypatch.setenv("LOHKAUS_AI_BASE_URL", "http://localhost:11434/v1")
+    monkeypatch.setenv("LOHKAUS_AI_TIMEOUT", "42")
     c = ai._make_client()
     assert isinstance(c, openai.OpenAI)
     assert str(c.base_url).startswith("http://localhost:11434/v1") and c.api_key == ai.NO_KEY_PLACEHOLDER
@@ -267,8 +267,8 @@ def local_llm():
 
 
 def test_real_sdk_against_self_hosted_server(monkeypatch, local_llm):
-    monkeypatch.setenv("NETFLOWVIZ_AI_BASE_URL", local_llm)
-    monkeypatch.setenv("NETFLOWVIZ_AI_TIMEOUT", "10")
+    monkeypatch.setenv("LOHKAUS_AI_BASE_URL", local_llm)
+    monkeypatch.setenv("LOHKAUS_AI_TIMEOUT", "10")
     p, lay, _ = base()
     out = ai.refine(p, lay)  # client built from settings with the real openai SDK
     assert out.block["used"] is True, out.block["error"]
@@ -282,15 +282,15 @@ def test_real_sdk_against_self_hosted_server(monkeypatch, local_llm):
 
 
 def test_ai_status_endpoint(client, monkeypatch):
-    monkeypatch.setenv("NETFLOWVIZ_AI_ENABLED", "1")
-    monkeypatch.setenv("NETFLOWVIZ_AI_BASE_URL", "https://user:pw@vllm.internal:8000/v1?token=x")
+    monkeypatch.setenv("LOHKAUS_AI_ENABLED", "1")
+    monkeypatch.setenv("LOHKAUS_AI_BASE_URL", "https://user:pw@vllm.internal:8000/v1?token=x")
     r = client.get("/api/v1/ai/status").json()
     assert r["enabled"] is True and r["provider"] == "openai" and r["model"] == "llama3.1:70b"
     assert r["base_url"] == "https://vllm.internal:8000" and r["credentials_configured"] is False
     assert r["ready"] is True and "pw" not in json.dumps(r)
-    monkeypatch.setenv("NETFLOWVIZ_AI_PROVIDER", "anthropic")
-    monkeypatch.delenv("NETFLOWVIZ_AI_MODEL")
-    monkeypatch.delenv("NETFLOWVIZ_AI_BASE_URL")
+    monkeypatch.setenv("LOHKAUS_AI_PROVIDER", "anthropic")
+    monkeypatch.delenv("LOHKAUS_AI_MODEL")
+    monkeypatch.delenv("LOHKAUS_AI_BASE_URL")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
     r = client.get("/api/v1/ai/status").json()
     assert r["provider"] == "anthropic" and r["model"] == "claude-opus-5-5"

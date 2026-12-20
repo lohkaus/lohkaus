@@ -1,4 +1,4 @@
-# Netflow Visualizer container image.
+# Lohkaus container image.
 # Includes drivers for SQLite (default), PostgreSQL and Microsoft SQL Server (ODBC Driver 18),
 # both AI providers (Anthropic, OpenAI-compatible) and OIDC auth.
 FROM python:3.12-slim-bookworm
@@ -21,19 +21,19 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
-COPY netflowviz ./netflowviz
+COPY lohkaus ./lohkaus
 RUN pip install ".[ai-all,postgres,mssql,auth]"
 
 # Standalone syslog exporter (stdlib only), handy for `docker run ... python -m syslog_exporter`
 COPY exporters ./exporters
 
-RUN useradd --system --uid 10001 --home /data netflowviz && mkdir -p /data && chown netflowviz /data
-USER netflowviz
+RUN useradd --system --uid 10001 --home /data lohkaus && mkdir -p /data && chown lohkaus /data
+USER lohkaus
 WORKDIR /data
 
-ENV NETFLOWVIZ_DATABASE_URL=sqlite:////data/netflowviz.db
+ENV LOHKAUS_DATABASE_URL=sqlite:////data/lohkaus.db
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4).status == 200 else 1)"
 
-CMD ["uvicorn", "--factory", "netflowviz.main:create_app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*", "--no-server-header"]
+CMD ["uvicorn", "--factory", "lohkaus.main:create_app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*", "--no-server-header"]

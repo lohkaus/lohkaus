@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from netflowviz.sample import load_sample
-from netflowviz.services.graph import FlowFilter, aggregate_groups, build_graph, parse_list
+from lohkaus.sample import load_sample
+from lohkaus.services.graph import FlowFilter, aggregate_groups, build_graph, parse_list
 
 API = "/api/v1"
 

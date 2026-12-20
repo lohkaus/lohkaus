@@ -8,11 +8,11 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from netflowviz.analysis.lb_analysis import analyze, dns_map, host_match, resolve
-from netflowviz.analysis.loadbalancers import LbError, ParsedLb, detect_vendor, parse_lb
-from netflowviz.analysis.loadbalancers.common import irule_routes, ns_conditions
-from netflowviz.models import DnsRecord, Endpoint
-from netflowviz.sample import load_sample
+from lohkaus.analysis.lb_analysis import analyze, dns_map, host_match, resolve
+from lohkaus.analysis.loadbalancers import LbError, ParsedLb, detect_vendor, parse_lb
+from lohkaus.analysis.loadbalancers.common import irule_routes, ns_conditions
+from lohkaus.models import DnsRecord, Endpoint
+from lohkaus.sample import load_sample
 
 FIX = Path(__file__).parent / "fixtures" / "loadbalancers"
 API = "/api/v1/loadbalancers"
