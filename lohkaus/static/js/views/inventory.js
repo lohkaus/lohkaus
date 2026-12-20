@@ -2,7 +2,7 @@
 import { api, getApplications, invalidate } from '../api.js';
 import { html, setHTML, fmtNum, fmtDate, loading, emptyState, toast, toastError, openModal, confirmDialog, formData, debounce, tagList, parseTags } from '../util.js';
 
-const TABS = [['applications', 'Applications'], ['endpoints', 'Endpoints'], ['mappings', 'CIDR mappings']];
+const TABS = [['applications', 'Applications'], ['endpoints', 'Endpoints'], ['mappings', 'CIDR mappings'], ['core', 'Core services']];
 const CRITICALITY = ['', 'low', 'medium', 'high', 'critical'];
 let root = null;
 let tab = 'applications';
@@ -32,7 +32,7 @@ function switchTab(name) {
   const body = root.querySelector('#inv-body');
   body.onclick = null;
   setHTML(body, loading());
-  ({ applications: renderApps, endpoints: renderEndpoints, mappings: renderMappings })[tab](body);
+  ({ applications: renderApps, endpoints: renderEndpoints, mappings: renderMappings, core: renderCore })[tab](body);
 }
 
 const appOptions = (apps, selected, emptyLabel = '— none —') => html`<option value="">${emptyLabel}</option>${apps.map((a) => html`<option value="${a.id}" ${String(a.id) === String(selected) ? 'selected' : ''}>${a.name}</option>`)}`;
@@ -278,4 +278,72 @@ async function renderMappings(body) {
       try { await api.del(`/mappings/${b.dataset.del}`); toast('Mapping deleted', 'success'); renderMappings(body); } catch (err) { toastError(err); }
     };
   });
+}
+
+/* ---------------- Core services ---------------- */
+const CORE_SOURCE = {
+  detected: ['accent', 'detected'], confirmed: ['good', 'confirmed'], generic: ['', 'suggestion'],
+};
+
+async function renderCore(body) {
+  let res;
+  try { res = await api.get('/core-services'); } catch (e) { setHTML(body, emptyState('Could not load core services', e.message)); toastError(e); return; }
+  const items = res.items || [];
+  const roles = res.roles || [];
+  const roleOpts = (sel) => roles.map((r) => html`<option value="${r.role}" ${r.role === sel ? 'selected' : ''}>${r.label}</option>`);
+  setHTML(body, html`<div class="grid side">
+    <div class="card">
+      <h2>Mark a core service</h2>
+      <p class="small muted">Shared infrastructure that most systems talk to. The optimizer gives core services shared-services subnets and one broad-but-explicit rule per service (from every internal subnet), so they don't pull everything into one group.</p>
+      <form id="core-mark">
+        <label class="field">IP addresses<textarea name="ips" rows="3" placeholder="10.30.0.8, 10.30.0.9"></textarea></label>
+        <label class="field" style="margin-top:10px">Role<select name="role" required>${roleOpts('')}</select></label>
+        <div class="form-actions"><button class="btn primary" type="submit">Mark</button></div>
+      </form>
+      <h3 style="margin-top:16px">Well-known ports</h3>
+      <table class="tbl small"><tbody>${roles.map((r) => html`<tr><td>${r.label}</td><td class="mono">${[...r.in.map((x) => 'in ' + x), ...r.out.map((x) => 'out ' + x)].slice(0, 6).join(', ')}${r.in.length + r.out.length > 6 ? ' …' : ''}</td></tr>`)}</tbody></table>
+    </div>
+    <div class="card flush">
+      <div class="card-head" style="padding:12px 16px"><h2>${fmtNum(items.filter((i) => i.applied).length)} core services</h2>
+        <span class="muted small">detected from fan-in on well-known ports (≥ 3 client hosts and ≥ 10% of hosts); confirm or reject to override</span></div>
+      ${items.length ? html`<div class="table-wrap"><table class="tbl" id="core-table"><thead><tr><th>Host</th><th>Role</th><th>Status</th><th>Services</th><th class="num">Clients</th><th>Zone</th><th></th></tr></thead>
+        <tbody>${items.map((c, i) => {
+          const [cls, label] = c.override === 'none' ? ['bad', 'rejected'] : (CORE_SOURCE[c.source] || ['', c.source]);
+          return html`<tr class="${c.applied ? '' : 'faint'}">
+            <td class="nowrap"><b>${c.label}</b><div class="mono small muted">${(c.ips || []).slice(0, 3).join(', ')}</div></td>
+            <td>${c.role_label}${c.direction === 'out' ? html` <span class="faint small">(fan-out)</span>` : ''}</td>
+            <td><span class="badge ${cls}">${label}</span></td>
+            <td class="mono small">${(c.services || []).join(', ')}</td>
+            <td class="num" title="${fmtNum(Math.round((c.share || 0) * 100))}% of internal hosts">${fmtNum(c.clients)}</td>
+            <td>${c.zone ? html`<span class="badge accent">${c.zone}</span>` : ''}</td>
+            <td class="nowrap right">${c.source !== 'confirmed' && c.role !== 'shared' && c.override !== 'none' ? html`<button class="btn small" data-core-confirm="${i}">Confirm</button> ` : ''}${c.role === 'shared' ? html`<button class="btn small" data-core-pick="${i}">Mark…</button> ` : ''}${c.override !== 'none' && c.role !== 'shared' ? html`<button class="btn small" data-core-reject="${i}">Reject</button> ` : ''}${c.override ? html`<button class="btn small ghost" data-core-clear="${i}">Reset</button>` : ''}</td></tr>`;
+        })}</tbody></table></div>` : emptyState('No core services found', 'Import flows first. DNS, LDAP, NTP, syslog, monitoring and jump host traffic is recognised by its well-known ports.')}
+    </div></div>`);
+  const mark = async (ips, role) => {
+    try {
+      const r = await api.put('/core-services', { ips, role });
+      toast(`Updated ${fmtNum(r.updated)} endpoint(s)`, 'success');
+      renderCore(body);
+    } catch (err) { toastError(err); }
+  };
+  body.querySelector('#core-mark').onsubmit = (e) => {
+    e.preventDefault();
+    const d = formData(e.target);
+    const ips = (d.ips || '').split(/[\s,;]+/).filter(Boolean);
+    if (!ips.length) { toast('Enter at least one IP address', 'error'); return; }
+    mark(ips, d.role);
+  };
+  body.onclick = (e) => {
+    const b = e.target.closest('[data-core-confirm],[data-core-reject],[data-core-clear],[data-core-pick]');
+    if (!b) return;
+    const c = items[Number(b.dataset.coreConfirm ?? b.dataset.coreReject ?? b.dataset.coreClear ?? b.dataset.corePick)];
+    if (b.dataset.coreConfirm !== undefined) mark(c.ips, c.role);
+    else if (b.dataset.coreReject !== undefined) mark(c.ips, 'none');
+    else if (b.dataset.coreClear !== undefined) mark(c.ips, null);
+    else {
+      openModal(`Mark ${c.label} as core service`, html`<label class="field">Role<select name="role">${roleOpts('')}</select></label>`, {
+        onSubmit: (form) => mark(c.ips, form.elements.role.value),
+      });
+    }
+  };
 }

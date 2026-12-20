@@ -219,7 +219,8 @@ class Store:
             return {"id": f"ip:{ip}", "label": (e and e["hostname"]) or ip, "type": t if level == "endpoint" or not a else "endpoint",
                     "application": a["name"] if a else None, "zone": self.effective(e, "zone"), "environment": self.effective(e, "environment"),
                     "server_type": e.get("server_type") if e else None, "subnet": e["current_subnet"] if e else None,
-                    "endpoint_count": 1, "ip": ip, "connections": 0, "bytes": 0}
+                    "endpoint_count": 1, "ip": ip, "connections": 0, "bytes": 0,
+                    "core_service": ((e or {}).get("tags") or {}).get("core_service")}
         members = [x for x in self.endpoints if x["application_id"] == a["id"]]
         subnets = {x["current_subnet"] for x in members}
         node = {"id": f"app:{a['name']}", "label": a["name"], "type": "application", "application": a["name"], "zone": a["zone"],
@@ -983,7 +984,38 @@ def create_app() -> FastAPI:
     _add_lb_routes(app, st, V)
     _add_exposure_routes(app, st, V)
     _add_region_routes(app, st, V)
+    _add_core_routes(app, st, V)
     return app
+
+
+def _add_core_routes(app: FastAPI, st: Store, V: str) -> None:
+    """/api/v1/core-services: the real (pure) detector over the mock endpoint graph; marks live in endpoint tags."""
+    from lohkaus.analysis import core_services as core
+
+    @app.get(V + "/core-services")
+    def core_list(min_clients: int = 3, min_share: float = 0.1):
+        g = st.graph(level="endpoint", action="allow", include_external=False)
+        return {"level": "endpoint", "items": core.detect(g, min_clients=min_clients, min_share=min_share),
+                "roles": [{"role": r, "label": d["label"], "in": [f"{p}/{x}" for p, x in d["in"]],
+                           "out": [f"{p}/{x}" for p, x in d["out"]]} for r, d in core.ROLES.items()]}
+
+    @app.put(V + "/core-services")
+    async def core_mark(request: Request):
+        body = await request.json()
+        role = body.get("role") or None
+        if role is not None and role != core.NONE and role not in core.ROLES:
+            raise HTTPException(422, f"unknown role {role!r}")
+        n = 0
+        for e in st.endpoints:
+            if e["ip"] in set(body.get("ips") or []):
+                tags = dict(e.get("tags") or {})
+                if role is None:
+                    tags.pop("core_service", None)
+                else:
+                    tags["core_service"] = role
+                e["tags"] = tags
+                n += 1
+        return {"updated": n, "matched": n, "missing": [], "role": role}
 
 
 def _add_plan_routes(app: FastAPI, st: Store, V: str) -> None:

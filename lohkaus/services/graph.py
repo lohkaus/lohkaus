@@ -144,6 +144,8 @@ def build_graph(
                     "environment": ep.get("environment"), "server_type": ep.get("server_type"),
                     "subnet": ep.get("subnet"), "endpoint_count": 1, "ip": ip, "connections": 0, "bytes": 0,
                     "ips": [ip]}
+            if ep.get("core_service"):
+                node["core_service"] = ep["core_service"]
         nodes[key] = node
         return node
 
@@ -404,16 +406,18 @@ def load_endpoint_index(db: Session) -> tuple[dict[str, dict[str, Any]], dict[st
     ):
         apps[app_id] = {"name": name, "zone": zone, "environment": env}
     endpoints: dict[str, dict[str, Any]] = {}
-    for ip, hostname, app_id, subnet, external, stype, env, zone in db.execute(
+    for ip, hostname, app_id, subnet, external, stype, env, zone, tags in db.execute(
         select(Endpoint.ip, Endpoint.hostname, Endpoint.application_id, Endpoint.current_subnet, Endpoint.external,
-               Endpoint.server_type, Endpoint.environment, Endpoint.zone)
+               Endpoint.server_type, Endpoint.environment, Endpoint.zone, Endpoint.tags)
     ):
         app = apps.get(app_id) if app_id is not None else None
+        tags = tags if isinstance(tags, dict) else {}
         endpoints[ip] = {
             "hostname": hostname, "app": app["name"] if app else None, "subnet": subnet, "external": bool(external),
             "server_type": stype,
             "zone": zone or (app["zone"] if app else None),
             "environment": env or (app["environment"] if app else None),
+            "core_service": str(tags["core_service"]) if tags.get("core_service") else None,
         }
     return endpoints, {a["name"]: a for a in apps.values()}
 
@@ -438,6 +442,12 @@ def _app_attributes(app: dict[str, Any], members: list[dict[str, Any]]) -> dict[
     out["server_type"] = top
     if len(distinct) > 1:
         out["server_types"] = distinct
+    # core service mark (label ``core_service``): set when at least half of the members carry the same value
+    marks = Counter(m.get("core_service") for m in members if m.get("core_service"))
+    if marks:
+        mark, n = sorted(marks.items(), key=lambda kv: (-kv[1], kv[0]))[0]
+        if 2 * n >= len(members):
+            out["core_service"] = mark
     return out
 
 

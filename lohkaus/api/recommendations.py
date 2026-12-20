@@ -35,6 +35,10 @@ class RecommendationRequest(BaseModel):
     min_connections: int = Field(0, ge=0)
     source: str | None = None
     resolution: float = Field(1.0, gt=0, le=10, description="Higher = more, smaller subnets")
+    core_services: Literal["auto", "confirmed", "off"] = Field(
+        "auto", description="Core services (DNS, AD, NTP, monitoring, jump hosts...): auto = detected + confirmed, "
+        "confirmed = only endpoints labelled core_service, off = no special handling",
+    )
     ai_model: str | None = Field(
         None, max_length=200, pattern=r"^[A-Za-z0-9._:/@+-]+$",
         description="Override LOHKAUS_AI_MODEL for this run (provider, base URL and key are server-side only)",

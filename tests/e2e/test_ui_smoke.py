@@ -638,3 +638,22 @@ def test_regions_and_migration(page, tmp_path):
     page.wait_for_selector("#plan-cmp-table tbody tr")
     assert page.locator("#plan-pick option").filter(has_text="to azure").count() == 1
     no_errors(page)
+
+
+def test_core_services(page):
+    goto(page, "inventory/core")
+    page.wait_for_selector("#core-table tbody tr")
+    assert "jumphost-01" in page.inner_text("#core-table")
+    row = page.locator("#core-table tbody tr", has_text="jumphost-01")
+    row.locator("[data-core-confirm]").click()
+    page.wait_for_selector("#core-table tr:has-text('jumphost-01') >> text=confirmed")
+    row = page.locator("#core-table tbody tr", has_text="monitoring-02")
+    row.locator("[data-core-reject]").click()
+    page.wait_for_selector("#core-table tr:has-text('monitoring-02') >> text=rejected")
+    page.fill("#core-mark textarea[name=ips]", "10.9.0.20")
+    page.select_option("#core-mark select[name=role]", "ntp")
+    page.click("#core-mark button[type=submit]")
+    page.wait_for_timeout(300)
+    goto(page, "recommendations")
+    page.wait_for_selector("#rec-form select[name=core_services]")
+    no_errors(page)

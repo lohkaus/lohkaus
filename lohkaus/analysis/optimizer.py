@@ -24,6 +24,10 @@ Pipeline
      (dropped with a violation if that would break another hard constraint).
    * ``separate`` -> cannot-link; ``isolate_application`` -> the app's units may
      only share a subnet with units of the same app.
+   * core services (``analysis/core_services.py``: DNS, AD, NTP, monitoring, jump
+     hosts...) only share groups with other core services, and their traffic is left
+     out of the objective so it does not pull everything together. Their well-known
+     ports get one rule from / to the pseudo subnet ``internal`` (= ``base_cidr``).
    * capacity: ``min(max_hosts_per_subnet, max_hosts policies)`` endpoints per
      subnet. A unit larger than that is split into equal pieces and its traffic
      is distributed proportionally across the pieces.
@@ -64,6 +68,7 @@ from typing import Any, Iterable
 
 import networkx as nx
 
+from . import core_services as core_svc
 from . import firewall
 
 DEFAULT_ZONE = "general"
@@ -94,6 +99,11 @@ class OptimizerOptions:
     seed: int = 42
     refine_passes: int = 10
     collapse_ports: bool = True
+    # core services (DNS, AD, NTP, monitoring, jump hosts...): auto = detected + confirmed, confirmed = only
+    # nodes labelled core_service=<role>, off = treat them like any other node (see analysis/core_services.py)
+    core_services: str = "auto"
+    core_min_clients: int = 3
+    core_min_share: float = 0.1
 
     @classmethod
     def from_any(cls, opts: Any) -> "OptimizerOptions":
@@ -125,6 +135,7 @@ class Unit:
     piece: int | None = None  # 1-based index when the unit is a piece of a split unit
     label: str = ""
     envs: Counter = field(default_factory=Counter)  # environment -> endpoint weight (unknown not counted)
+    core: str | None = None  # core service role (shared-services subnet, broad-but-explicit rules)
 
     @property
     def zone(self) -> str:
@@ -186,6 +197,7 @@ class Layout:
         self.iso: dict[int, Counter] = {}
         self.sep: dict[int, dict[int, Counter]] = {}
         self.degree: dict[int, float] = {}
+        self.core: dict[int, int] = {}  # group -> number of core service units
         self._next = 0
 
     def copy(self) -> "Layout":
@@ -199,6 +211,7 @@ class Layout:
         new.iso = {g: Counter(c) for g, c in self.iso.items()}
         new.sep = {g: {k: Counter(v) for k, v in d.items()} for g, d in self.sep.items()}
         new.degree = dict(self.degree)
+        new.core = dict(self.core)
         new._next = self._next
         return new
 
@@ -213,6 +226,7 @@ class Layout:
         self.iso[g] = Counter()
         self.sep[g] = {}
         self.degree[g] = 0.0
+        self.core[g] = 0
         return g
 
     def groups(self) -> list[int]:
@@ -230,6 +244,8 @@ class Layout:
         for pidx, ident in u.sep.items():
             self.sep[g].setdefault(pidx, Counter())[ident] += 1
         self.degree[g] += self.p.deg.get(uid, 0.0)
+        if u.core:
+            self.core[g] += 1
 
     def _remove(self, uid: str) -> int:
         u = self.p.units[uid]
@@ -243,6 +259,8 @@ class Layout:
         for pidx, ident in u.sep.items():
             self.sep[g][pidx][ident] -= 1
         self.degree[g] -= self.p.deg.get(uid, 0.0)
+        if u.core:
+            self.core[g] -= 1
         return g
 
     def place(self, uid: str, g: int) -> None:
@@ -264,6 +282,11 @@ class Layout:
         size = self.size[g] - (u.size if inside else 0)
         if size + u.size > self.p.capacity:
             return f"capacity {self.p.capacity} endpoints exceeded ({size + u.size})"
+        others = len(self.members[g]) - (1 if inside else 0)
+        core_others = self.core[g] - (1 if inside and u.core else 0)
+        if others and (core_others == others) != bool(u.core):
+            return ("core services only share subnets with other core services"
+                    if u.core else "subnet is a core services subnet")
 
         def active(counter: Counter, exclude: Iterable[str]) -> set[str]:
             ex = Counter(exclude) if inside else Counter()
@@ -289,6 +312,8 @@ class Layout:
             return "different zone partitions"
         if self.size[g] + self.size[h] > self.p.capacity:
             return "capacity"
+        if self.members[g] and self.members[h] and (self.core[g] > 0) != (self.core[h] > 0):
+            return "core services"
         for pidx in set(self.sep[g]) & set(self.sep[h]):
             keys = {k for k, v in self.sep[g][pidx].items() if v > 0} | {
                 k for k, v in self.sep[h][pidx].items() if v > 0
@@ -319,6 +344,7 @@ class Problem:
         for n in self.graph.get("nodes", []):
             self.nodes[str(n["id"])] = n
         self._parse_policies(policies or [])
+        self._detect_core_services()
         self._build_units()
         self._build_edges()
 
@@ -383,6 +409,18 @@ class Problem:
             raise OptimizerError("max_hosts_per_subnet must be >= 1")
         self.capacity = cap
 
+    def _detect_core_services(self) -> None:
+        mode = str(self.options.core_services or "auto")
+        if mode not in core_svc.MODES:
+            raise OptimizerError(f"core_services must be one of {', '.join(core_svc.MODES)}")
+        if mode == "off":
+            self.core_candidates: list[dict] = []
+        else:
+            self.core_candidates = core_svc.detect(
+                self.graph, min_clients=self.options.core_min_clients, min_share=self.options.core_min_share
+            )
+        self.core_roles: dict[str, str] = core_svc.applied_roles(self.core_candidates, mode)
+
     @property
     def env_isolation(self) -> bool:
         return self.isolate_all_envs or bool(self.isolated_envs)
@@ -434,6 +472,7 @@ class Problem:
             )
             if identity in self.isolate:
                 u.iso = frozenset([identity])
+            u.core = self.core_roles.get(nid)
             mixed_envs = [str(e) for e in n.get("environments") or []]
             if len(mixed_envs) > 1 and any(self.env_isolated(e) for e in mixed_envs):
                 self.notes.append(
@@ -531,6 +570,7 @@ class Problem:
                 sep=sep,
                 label="+".join(idents),
                 envs=envs,
+                core=next((u.core for u in units if u.core), None),
             )
             merged_away.update(uids)
 
@@ -565,6 +605,7 @@ class Problem:
                     piece=i,
                     label=f"{u.label}#{i}",
                     envs=Counter({e: c * frac for e, c in u.envs.items()}),
+                    core=u.core,
                 )
                 ip_pos += n_ips
                 self.units[piece.uid] = piece
@@ -649,6 +690,7 @@ class Problem:
         # undirected weighted adjacency between placed units (no self-loops, no externals)
         self.adj: dict[str, dict[str, float]] = defaultdict(dict)
         self.total_internal = 0.0
+        self.core_connections = 0.0
         for (a, b), rec in self.uedges.items():
             ext = a.startswith("ext:") or b.startswith("ext:")
             if ext:
@@ -656,6 +698,10 @@ class Problem:
                 continue
             self.total_internal += rec["connections"]
             if a == b:
+                continue
+            if self.units[a].core or self.units[b].core:
+                # core services talk to everyone: their traffic must not pull groups together
+                self.core_connections += rec["connections"]
                 continue
             w = rec["connections"] + bw * math.log1p(rec["bytes"])
             if w <= 0:
@@ -952,7 +998,10 @@ class Problem:
                 u = self.units[uid]
                 for i in u.identities:
                     idents[i] += u.size / len(u.identities) + self.deg.get(uid, 0.0) * 1e-9
-            if lay.degree[g] <= 0 and len(idents) > 1:
+            roles = self.group_core_roles(lay, g)
+            if roles:
+                dom = f"core-{roles[0]}" if len(roles) == 1 else "core-services"
+            elif lay.degree[g] <= 0 and len(idents) > 1:
                 dom = "shared"
             else:
                 dom = sorted(idents.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
@@ -960,6 +1009,9 @@ class Problem:
             prefix = f"{_slug(env, 12)}-" if self.env_isolated(env) else ""
             names[g] = unique(f"{prefix}{_slug(zone, 20)}-{_slug(dom, 36)}")
         return names
+
+    def group_core_roles(self, lay: Layout, g: int) -> list[str]:
+        return sorted({self.units[u].core for u in lay.members[g] if self.units[u].core})
 
     def ordered_groups(self, lay: Layout) -> list[int]:
         return sorted(
@@ -1027,6 +1079,9 @@ class Problem:
                 sn["zones"] = zones
             if len(envs) > 1:
                 sn["environments"] = envs
+            roles = self.group_core_roles(lay, g)
+            if roles:
+                sn["core_services"] = roles
             subnets.append(sn)
 
         assignments: dict[str, str] = {}
@@ -1040,6 +1095,7 @@ class Problem:
                     split_assign[k].append(name)
 
         cidrs = {gname[g]: alloc["subnets"][gname[g]] for g in groups}
+        cidrs[firewall.INTERNAL] = opts.base_cidr
         flows = self.firewall_flows(lay, gname)
         rules = firewall.build_rules(flows, cidrs, collapse_ports=opts.collapse_ports)
         cr = self.crossing(lay)
@@ -1054,6 +1110,8 @@ class Problem:
             "firewall_rule_count": sum(1 for r in rules if r["action"] == "allow"),
             "address_space_used": alloc["used"],
             "address_space_total": alloc["total"],
+            "core_service_count": sum(1 for u in self.units.values() if u.core),
+            "core_service_connections": int(round(self.core_connections)),
         }
         return {
             "subnets": subnets,
@@ -1064,7 +1122,17 @@ class Problem:
             "violations": list(self.violations),
             "notes": list(self.notes),
             "firewall_rules": rules,
+            "core_services": self.core_candidates,
         }
+
+    def broad_core_rules(self, uid: str, direction: str) -> bool:
+        """May a core unit's role services get one broad rule (every internal subnet) instead of one per subnet?
+
+        Not when a deny policy names the core unit's zone on that side: the broad rule would open it."""
+        zone = self.units[uid].zone
+        if direction == "in":
+            return not any(d == zone for _, _, d in self.deny)
+        return not any(s == zone for _, s, _ in self.deny)
 
     def firewall_flows(self, lay: Layout, gname: dict[int, str]) -> list[dict]:
         flows = []
@@ -1078,25 +1146,44 @@ class Problem:
             sb = firewall.EXTERNAL if eb else gname[lay.unit_group[b]]
             if sa == sb:
                 continue
-            services = [
-                {"protocol": p, "port": port, "connections": c} for (p, port), c in sorted(rec["services"].items())
-            ]
-            if not services:
-                services = [{"protocol": "any", "port": None, "connections": rec["connections"]}]
+            # core services: their well-known ports get one broad-but-explicit rule for every internal subnet
+            broad_in: set = set()
+            broad_out: set = set()
+            if not ea and not eb:
+                cb, ca = self.units[b].core, self.units[a].core
+                if cb and self.broad_core_rules(b, "in"):
+                    broad_in = core_svc.in_services(cb)
+                if ca and self.broad_core_rules(a, "out"):
+                    broad_out = core_svc.out_services(ca)
+            normal, wide_in, wide_out = [], [], []
+            for (p, port), c in sorted(rec["services"].items()):
+                sv = {"protocol": p, "port": port, "connections": c}
+                if (p, port) in broad_in:
+                    wide_in.append(sv)
+                elif (p, port) in broad_out:
+                    wide_out.append(sv)
+                else:
+                    normal.append(sv)
+            if not rec["services"]:
+                normal = [{"protocol": "any", "port": None, "connections": rec["connections"]}]
             ext_addrs = []
             for x, is_ext in ((a, ea), (b, eb)):
                 if is_ext:
                     n = self.external[x[4:]]
                     ext_addrs.extend(_node_ips(n) or [str(n.get("label") or x[4:])])
-            flows.append(
-                {
-                    "src_subnet": sa,
-                    "dst_subnet": sb,
-                    "services": services,
-                    "applications": sorted(f"{s}->{t}" for s, t in rec["pairs"]),
-                    "external_addresses": ext_addrs,
-                }
-            )
+            apps = sorted(f"{s}->{t}" for s, t in rec["pairs"])
+            for src, dst, services in ((sa, sb, normal), (firewall.INTERNAL, sb, wide_in),
+                                       (sa, firewall.INTERNAL, wide_out)):
+                if services:
+                    flows.append(
+                        {
+                            "src_subnet": src,
+                            "dst_subnet": dst,
+                            "services": services,
+                            "applications": apps,
+                            "external_addresses": ext_addrs,
+                        }
+                    )
         return flows
 
 

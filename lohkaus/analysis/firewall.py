@@ -31,6 +31,8 @@ from collections import defaultdict
 from typing import Callable
 
 EXTERNAL = "external"
+# Pseudo subnet for broad-but-explicit core service rules: every internal subnet (CIDR = the design's base_cidr).
+INTERNAL = "internal"
 ANY = "any"
 MAX_LISTED_ADDRESSES = 50
 
@@ -177,6 +179,8 @@ def build_rules(
         r["comment"] = f"observed {r['connections']} connections" + (
             f": {', '.join(apps[:5])}{' ...' if len(apps) > 5 else ''}" if apps else ""
         )
+        if INTERNAL in (r["src_subnet"], r["dst_subnet"]):
+            r["comment"] = "core service, every internal subnet; " + r["comment"]
         rules.append({k: r[k] for k in RULE_KEYS})
     if default_deny:
         rules.append(

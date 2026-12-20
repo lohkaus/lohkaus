@@ -27,6 +27,7 @@ DEFAULT_PARAMS: dict[str, Any] = {
     "min_connections": 0,
     "source": None,
     "ai_model": None,
+    "core_services": "auto",
 }
 
 

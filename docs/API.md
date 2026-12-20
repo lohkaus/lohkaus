@@ -158,6 +158,12 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
   ```
   `rows` sorted by connections; `services` / `applications` = top 5 (`applications` are `src->dst` app names, hostname or IP for unmapped endpoints).
 
+### Core services
+Shared infrastructure that most systems talk to: DNS, Active Directory / LDAP / Kerberos, NTP, DHCP, logging / SIEM, monitoring, backup, patching / configuration management, web proxy, mail relay and jump hosts (`analysis/core_services.py`).
+- `GET /api/v1/core-services?level=endpoint|application&min_clients=3&min_share=0.1&source=` -> `{level, items, roles}`. A node is detected for a role when at least `max(min_clients, ceil(min_share * internal hosts))` distinct internal client hosts reach it on one of the role's fan-in ports (e.g. `udp/53`, `tcp/389`, `udp/123`, `udp/514`), or it reaches that many hosts on the role's fan-out ports (jump hosts on `tcp/22`, `tcp/3389`, `tcp/5985`; monitoring on `tcp/10050`, `tcp/9100`, `udp/161`; backup agents). Other services with a fan-in of at least 25% of the hosts are listed as `shared` suggestions and never applied automatically.
+  Item: `{node, label, application, ips, endpoint_count, zone, environment, role, role_label, direction (in | out), services, clients, share, source (detected | confirmed | generic), override, applied}`. `roles`: `[{role, label, in: ["udp/53"], out: [...]}]`.
+- `PUT /api/v1/core-services` `{"ips": [...], "role": "dns"}` sets the endpoint label `core_service`: a role confirms (applied even when not detected), `"none"` rejects a detection, `null` clears the mark. -> `{updated, matched, missing, role}`. At application level an application carries the mark when at least half of its endpoints do.
+
 ### Segmentation policies
 - `GET|POST /api/v1/policies`, `GET|PATCH|DELETE /api/v1/policies/{id}`; Policy = `{id, name, kind, params, enabled, description}`. Kinds and params are documented on `models.SegmentationPolicy`. POST validates `kind` and `params`.
   Kinds: `zone_isolation {"zones": [...]}` ([] = all), `separate`/`together {"applications": [a, b, ...]}`, `max_hosts {"max_hosts": n}`, `deny_flow {"src_zone", "dst_zone"}`, `isolate_application {"application"}`, `environment_isolation {"environments": [...]}` ([] = all).
@@ -168,8 +174,9 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
   ```json
   {"name": "proposal 1", "base_cidr": "10.0.0.0/16", "level": "application",
    "max_hosts_per_subnet": 250, "min_prefix": 28, "headroom": 0.5,
-   "use_ai": true, "include_deny": false, "min_connections": 0, "ai_model": null}
+   "use_ai": true, "include_deny": false, "min_connections": 0, "ai_model": null, "core_services": "auto"}
   ```
+  `core_services`: `auto` (default; detected and confirmed [core services](#core-services)), `confirmed` (only endpoints labelled `core_service=<role>`) or `off`. Core service units only share subnets with other core services (named `<zone>-core-<role>` or `<zone>-core-services`), their traffic is not used for grouping, and their well-known ports get one broad-but-explicit rule from (fan-in) or to (fan-out) the pseudo subnet `internal` (CIDR = `base_cidr`) instead of one rule per subnet. A `deny_flow` policy that names the core service's zone keeps per-subnet rules. Subnets get `core_services: [roles]`; the result lists every candidate in `core_services` and `metrics` adds `core_service_count` and `core_service_connections`.
   `ai_model` (optional) overrides `LOHKAUS_AI_MODEL` for this run. The AI provider, base URL and API key are server-side configuration only.
   -> Recommendation (201) `{id, name, status, params, result, error, created_at, approved_by, approved_at}` (approval: see [Recommendation approval](#recommendation-approval)). Result:
   ```json
