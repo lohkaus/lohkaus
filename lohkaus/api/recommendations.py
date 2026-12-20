@@ -131,7 +131,7 @@ def approve_recommendation(rec_id: int, request: Request, db: Session = Depends(
 @router.get("/{rec_id}/firewall-rules")
 def get_firewall_rules(
     rec_id: int,
-    format: str = Query("json", pattern="^(json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|aerleon)$"),
+    format: str = Query("json", pattern="^(json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|labels|aerleon)$"),
     aerleon_targets: str | None = Query(
         None, description="aerleon format: comma-separated Aerleon targets (default cisco,juniper,arista)"
     ),

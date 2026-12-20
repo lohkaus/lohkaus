@@ -265,7 +265,7 @@ def compare_plan(plan_id: int, recommendation_id: int | None = Query(None), db: 
 @router.get("/{plan_id}/firewall-rules")
 def plan_firewall_rules(
     plan_id: int,
-    format: str = Query("json", pattern="^(json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|aerleon)$"),
+    format: str = Query("json", pattern="^(json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|labels|aerleon)$"),
     aerleon_targets: str | None = Query(
         None, description="aerleon format: comma-separated Aerleon targets (default cisco,juniper,arista)"
     ),

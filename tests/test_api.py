@@ -213,7 +213,7 @@ def test_endpoints_list_patch_bulk(client):
     ep = body["items"][0]
     assert set(ep) == {"id", "ip", "hostname", "application_id", "application", "current_subnet", "external",
                        "server_type", "environment", "zone", "effective_environment", "effective_zone",
-                       "tags", "first_seen", "last_seen"}
+                       "tags", "first_seen", "last_seen", "labels"}
     unmapped = client.get(f"{API}/endpoints", params={"unmapped": "true"}).json()
     assert {e["ip"] for e in unmapped["items"]} == {"8.8.4.4", "10.0.9.9"}
     assert next(e for e in unmapped["items"] if e["ip"] == "8.8.4.4")["external"] is True

@@ -69,6 +69,7 @@ from typing import Any, Iterable
 import networkx as nx
 
 from . import core_services as core_svc
+from . import labels as label_model
 from . import firewall
 
 DEFAULT_ZONE = "general"
@@ -136,6 +137,7 @@ class Unit:
     label: str = ""
     envs: Counter = field(default_factory=Counter)  # environment -> endpoint weight (unknown not counted)
     core: str | None = None  # core service role (shared-services subnet, broad-but-explicit rules)
+    labels: dict[str, str] = field(default_factory=dict)  # labels every endpoint of the unit shares
 
     @property
     def zone(self) -> str:
@@ -473,6 +475,7 @@ class Problem:
             if identity in self.isolate:
                 u.iso = frozenset([identity])
             u.core = self.core_roles.get(nid)
+            u.labels = dict(n.get("labels") or {})
             mixed_envs = [str(e) for e in n.get("environments") or []]
             if len(mixed_envs) > 1 and any(self.env_isolated(e) for e in mixed_envs):
                 self.notes.append(
@@ -571,6 +574,7 @@ class Problem:
                 label="+".join(idents),
                 envs=envs,
                 core=next((u.core for u in units if u.core), None),
+                labels=label_model.common(u.labels for u in units),
             )
             merged_away.update(uids)
 
@@ -606,6 +610,7 @@ class Problem:
                     label=f"{u.label}#{i}",
                     envs=Counter({e: c * frac for e, c in u.envs.items()}),
                     core=u.core,
+                    labels=dict(u.labels),
                 )
                 ip_pos += n_ips
                 self.units[piece.uid] = piece
@@ -1082,6 +1087,7 @@ class Problem:
             roles = self.group_core_roles(lay, g)
             if roles:
                 sn["core_services"] = roles
+            sn["labels"] = label_model.common(u.labels for u in units)
             subnets.append(sn)
 
         assignments: dict[str, str] = {}
@@ -1097,7 +1103,8 @@ class Problem:
         cidrs = {gname[g]: alloc["subnets"][gname[g]] for g in groups}
         cidrs[firewall.INTERNAL] = opts.base_cidr
         flows = self.firewall_flows(lay, gname)
-        rules = firewall.build_rules(flows, cidrs, collapse_ports=opts.collapse_ports)
+        rules = firewall.build_rules(flows, cidrs, collapse_ports=opts.collapse_ports,
+                                     selectors=self.subnet_selectors(lay, gname))
         cr = self.crossing(lay)
         metrics = {
             "total_connections": int(round(cr["total_connections"])),
@@ -1133,6 +1140,31 @@ class Problem:
         if direction == "in":
             return not any(d == zone for _, _, d in self.deny)
         return not any(s == zone for _, s, _ in self.deny)
+
+    def subnet_selectors(self, lay: Layout, gname: dict[int, str]) -> dict[str, dict[str, Any]]:
+        """Subnet name -> who is in it, by label instead of address: ``{"apps": [...], "addresses": [...]}``.
+
+        An application is named only when all of it is in that subnet; anything else (unmapped endpoints,
+        applications split over several subnets) is listed by address."""
+        groups_of: dict[str, set[int]] = defaultdict(set)
+        for uid, u in self.units.items():
+            for app in u.applications:
+                groups_of[app].add(lay.unit_group[uid])
+        out: dict[str, dict[str, Any]] = {}
+        for g in lay.groups():
+            apps: set[str] = set()
+            addrs: list[str] = []
+            for uid in sorted(lay.members[g]):
+                u = self.units[uid]
+                if u.applications and all(len(groups_of[a]) == 1 for a in u.applications):
+                    apps.update(u.applications)
+                else:
+                    addrs.extend(u.ips)
+            sel: dict[str, Any] = {"apps": sorted(apps)}
+            if addrs:
+                sel["addresses"] = sorted(set(addrs))
+            out[gname[g]] = sel
+        return out
 
     def firewall_flows(self, lay: Layout, gname: dict[int, str]) -> list[dict]:
         flows = []

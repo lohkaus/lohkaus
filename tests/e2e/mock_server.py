@@ -203,9 +203,14 @@ class Store:
         return {**a, "endpoint_count": sum(1 for e in self.endpoints if e["application_id"] == a["id"])}
 
     def ep_out(self, e):
+        from lohkaus.analysis import labels as label_model
         a = self.app_by_id(e["application_id"]) if e["application_id"] else None
-        return {**e, "application": a["name"] if a else None, "effective_zone": self.effective(e, "zone"),
-                "effective_environment": self.effective(e, "environment")}
+        out = {**e, "application": a["name"] if a else None, "effective_zone": self.effective(e, "zone"),
+               "effective_environment": self.effective(e, "environment")}
+        out["labels"] = label_model.effective({"app": out["application"], "environment": out["effective_environment"],
+                                               "zone": out["effective_zone"], "server_type": e.get("server_type"),
+                                               "tags": e.get("tags")}, a.get("tags") if a else None)
+        return out
 
     def next_id(self, kind, items):
         return max([x["id"] for x in items] + [0]) + 1
@@ -703,8 +708,11 @@ def create_app() -> FastAPI:
 
     # endpoints
     @app.get(V + "/endpoints")
-    def endpoints(application: str = "", unmapped: bool = False, q: str = "", environment: str = "", zone: str = "", limit: int = 100, offset: int = 0):
+    def endpoints(application: str = "", unmapped: bool = False, q: str = "", environment: str = "", zone: str = "", label: str = "", limit: int = 100, offset: int = 0):
         rows = [st.ep_out(e) for e in st.endpoints]
+        if label:
+            k, _, v = label.partition("=")
+            rows = [r for r in rows if r["labels"].get(k) == v or (v == "*" and k in r["labels"])]
         rows = [r for r in rows if (not application or r["application"] == application) and (not unmapped or not r["application_id"])
                 and (not q or q in r["ip"] or q in (r["hostname"] or "")) and (not environment or r["effective_environment"] == environment)
                 and (not zone or r["effective_zone"] == zone)]
@@ -985,7 +993,92 @@ def create_app() -> FastAPI:
     _add_exposure_routes(app, st, V)
     _add_region_routes(app, st, V)
     _add_core_routes(app, st, V)
+    _add_label_routes(app, st, V)
     return app
+
+
+def _add_label_routes(app: FastAPI, st: Store, V: str) -> None:
+    """/api/v1/labels: in-memory over the mock endpoints, using the real (pure) label helpers."""
+    from collections import Counter
+
+    from lohkaus.analysis import labels as core
+
+    def index():
+        out = {}
+        for e in st.endpoints:
+            o = st.ep_out(e)
+            out[e["ip"]] = {"hostname": e["hostname"], "app": o["application"], "external": e["external"], "labels": o["labels"]}
+        return out
+
+    def write(e, labels):
+        for k, v in labels.items():
+            k = core.norm_key(k)
+            if k == "app":
+                a = next((x for x in st.apps if x["name"] == v), None)
+                e["application_id"] = a["id"] if a else e["application_id"]
+            elif k in core.BUILTIN:
+                e[core.FIELD_OF[k]] = v
+            else:
+                e["tags"] = {**(e.get("tags") or {}), k: v}
+
+    @app.get(V + "/labels")
+    def labels_list():
+        counts = defaultdict(Counter)
+        for ep in index().values():
+            if not ep["external"]:
+                for k, v in ep["labels"].items():
+                    counts[k][v] += 1
+        return {"endpoint_count": sum(1 for e in st.endpoints if not e["external"]),
+                "keys": [{"key": k, "builtin": k in core.BUILTIN, "endpoints": sum(c.values()), "value_count": len(c),
+                          "values": [{"value": v, "count": n} for v, n in c.most_common()]}
+                         for k, c in sorted(counts.items(), key=lambda kv: (kv[0] not in core.BUILTIN, kv[0]))]}
+
+    @app.put(V + "/labels")
+    async def labels_set(request: Request):
+        b = await request.json()
+        n = 0
+        for e in st.endpoints:
+            if e["ip"] in (b.get("ips") or []):
+                write(e, b.get("set") or {})
+                for k in b.get("remove") or []:
+                    (e.get("tags") or {}).pop(k, None)
+                n += 1
+        return {"matched": n, "updated": n, "missing": []}
+
+    @app.post(V + "/labels/suggest")
+    async def labels_suggest(request: Request):
+        b = await request.json()
+        pairs = [(f["src_ip"], f["dst_ip"], f["connections"]) for f in st.flows if f["action"] == "allow"]
+        try:
+            items = core.suggest(index(), pairs, pattern=b.get("pattern"), sources=b.get("sources") or ["naming", "traffic"])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"total": len(items), "items": items}
+
+    @app.post(V + "/labels/apply")
+    async def labels_apply(request: Request):
+        b = await request.json()
+        by_ip = {i["ip"]: i["labels"] for i in b.get("items") or []}
+        n = 0
+        for e in st.endpoints:
+            if e["ip"] in by_ip:
+                write(e, by_ip[e["ip"]])
+                n += 1
+        return {"matched": n, "updated": n, "missing": []}
+
+    @app.post(V + "/labels/import")
+    async def labels_import(request: Request):
+        form = await request.form()
+        data = await form["file"].read()
+        rows, errors = core.cmdb_rows(list(csv.DictReader(io.StringIO(data.decode()))))
+        matched = 0
+        for row in rows:
+            for e in st.endpoints:
+                if e["ip"] in row["ips"] or (row["hostname"] and e["hostname"] == row["hostname"]):
+                    write(e, row["labels"])
+                    matched += 1
+        return {"rows": len(rows), "matched": matched, "updated": matched, "unmatched": len(rows) - matched,
+                "unmatched_examples": [], "errors": errors, "keys": {}}
 
 
 def _add_core_routes(app: FastAPI, st: Store, V: str) -> None:

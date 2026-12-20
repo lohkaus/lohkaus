@@ -5,8 +5,8 @@ import { hasCytoscape, createCy, buildElements, runLayout, exportPng, collapseEx
 import { renderMigration } from './migration.js';
 import { openChatReview } from './chatreview.js';
 
-const FORMATS = [['json', 'JSON'], ['csv', 'CSV'], ['iptables', 'iptables'], ['nftables', 'nftables'], ['paloalto', 'Palo Alto (set)'], ['fortigate', 'FortiGate'], ['cisco-asa', 'Cisco ASA'], ['aerleon', 'Aerleon policy (zip)']];
-const EXT = { json: 'json', csv: 'csv', iptables: 'sh', nftables: 'nft', paloalto: 'txt', fortigate: 'txt', 'cisco-asa': 'txt', aerleon: 'zip' };
+const FORMATS = [['json', 'JSON'], ['csv', 'CSV'], ['iptables', 'iptables'], ['nftables', 'nftables'], ['paloalto', 'Palo Alto (set)'], ['fortigate', 'FortiGate'], ['cisco-asa', 'Cisco ASA'], ['labels', 'Label-based policy (JSON)'], ['aerleon', 'Aerleon policy (zip)']];
+const EXT = { json: 'json', csv: 'csv', iptables: 'sh', nftables: 'nft', paloalto: 'txt', fortigate: 'txt', 'cisco-asa': 'txt', labels: 'json', aerleon: 'zip' };
 
 let root = null;
 let topoCy = null;

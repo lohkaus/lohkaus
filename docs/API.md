@@ -89,11 +89,29 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
 - `POST /api/v1/applications`, `GET|PATCH|DELETE /api/v1/applications/{id}`
 
 ### Endpoints
-- `GET /api/v1/endpoints?application=&unmapped=true&q=&environment=&zone=&server_type=&limit=&offset=` -> `{"total", "items": [Endpoint]}`,
-  Endpoint = `{id, ip, hostname, application_id, application, current_subnet, external, server_type, environment, zone, effective_environment, effective_zone, tags, first_seen, last_seen}`
+- `GET /api/v1/endpoints?application=&unmapped=true&q=&environment=&zone=&server_type=&label=key=value&limit=&offset=` -> `{"total", "items": [Endpoint]}`,
+  Endpoint = `{id, ip, hostname, application_id, application, current_subnet, external, server_type, environment, zone, effective_environment, effective_zone, tags, labels, first_seen, last_seen}`
+  `labels` = effective [labels](#labels). `label` filters by label (`key=value`, `key=*` for any value; repeat to require several).
   `environment`/`zone` are the endpoint's own values (from the server list or PATCH); **effective** values = endpoint value, else its application's value (else null). The `environment`/`zone` filters match effective values. `tags` is a JSON object (dict).
 - `PATCH /api/v1/endpoints/{id}` `{application_id?, hostname?, current_subnet?, external?, server_type?, environment?, zone?, tags?}` (empty string / null clears an override so the app value is inherited again)
 - `POST /api/v1/endpoints/bulk-assign` `{ips: [..] | cidr: "10.0.0.0/24", application_id | application: name}` -> `{"updated": n}`
+
+### Labels
+Key/value labels on endpoints (`analysis/labels.py`). Built-in labels: `app` (application), `env` (effective environment), `zone` (effective zone) and `type` (server type). Custom labels (`role`, `tier`, `location`, `owner`, `core_service`...) live in the endpoint's `tags` (application tags are inherited; endpoint tags win); flag tags become `key=true`; `description` is not a label. Writing a built-in label writes the field (`app` assigns, and if needed creates, the application).
+- `GET /api/v1/labels` -> `{endpoint_count, keys: [{key, builtin, endpoints, value_count, values: [{value, count}]}]}`
+- `PUT /api/v1/labels` `{"ips": [...], "set": {"role": "db"}, "remove": ["tier"]}` -> `{matched, updated, missing}`
+- `POST /api/v1/labels/suggest` `{"pattern": "(?P<location>[a-z]{3})-(?P<env>[a-z]+)-(?P<role>[a-z]+)\\d*", "sources": ["naming", "traffic"], "traffic_share": 0.8}` -> `{total, items: [{ip, hostname, labels, current, sources}]}`. `naming`: a regex whose named groups are label keys, or (no pattern) built-in host name tokens (`prd`/`prod` -> `env=prod`, `tst` -> `env=test`, `web01` -> `role=web`, `sql`/`db` -> `role=db`, `dc`/`ldap` -> `role=directory`, `jmp`/`bastion` -> `role=jump`...). `traffic`: an endpoint without an application whose allowed traffic goes at least `traffic_share` to one application's endpoints gets `app=<it>`. Nothing is written.
+- `POST /api/v1/labels/apply` `{"items": [{"ip": "10.0.0.1", "labels": {"env": "prod"}}]}` -> `{matched, updated, missing}`
+- `POST /api/v1/labels/import[?format=csv|json|ndjson]` (multipart `file` or raw body): CMDB / ServiceNow export (a `cmdb_ci_server` list export or a Table API answer `{"result": [...]}`). Rows match endpoints by IP (`ip`, `ip_address`...), else by host name (`name`, `hostname`, `fqdn`; short names match too). Every other column becomes a label: `u_` prefixes and `.display_value` suffixes are dropped, `sys_*` columns ignored, and common columns mapped (`used_for`/`environment` -> `env`, `location` -> `location`, `support_group`/`owned_by` -> `owner`, `os`...). -> `{rows, matched, updated, unmatched, unmatched_examples, errors, keys}`
+
+Graph nodes carry `labels` (endpoint: its labels; application: the labels all its endpoints share). Recommendation subnets get `labels` (shared by every endpoint) and firewall rules get `src_selector` / `dst_selector` = `{"apps": [...], "addresses": [...]}`: the applications wholly inside the subnet, and the addresses of anything else (unmapped endpoints, applications split over several subnets). The `labels` firewall rule format renders them as a label-based policy that survives re-addressing:
+```json
+{"format": "lohkaus-label-policy/v1", "address_fallbacks": 0,
+ "rules": [{"id": 1, "action": "allow", "consumers": {"subnet": "dmz-web", "labels": [{"app": "web"}]},
+            "providers": {"subnet": "data-db", "labels": [{"app": "db"}]},
+            "services": [{"protocol": "tcp", "port": 5432}], "connections": 10, "rules": ["dmz-web_to_data-db_tcp_5432"]}]}
+```
+`consumers` / `providers` can also be `{"scope": "any" | "external" | "internal"}`. Rules of re-subnet plans have no selectors and fall back to the subnet CIDR.
 
 ### CIDR mappings
 - `GET|POST /api/v1/mappings`, `DELETE /api/v1/mappings/{id}`; Mapping = `{id, cidr, application_id, application, is_subnet, external, priority, description}`
@@ -197,7 +215,7 @@ Shared infrastructure that most systems talk to: DNS, Active Directory / LDAP / 
   `ai.provider` is `anthropic` or `openai` (OpenAI-compatible endpoint); `provider`/`model` are null when AI was not requested or is disabled. When `used` is false, `error` says why (missing credentials or model, unreachable endpoint, unparseable answer, ...) and the deterministic result is returned. For `openai`, `changes` may start with notes such as `endpoint does not support response_format 'schema'; fell back to 'json_object'`.
   Subnet `environment` = dominant environment of its members (null if unknown); `environments` is added when a subnet holds several. `notes` may report applications whose endpoints span isolated environments (use `level=endpoint` to separate them).
 - `GET /api/v1/recommendations` (list, without full result: `{id, name, status, created_at, metrics}`), `GET /api/v1/recommendations/{id}`, `DELETE /api/v1/recommendations/{id}`
-- `GET /api/v1/recommendations/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|aerleon[&aerleon_targets=cisco,juniper]` -> rules in that syntax (text/plain except json/csv). `aerleon` returns a zip with an [Aerleon](INTEGRATIONS.md#aerleon-policy-export) policy (`policies/`, `def/`) for `aclgen`; `aerleon_targets` picks the header targets (default `cisco,juniper,arista`, unknown targets -> 422).
+- `GET /api/v1/recommendations/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|labels|aerleon[&aerleon_targets=cisco,juniper]` -> rules in that syntax (text/plain except json/csv). `aerleon` returns a zip with an [Aerleon](INTEGRATIONS.md#aerleon-policy-export) policy (`policies/`, `def/`) for `aclgen`; `aerleon_targets` picks the header targets (default `cisco,juniper,arista`, unknown targets -> 422).
 
 ### Migration plan
 Phased plan from the current addresses to a recommendation's subnets. It is stored in the recommendation's `result.migration_plan`, and generating a new plan replaces it. The planner rebuilds the flow graph with the recommendation's parameters and uses the currently enabled policies.
@@ -268,7 +286,7 @@ Endpoints:
 - `GET /api/v1/plans/{id}`, `PUT /api/v1/plans/{id}` (any subset of the plan fields), `DELETE /api/v1/plans/{id}` (admin)
 - `GET /api/v1/plans/{id}/compare[?recommendation_id=]` (defaults to the plan's `recommendation_id`)
 - `POST /api/v1/plans/compare` `{"plan": {...plan fields}, "recommendation_id"}` - same result for an unsaved plan (live preview; viewer role, not audited)
-- `GET /api/v1/plans/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|aerleon[&aerleon_targets=]` - allow rules the plan needs (deny_flow traffic gets none) + default deny
+- `GET /api/v1/plans/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|labels|aerleon[&aerleon_targets=]` - allow rules the plan needs (deny_flow traffic gets none) + default deny
 
 Compare result:
 ```json
