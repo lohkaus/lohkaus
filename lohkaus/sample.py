@@ -366,6 +366,22 @@ SAMPLE_RANGES = [
     {"name": "dmz", "cidr": "172.16.0.0/12", "kind": "internal", "description": "DMZ"},
 ]
 
+# Data centres and cloud regions (Regions view): today everything runs in two data centres; the
+# Azure and AWS landing zones are empty targets for a region migration.
+SAMPLE_REGIONS = [
+    {"name": "helsinki-dc", "kind": "on-prem", "provider": "own", "location": "Helsinki DC1",
+     "description": "primary data centre", "ranges": [("10.10.0.0/16", "server VLANs"), ("10.30.0.0/16", "infrastructure"),
+                                                      ("172.16.0.0/16", "DMZ")]},
+    {"name": "espoo-vmware", "kind": "private-cloud", "provider": "vmware", "location": "Espoo",
+     "description": "VMware private cloud", "ranges": [("10.20.0.0/16", "VCF workload domain")]},
+    {"name": "office", "kind": "on-prem", "provider": "own", "location": "Helsinki HQ",
+     "description": "office networks", "ranges": [("10.200.0.0/16", "client VLANs")]},
+    {"name": "azure-swedencentral", "kind": "public-cloud", "provider": "azure", "location": "swedencentral",
+     "description": "Azure landing zone (target)", "ranges": [("10.120.0.0/16", "spoke address space")]},
+    {"name": "aws-eu-north-1", "kind": "public-cloud", "provider": "aws", "location": "eu-north-1",
+     "description": "AWS landing zone", "ranges": [("10.130.0.0/16", "VPC CIDRs")]},
+]
+
 
 def generate_egress_records(count: int = 1500, seed: int = 42, days: int = 7,
                             end: datetime | None = None) -> list[dict[str, Any]]:
@@ -465,6 +481,15 @@ def load_sample(
     result = ingest_records(db, generate_records(count=count, seed=seed), source=source,
                             source_kind="sample", fmt="sample")
     servers = import_servers(db, generate_server_list(seed=seed))
+    from .models import Region, RegionRange
+
+    known_regions = set(db.scalars(select(Region.name)))
+    for r in SAMPLE_REGIONS:
+        if r["name"] not in known_regions:
+            db.add(Region(name=r["name"], kind=r["kind"], provider=r["provider"], location=r["location"],
+                          description=r["description"], created_by="sample",
+                          ranges=[RegionRange(cidr=c, description=d) for c, d in r["ranges"]]))
+    db.commit()
     egress = None
     if with_egress:
         from .models import EgressCategory, NetworkRange

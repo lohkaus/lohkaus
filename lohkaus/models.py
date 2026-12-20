@@ -506,3 +506,40 @@ class ExposureNat(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# --------------------------------------------------------------------------- regions (data centres, clouds)
+class Region(Base):
+    """A data centre or private / public cloud region workloads run in (see analysis/regions.py).
+
+    ``kind``: ``on-prem`` | ``private-cloud`` | ``public-cloud``. ``provider`` (azure, aws, gcp, vmware,
+    openstack, ...) and ``location`` (swedencentral, eu-north-1, Helsinki DC1, ...) are free text.
+    """
+
+    __tablename__ = "regions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    kind: Mapped[str] = mapped_column(String(32), default="on-prem")
+    provider: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    location: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    ranges: Mapped[list[RegionRange]] = relationship(
+        back_populates="region", cascade="all, delete-orphan", order_by="RegionRange.id"
+    )
+
+
+class RegionRange(Base):
+    """An address range (private or public) of a region. The most specific range wins."""
+
+    __tablename__ = "region_ranges"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    region_id: Mapped[int] = mapped_column(ForeignKey("regions.id", ondelete="CASCADE"), index=True)
+    cidr: Mapped[str] = mapped_column(String(64), index=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    region: Mapped[Region] = relationship(back_populates="ranges")

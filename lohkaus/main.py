@@ -84,6 +84,8 @@ def create_app(database_url: str | None = None) -> FastAPI:
     app.include_router(lb_router)  # /api/v1/loadbalancers (load balancer / reverse proxy configs)
     from .api.akvorado import router as akvorado_router
     app.include_router(akvorado_router)  # /api/v1/akvorado (flows from Akvorado's ClickHouse, inventory feed)
+    from .api.regions import router as regions_router
+    app.include_router(regions_router)  # /api/v1/regions (data centre / cloud regions, region migration)
     from .api.exposure import router as exposure_router
     app.include_router(exposure_router)  # /api/v1/exposure (internet exposure, mapped to load balancer rules)
     if get_settings().egress_enabled:

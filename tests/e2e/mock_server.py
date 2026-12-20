@@ -982,6 +982,7 @@ def create_app() -> FastAPI:
     _add_plan_routes(app, st, V)
     _add_lb_routes(app, st, V)
     _add_exposure_routes(app, st, V)
+    _add_region_routes(app, st, V)
     return app
 
 
@@ -991,6 +992,7 @@ def _add_plan_routes(app: FastAPI, st: Store, V: str) -> None:
     from lohkaus.analysis.plans import PlanError, compare, seed_plan
 
     plans: list[dict[str, Any]] = []
+    st.plans = plans  # region migrations save plans here too
 
     def graph():
         return st.graph(level="endpoint", action="allow")
@@ -1364,3 +1366,109 @@ if __name__ == "__main__":
     ap.add_argument("--host", default="127.0.0.1")
     a = ap.parse_args()
     uvicorn.run(create_app(), host=a.host, port=a.port, log_level="warning")
+
+
+MOCK_REGIONS = [
+    {"name": "helsinki-dc", "kind": "on-prem", "provider": "own", "location": "Helsinki DC1", "description": "primary data centre",
+     "ranges": [{"cidr": "10.1.0.0/16", "description": "DMZ"}, {"cidr": "10.2.0.0/16", "description": "app servers"},
+                {"cidr": "10.3.0.0/16", "description": "PCI"}, {"cidr": "10.9.0.0/16", "description": "management"}]},
+    {"name": "espoo-vmware", "kind": "private-cloud", "provider": "vmware", "location": "Espoo", "description": "VMware private cloud",
+     "ranges": [{"cidr": "10.2.1.0/24", "description": "data platform (carved out of the DC /16)"},
+                {"cidr": "10.4.0.0/16", "description": "VCF workload domain"}]},
+    {"name": "azure-swedencentral", "kind": "public-cloud", "provider": "azure", "location": "swedencentral",
+     "description": "Azure landing zone", "ranges": [{"cidr": "10.120.0.0/16", "description": "spoke address space"}]},
+    {"name": "aws-eu-north-1", "kind": "public-cloud", "provider": "aws", "location": "eu-north-1",
+     "description": "AWS landing zone", "ranges": [{"cidr": "10.130.0.0/16", "description": "VPC CIDRs"}]},
+]
+
+
+def _add_region_routes(app: FastAPI, st: Store, V: str) -> None:
+    """/api/v1/regions: in-memory, using the real (pure) region analysis over the mock endpoint graph."""
+    from lohkaus.analysis import regions as core
+
+    regions: list[dict[str, Any]] = [{**r, "id": i + 1, "ranges": [{**x, "id": 10 * (i + 1) + j} for j, x in enumerate(r["ranges"])],
+                                      "created_by": "sample", "created_at": NOW.isoformat()} for i, r in enumerate(MOCK_REGIONS)]
+
+    def graph():
+        return st.graph(level="endpoint", action="allow")
+
+    def _region(rid):
+        r = next((x for x in regions if x["id"] == rid), None)
+        if r is None:
+            raise HTTPException(404, f"region {rid} not found")
+        return r
+
+    def _ranges(body):
+        out = []
+        for x in body.get("ranges") or []:
+            try:
+                out.append({"cidr": str(ipaddress.ip_network(str(x["cidr"]).strip(), strict=False)), "description": x.get("description")})
+            except ValueError as exc:
+                raise HTTPException(422, f"invalid CIDR {x.get('cidr')!r}") from exc
+        return out
+
+    def run(body):
+        rec = None
+        if body.get("strategy") == "recommendation":
+            rec = next((x for x in st.recs if x["id"] == body.get("recommendation_id")), None)
+        try:
+            out = core.migrate(regions, graph(), body, rec["result"] if rec else None)
+        except core.RegionError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        out["recommendation"] = {"id": rec["id"], "name": rec["name"]} if rec else None
+        return out
+
+    @app.get(V + "/regions")
+    def region_list():
+        return sorted(regions, key=lambda r: r["name"])
+
+    @app.get(V + "/regions/overview")
+    def region_overview():
+        return core.overview(sorted(regions, key=lambda r: r["name"]), graph())
+
+    @app.post(V + "/regions", status_code=201)
+    async def region_create(request: Request):
+        body = await request.json()
+        if any(r["name"].lower() == str(body.get("name", "")).lower() for r in regions):
+            raise HTTPException(409, f"region {body.get('name')!r} already exists")
+        r = {"id": max([x["id"] for x in regions] + [0]) + 1, "name": body["name"], "kind": body.get("kind") or "on-prem",
+             "provider": body.get("provider") or None, "location": body.get("location") or None,
+             "description": body.get("description") or None, "ranges": _ranges(body), "created_by": None, "created_at": NOW.isoformat()}
+        regions.append(r)
+        return r
+
+    @app.patch(V + "/regions/{rid}")
+    async def region_patch(rid: int, request: Request):
+        r = _region(rid)
+        body = await request.json()
+        for k in ("name", "kind", "provider", "location", "description"):
+            if k in body:
+                r[k] = body[k] or (None if k != "name" else r[k])
+        if "ranges" in body:
+            r["ranges"] = _ranges(body)
+        return r
+
+    @app.delete(V + "/regions/{rid}", status_code=204)
+    def region_delete(rid: int):
+        _region(rid)
+        regions[:] = [x for x in regions if x["id"] != rid]
+        return Response(status_code=204)
+
+    @app.post(V + "/regions/migration")
+    async def region_migration(request: Request):
+        return run(await request.json())
+
+    @app.post(V + "/regions/migration.csv")
+    async def region_migration_csv(request: Request):
+        return Response(core.moves_csv(run(await request.json())), media_type="text/csv")
+
+    @app.post(V + "/regions/migration/plan", status_code=201)
+    async def region_migration_plan(request: Request):
+        body = await request.json()
+        p = run(body)["plan"]
+        now = datetime.now(timezone.utc).isoformat()
+        plan = {"id": max([x["id"] for x in st.plans] + [0]) + 1, "name": body.get("name") or p["name"], "description": p["description"],
+                "base_cidr": p["base_cidr"], "recommendation_id": None, "seed": "region-migration", "subnets": p["subnets"],
+                "assignments": p["assignments"], "created_by": None, "created_at": now, "updated_at": now}
+        st.plans.append(plan)
+        return {"id": plan["id"], "name": plan["name"], "subnets": len(plan["subnets"]), "assignments": len(plan["assignments"])}

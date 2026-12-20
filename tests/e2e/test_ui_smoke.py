@@ -578,3 +578,47 @@ def test_internet_exposure(page):
     page.click("[data-tab=imports]")
     page.wait_for_selector("#ex-imports tbody tr")
     no_errors(page)
+
+
+def test_regions_and_migration(page, tmp_path):
+    goto(page, "regions")
+    page.wait_for_selector("#rg-cards .rg-card")
+    assert page.locator("#rg-cards .rg-card").count() == 5  # 4 regions + addresses outside every range
+    assert page.locator('.rg-card[data-region="helsinki-dc"] .num').first.inner_text() != "0"
+    assert page.locator("#rg-matrix tbody tr").count() > 0
+    # admin adds a region with private ranges
+    page.click("#rg-new")
+    page.fill("dialog[open] input[name=name]", "gcp-europe-north1")
+    page.select_option("dialog[open] select[name=kind]", "public-cloud")
+    page.fill("dialog[open] textarea[name=ranges]", "10.120.0.0/16 shared VPC\n10.121.0.0/20 GKE pods")
+    page.click("dialog[open] button[type=submit]")
+    page.wait_for_selector('.rg-card[data-region="gcp-europe-north1"] >> text=10.121.0.0/20')
+    # plan a migration of the data centre into Azure, re-subnetting by zone
+    page.click('.rg-card[data-region="azure-swedencentral"] [data-migrate]')
+    page.wait_for_selector("#mig-form")
+    page.select_option("#mig-form select[name=source_region]", "helsinki-dc")
+    page.check('#mig-form input[name=strategy][value=zone]')
+    page.click("#mig-run")
+    page.wait_for_selector("#mig-subnets tbody tr")
+    cidrs = page.locator("#mig-subnets tbody tr td:nth-child(2)").all_inner_texts()
+    assert cidrs and all(c.startswith("10.120.") for c in cidrs)
+    assert page.locator("#mig-moves tbody tr").count() > 10
+    assert page.locator("#mig-moves tbody tr td:nth-child(7)").first.inner_text().startswith("10.120.")
+    # a suggested dependency is added to the selection
+    if page.locator("#mig-sugg [data-add]").count():
+        before = page.locator("#mig-moves tbody tr").count()
+        page.locator("#mig-sugg [data-add]").first.click()
+        page.wait_for_function(f"() => document.querySelectorAll('#mig-moves tbody tr').length > {before}")
+    with page.expect_download() as dl:
+        page.click("#mig-csv")
+    path = tmp_path / "m.csv"
+    dl.value.save_as(path)
+    assert path.read_text().startswith("ip,label,application")
+    # save as a re-subnet plan and open it
+    page.click("#mig-save")
+    page.fill("dialog[open] input[name=name]", "to azure")
+    page.click("dialog[open] button[type=submit]")
+    page.wait_for_url("**/#/plans/*")
+    page.wait_for_selector("#plan-cmp-table tbody tr")
+    assert page.locator("#plan-pick option").filter(has_text="to azure").count() == 1
+    no_errors(page)
