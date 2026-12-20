@@ -741,14 +741,28 @@
 <h1 id="demo-on-google-cloud">Demo on Google Cloud<a class="headerlink" href="#demo-on-google-cloud" title="Permanent link">&para;</a></h1>
 <p>The public demo at <a href="https://demo.lohkaus.eu">https://demo.lohkaus.eu</a> is the released container image with a pre-filled SQLite database, running read-only on Cloud Run.</p>
 <ul>
-<li><strong>Image:</strong> <a href="https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/Dockerfile"><code>deploy/demo/Dockerfile</code></a> puts the demo data on top of <code>ghcr.io/lohkaus/lohkaus:latest</code>. <a href="https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/seed.py"><code>deploy/demo/seed.py</code></a> fills it with about 5000 flows between 25 applications, segmentation policies, a subnet recommendation with a migration plan, a re-subnet plan, three analysed firewall rulesets, two load balancer configurations, internet exposure data and internet egress data.</li>
+<li><strong>Image:</strong> <a href="https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/Dockerfile"><code>deploy/demo/Dockerfile</code></a> puts the demo data on top of <code>ghcr.io/lohkaus/lohkaus:latest</code>. <a href="https://github.com/lohkaus/lohkaus/blob/main/deploy/demo/seed.py"><code>deploy/demo/seed.py</code></a> fills it with:<ul>
+<li>about 5000 flows between 25 applications in deliberately messy subnets (PCI systems next to ordinary app servers, test databases next to production ones), plus 6 segmentation policies;</li>
+<li>a subnet recommendation from the optimizer and, when the <code>ANTHROPIC_API_KEY</code> secret is set, a second one reviewed by Claude, both with migration plans;</li>
+<li>two re-subnet plans: one copied from the best recommendation, and a hand-made "quick wins" plan that only moves the PCI and test systems out of the flat network;</li>
+<li>seven analysed firewall rulesets (PAN-OS, FortiGate, Cisco ASA, NSX, Azure Firewall, iptables, NVIDIA Onyx);</li>
+<li>four load balancer configurations (NetScaler, F5 BIG-IP, NSX Advanced LB, Azure App Gateway / Front Door / Load Balancer);</li>
+<li>internet exposure data (InternetDB, a scan without host names, public DNS, NAT);</li>
+<li>internet egress traffic with categories and an allowlist that leaves some destinations unapproved.</li>
+</ul>
+</li>
+<li><strong>Claude recommendation:</strong> add the repository secret <code>ANTHROPIC_API_KEY</code> (<em>Settings → Secrets and variables → Actions → Secrets</em>). The nightly build then asks Claude to review one recommendation, which is one API call a night. The key is passed to the build as a BuildKit secret and is not stored in the image. Without the secret the demo still works, but has only the optimizer's recommendation.</li>
 <li><strong>Read-only:</strong> <code>LOHKAUS_READ_ONLY=1</code> refuses every request that would change data (HTTP 403) and the UI treats every visitor as a viewer. AI is turned off.</li>
 <li><strong>Nightly reset:</strong> <a href="https://github.com/lohkaus/lohkaus/blob/main/.github/workflows/demo.yml"><code>.github/workflows/demo.yml</code></a> rebuilds the image and deploys a new Cloud Run revision every night at 02:17 UTC, after every release, and on demand (<em>Actions → Demo → Run workflow</em>). Each revision starts from a clean copy of the data.</li>
 <li><strong>No keys in GitHub:</strong> the workflow signs in to Google Cloud with <a href="https://cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines">Workload Identity Federation</a>. Only tokens issued to workflows on the <code>main</code> branch of <code>lohkaus/lohkaus</code> are accepted.</li>
 <li><strong>Cost:</strong> with <code>--min-instances 0</code> the service scales to zero when nobody uses it, so it normally stays within the Cloud Run free tier. Artifact Registry keeps only the five newest demo images.</li>
 </ul>
 <h2 id="one-time-setup">One-time setup<a class="headerlink" href="#one-time-setup" title="Permanent link">&para;</a></h2>
-<p>Run these commands in <a href="https://shell.cloud.google.com/">Cloud Shell</a> or anywhere with <code>gcloud</code> installed. Change <code>PROJECT_ID</code> if the name is taken, because project IDs are global.</p>
+<p>Run these commands in <a href="https://shell.cloud.google.com/">Cloud Shell</a> or anywhere with <code>gcloud</code> installed, all in the same shell session, because later steps reuse the variables.</p>
+<div class="admonition note">
+<p class="admonition-title">Project ID</p>
+<p><code>PROJECT_ID</code> is the project <strong>ID</strong>, which can differ from its name: a project created in the console often gets a suffix, such as <code>lohkaus-demo-518310</code>. Cloud Shell shows the ID in its prompt, and <code>gcloud projects list</code> lists them. If the project already exists, set <code>PROJECT_ID</code> to its ID and skip <code>gcloud projects create</code> and the billing commands.</p>
+</div>
 <h3 id="1-project-and-apis">1. Project and APIs<a class="headerlink" href="#1-project-and-apis" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="nv">PROJECT_ID</span><span class="o">=</span>lohkaus-demo
 <span class="nv">REGION</span><span class="o">=</span>europe-north1<span class="w">            </span><span class="c1"># Finland; supports Cloud Run domain mappings</span>
