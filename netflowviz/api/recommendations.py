@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..analysis import firewall
+from .common import aerleon_response
 from ..audit import record
 from ..auth import current_principal
 from ..analysis.service import run_recommendation
@@ -126,7 +127,10 @@ def approve_recommendation(rec_id: int, request: Request, db: Session = Depends(
 @router.get("/{rec_id}/firewall-rules")
 def get_firewall_rules(
     rec_id: int,
-    format: str = Query("json", pattern="^(json|csv|iptables|nftables|paloalto|fortigate|cisco-asa)$"),
+    format: str = Query("json", pattern="^(json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|aerleon)$"),
+    aerleon_targets: str | None = Query(
+        None, description="aerleon format: comma-separated Aerleon targets (default cisco,juniper,arista)"
+    ),
     db: Session = Depends(get_db),
 ):
     r = _get(db, rec_id)
@@ -135,6 +139,8 @@ def get_firewall_rules(
     rules = (r.result or {}).get("firewall_rules") or []
     if format == "json":
         return rules
+    if format == "aerleon":
+        return aerleon_response(rules, re.sub(r"[^A-Za-z0-9_.-]+", "-", r.name).strip("-") or "recommendation", aerleon_targets, lambda slug: f"{slug}-{rec_id}-aerleon.zip")
     media, ext = firewall.FORMAT_INFO[format]
     body = firewall.render(rules, format)
     slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", r.name).strip("-") or "recommendation"

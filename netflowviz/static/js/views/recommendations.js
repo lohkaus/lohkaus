@@ -4,8 +4,8 @@ import { html, setHTML, fmtNum, fmtPct, fmtDate, fmtPort, fmtCompact, loading, e
 import { hasCytoscape, createCy, buildElements, runLayout, exportPng, collapseExternal } from '../graph.js';
 import { renderMigration } from './migration.js';
 
-const FORMATS = [['json', 'JSON'], ['csv', 'CSV'], ['iptables', 'iptables'], ['nftables', 'nftables'], ['paloalto', 'Palo Alto (set)'], ['fortigate', 'FortiGate'], ['cisco-asa', 'Cisco ASA']];
-const EXT = { json: 'json', csv: 'csv', iptables: 'sh', nftables: 'nft', paloalto: 'txt', fortigate: 'txt', 'cisco-asa': 'txt' };
+const FORMATS = [['json', 'JSON'], ['csv', 'CSV'], ['iptables', 'iptables'], ['nftables', 'nftables'], ['paloalto', 'Palo Alto (set)'], ['fortigate', 'FortiGate'], ['cisco-asa', 'Cisco ASA'], ['aerleon', 'Aerleon policy (zip)']];
+const EXT = { json: 'json', csv: 'csv', iptables: 'sh', nftables: 'nft', paloalto: 'txt', fortigate: 'txt', 'cisco-asa': 'txt', aerleon: 'zip' };
 
 let root = null;
 let topoCy = null;
@@ -200,6 +200,7 @@ function renderDetail(box, rec) {
       <div style="padding:14px 16px;border-top:1px solid var(--border)">
         <div class="toolbar" style="margin-bottom:10px">
           <label class="field">Render as<select id="fw-format">${FORMATS.map(([v, l]) => html`<option value="${v}" ${v === fwFormat ? 'selected' : ''}>${l}</option>`)}</select></label>
+          <label class="field ${fwFormat === 'aerleon' ? '' : 'hidden'}" id="fw-aerleon-field" title="Aerleon targets in the policy header, comma separated">Aerleon targets<input id="fw-aerleon-targets" placeholder="cisco,juniper,arista" value="${localStorage.getItem('netflowviz.aerleontargets') || ''}"></label>
           <div class="btn-group"><button class="btn small" id="fw-copy">⧉ Copy</button><button class="btn small" id="fw-dl">⇩ Download</button></div>
         </div>
         <textarea class="rules-text" id="fw-text" readonly spellcheck="false" aria-label="Rendered firewall rules"></textarea>
@@ -238,6 +239,13 @@ function renderDetail(box, rec) {
   const loadRules = async () => {
     fwFormat = sel.value;
     localStorage.setItem('netflowviz.fwformat', fwFormat);
+    box.querySelector('#fw-aerleon-field').classList.toggle('hidden', fwFormat !== 'aerleon');
+    if (fwFormat === 'aerleon') {
+      ta.value = 'The Aerleon policy is a zip: policies/<name>.yaml with one term per rule, plus def/networks.yaml and def/services.yaml.\n'
+        + 'Download it, adjust the header targets for your devices, then run:\n\n'
+        + '  pip install aerleon\n  aclgen --base_directory ./policies --definitions_directory ./def --output_directory ./out\n';
+      return;
+    }
     ta.value = 'Loading…';
     try {
       const out = await api.get(`/recommendations/${rec.id}/firewall-rules`, { format: fwFormat }, { text: true });
@@ -248,7 +256,15 @@ function renderDetail(box, rec) {
   };
   sel.onchange = loadRules;
   box.querySelector('#fw-copy').onclick = async () => toast((await copyText(ta.value)) ? 'Copied to clipboard' : 'Copy failed', 'success');
-  box.querySelector('#fw-dl').onclick = () => download(`firewall-rules-${rec.id}.${EXT[fwFormat] || 'txt'}`, ta.value, fwFormat === 'json' ? 'application/json' : 'text/plain');
+  box.querySelector('#fw-dl').onclick = async () => {
+    if (fwFormat !== 'aerleon') { download(`firewall-rules-${rec.id}.${EXT[fwFormat] || 'txt'}`, ta.value, fwFormat === 'json' ? 'application/json' : 'text/plain'); return; }
+    const targets = box.querySelector('#fw-aerleon-targets').value.trim();
+    localStorage.setItem('netflowviz.aerleontargets', targets);
+    try {
+      const blob = await api.get(`/recommendations/${rec.id}/firewall-rules`, { format: 'aerleon', aerleon_targets: targets || undefined }, { blob: true });
+      download(`firewall-rules-${rec.id}-aerleon.zip`, blob);
+    } catch (e) { toastError(e); }
+  };
   loadRules();
 
   renderTopology(box, rec);

@@ -46,8 +46,8 @@ function describeError(status, body) {
 }
 
 /**
- * request(method, path, {query, json, form, body, text})
- * Returns parsed JSON, text (if text:true or non-JSON response) or null for 204.
+ * request(method, path, {query, json, form, body, text, blob})
+ * Returns parsed JSON, text (if text:true or non-JSON response), a Blob (blob:true) or null for 204.
  */
 export async function request(method, path, opts = {}) {
   const headers = {};
@@ -64,6 +64,7 @@ export async function request(method, path, opts = {}) {
     throw new ApiError(`Network error: cannot reach the API (${e.message})`, 0, null);
   }
   if (res.status === 204) return null;
+  if (opts.blob && res.ok) return res.blob();
   const ctype = res.headers.get('content-type') || '';
   const payload = ctype.includes('application/json') && !opts.text ? await res.json().catch(() => null) : await res.text();
   if (!res.ok) {

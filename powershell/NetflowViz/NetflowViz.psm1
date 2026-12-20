@@ -841,24 +841,39 @@ function Export-NfvFirewallRule {
     .SYNOPSIS
         Exports the firewall rules of a recommendation or a subnet plan.
     .DESCRIPTION
-        Formats: json, csv, iptables, nftables, paloalto, fortigate, cisco-asa.
+        Formats: json, csv, iptables, nftables, paloalto, fortigate, cisco-asa, aerleon.
         With -Path the rules are written to the file. Without it json / csv come back as objects and
-        the other formats as text.
+        the other formats as text. aerleon is a zip with an Aerleon policy (policies/, def/) for aclgen
+        and needs -Path; -AerleonTarget sets the targets in its header (default cisco, juniper, arista).
     .EXAMPLE
         Export-NfvFirewallRule -RecommendationId 3 -Format paloalto -Path .\rules.set
     .EXAMPLE
         Export-NfvFirewallRule -PlanId 2 | Format-Table name, src_cidr, dst_cidr, protocol, port
+    .EXAMPLE
+        Export-NfvFirewallRule -RecommendationId 3 -Format aerleon -AerleonTarget cisco, nokiasrl -Path .\aerleon.zip
     #>
     [CmdletBinding(DefaultParameterSetName = 'Recommendation')]
     param(
         [Parameter(Mandatory, ParameterSetName = 'Recommendation')][int]$RecommendationId,
         [Parameter(Mandatory, ParameterSetName = 'Plan')][int]$PlanId,
-        [ValidateSet('json', 'csv', 'iptables', 'nftables', 'paloalto', 'fortigate', 'cisco-asa')][string]$Format,
+        [ValidateSet('json', 'csv', 'iptables', 'nftables', 'paloalto', 'fortigate', 'cisco-asa', 'aerleon')][string]$Format,
+        [string[]]$AerleonTarget,
         [string]$Path,
         [switch]$Force
     )
     $endpoint = if ($PSCmdlet.ParameterSetName -eq 'Plan') { "plans/$PlanId/firewall-rules" } else { "recommendations/$RecommendationId/firewall-rules" }
-    if (-not $Format) { $Format = if ($Path -and [IO.Path]::GetExtension($Path) -eq '.csv') { 'csv' } else { 'json' } }
+    if (-not $Format) {
+        $ext = if ($Path) { [IO.Path]::GetExtension($Path) } else { '' }
+        $Format = if ($ext -eq '.csv') { 'csv' } elseif ($ext -eq '.zip') { 'aerleon' } else { 'json' }
+    }
+    if ($Format -eq 'aerleon') {
+        if (-not $Path) { throw 'The aerleon format is a zip file: give -Path.' }
+        $file = Resolve-NfvOutputFile -Cmdlet $PSCmdlet -Path $Path -Force $Force
+        $query = [ordered]@{ format = 'aerleon' }
+        if ($AerleonTarget) { $query['aerleon_targets'] = ($AerleonTarget -join ',') }
+        Invoke-NfvRequest -Endpoint $endpoint -Query $query -OutFile $file
+        return Get-Item -LiteralPath $file
+    }
     Export-NfvDocument -Cmdlet $PSCmdlet -Endpoint $endpoint -Query @{ format = $Format } -Path $Path -Force:$Force -Kind $Format
 }
 

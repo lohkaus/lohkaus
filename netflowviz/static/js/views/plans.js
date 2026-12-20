@@ -4,8 +4,8 @@ import { html, setHTML, fmtNum, fmtPct, fmtDate, fmtCompact, loading, emptyState
 import { hasCytoscape, createCy, buildElements, runLayout, exportPng } from '../graph.js';
 
 const LAYOUTS = [['current', 'Current'], ['recommendation', 'Recommendation'], ['plan', 'Your plan']];
-const FORMATS = [['csv', 'CSV'], ['iptables', 'iptables'], ['nftables', 'nftables'], ['paloalto', 'Palo Alto (set)'], ['fortigate', 'FortiGate'], ['cisco-asa', 'Cisco ASA'], ['json', 'JSON']];
-const EXT = { json: 'json', csv: 'csv', iptables: 'sh', nftables: 'nft', paloalto: 'txt', fortigate: 'txt', 'cisco-asa': 'txt' };
+const FORMATS = [['csv', 'CSV'], ['iptables', 'iptables'], ['nftables', 'nftables'], ['paloalto', 'Palo Alto (set)'], ['fortigate', 'FortiGate'], ['cisco-asa', 'Cisco ASA'], ['aerleon', 'Aerleon policy (zip)'], ['json', 'JSON']];
+const EXT = { json: 'json', csv: 'csv', iptables: 'sh', nftables: 'nft', paloalto: 'txt', fortigate: 'txt', 'cisco-asa': 'txt', aerleon: 'zip' };
 const MAX_ROWS = 300;
 
 let root = null;
@@ -192,6 +192,11 @@ function renderShell(box, p) {
     if (dirty) { toast('Save the plan first: the download uses the saved version.', 'error'); return; }
     const fmt = $('#plan-fw-format').value;
     try {
+      if (fmt === 'aerleon') {
+        const targets = localStorage.getItem('netflowviz.aerleontargets') || undefined;
+        download(`plan-${state.id}-aerleon.zip`, await api.get(`/plans/${state.id}/firewall-rules`, { format: fmt, aerleon_targets: targets }, { blob: true }));
+        return;
+      }
       const out = await api.get(`/plans/${state.id}/firewall-rules`, { format: fmt }, { text: true });
       const text = typeof out === 'string' ? out : JSON.stringify(out, null, 2);
       download(`plan-${state.id}-rules.${EXT[fmt] || 'txt'}`, text, fmt === 'json' ? 'application/json' : 'text/plain');

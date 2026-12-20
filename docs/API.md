@@ -50,6 +50,13 @@ Formats accepted for import and produced by export: `json` (array of records or 
 - `GET /api/v1/flows/export?format=csv|ndjson|json&source=<name>` -> canonical records (aggregated rows, `connections` = count). Round-trips through import.
 - `DELETE /api/v1/flows?confirm=true[&source=<name>]` -> `{"deleted": n}`
 
+### Akvorado
+Flows from [Akvorado](INTEGRATIONS.md#akvorado-as-a-flow-source)'s ClickHouse (server settings `NETFLOWVIZ_AKVORADO_CLICKHOUSE_*`).
+- `GET /api/v1/akvorado/status` -> `{"configured": false}` or `{"configured": true, "host", "database", "table"}`
+- `POST /api/v1/akvorado/import` `{source="akvorado", since?, until?, lookback_hours=24, netname_as="none"|"app"|"zone"}` -> `ImportResult` + `window` `{since, until, rows, truncated, sampled}`.
+  Without `since` the window starts at the newest `last_seen` of the source (new source: `until - lookback_hours`); `until` defaults to now - 1 minute. Source kind `akvorado`. 409 when not configured, 502 when ClickHouse fails. Analyst role; scoped API tokens may only import into their source.
+- `GET /api/v1/akvorado/networks` -> `{"networks": [{prefix, name?, role?, tenant?, site?}]}`: CIDR mappings to applications and internal endpoints as Akvorado `network-sources` attributes (name = application or host name, role = zone, tenant = environment, site = current subnet). Use `transform: .networks[]`.
+
 ### Flows
 - `GET /api/v1/flows?src=&dst=&ip=&port=&protocol=&action=&application=&source=&limit=100&offset=0&sort=connections|bytes|last_seen`
   -> `{"total": n, "items": [Flow]}`, Flow = `{id, source, src_ip, dst_ip, protocol, dst_port, action, connections, bytes, packets, first_seen, last_seen, device, rule, src_zone, dst_zone, application_hint, src_app, dst_app}`
@@ -183,7 +190,7 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
   `ai.provider` is `anthropic` or `openai` (OpenAI-compatible endpoint); `provider`/`model` are null when AI was not requested or is disabled. When `used` is false, `error` says why (missing credentials or model, unreachable endpoint, unparseable answer, ...) and the deterministic result is returned. For `openai`, `changes` may start with notes such as `endpoint does not support response_format 'schema'; fell back to 'json_object'`.
   Subnet `environment` = dominant environment of its members (null if unknown); `environments` is added when a subnet holds several. `notes` may report applications whose endpoints span isolated environments (use `level=endpoint` to separate them).
 - `GET /api/v1/recommendations` (list, without full result: `{id, name, status, created_at, metrics}`), `GET /api/v1/recommendations/{id}`, `DELETE /api/v1/recommendations/{id}`
-- `GET /api/v1/recommendations/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa` -> rules in that syntax (text/plain except json/csv).
+- `GET /api/v1/recommendations/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|aerleon[&aerleon_targets=cisco,juniper]` -> rules in that syntax (text/plain except json/csv). `aerleon` returns a zip with an [Aerleon](INTEGRATIONS.md#aerleon-policy-export) policy (`policies/`, `def/`) for `aclgen`; `aerleon_targets` picks the header targets (default `cisco,juniper,arista`, unknown targets -> 422).
 
 ### Migration plan
 Phased plan from the current addresses to a recommendation's subnets. It is stored in the recommendation's `result.migration_plan`, and generating a new plan replaces it. The planner rebuilds the flow graph with the recommendation's parameters and uses the currently enabled policies.
@@ -254,7 +261,7 @@ Endpoints:
 - `GET /api/v1/plans/{id}`, `PUT /api/v1/plans/{id}` (any subset of the plan fields), `DELETE /api/v1/plans/{id}` (admin)
 - `GET /api/v1/plans/{id}/compare[?recommendation_id=]` (defaults to the plan's `recommendation_id`)
 - `POST /api/v1/plans/compare` `{"plan": {...plan fields}, "recommendation_id"}` - same result for an unsaved plan (live preview; viewer role, not audited)
-- `GET /api/v1/plans/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa` - allow rules the plan needs (deny_flow traffic gets none) + default deny
+- `GET /api/v1/plans/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|aerleon[&aerleon_targets=]` - allow rules the plan needs (deny_flow traffic gets none) + default deny
 
 Compare result:
 ```json

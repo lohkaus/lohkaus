@@ -71,10 +71,27 @@ export async function render(el) {
               <label class="field">Format<select name="format"><option value="">auto-detect</option><option value="csv">CSV</option><option value="ndjson">NDJSON</option><option value="json">JSON</option></select></label>
             </div>
             <datalist id="imp-sources"></datalist>
-            <datalist id="imp-kinds"><option value="generic"><option value="paloalto"><option value="fortigate"><option value="cisco-asa"><option value="checkpoint"><option value="iptables"><option value="nsx"><option value="azure-firewall"><option value="mellanox"><option value="netflow"><option value="aws-vpc-flow-logs"><option value="azure-nsg"></datalist>
+            <datalist id="imp-kinds"><option value="generic"><option value="paloalto"><option value="fortigate"><option value="cisco-asa"><option value="checkpoint"><option value="iptables"><option value="nsx"><option value="azure-firewall"><option value="mellanox"><option value="netflow"><option value="akvorado"><option value="aws-vpc-flow-logs"><option value="azure-nsg"></datalist>
             <div class="form-actions"><button class="btn primary" type="submit" id="imp-btn">⇧ Import</button></div>
           </form>
           <div id="imp-result" class="result"></div>
+        </div>
+        <div class="card hidden" id="akv-card">
+          <h2>Import from Akvorado</h2>
+          <p class="muted small">Reads NetFlow / IPFIX / sFlow that Akvorado collected
+            from routers and switches (<span id="akv-host"></span>). Replies are folded into their requests and volumes are scaled by the sampling rate.
+            The data is <b>sampled</b>: rare flows can be missing, so keep firewall logs as a source before generating rules.
+            Without a start time the import continues from the newest flow already imported for the source.</p>
+          <form id="akv-form">
+            <div class="form-grid">
+              <label class="field">Source name<input type="text" name="source" value="akvorado" required></label>
+              <label class="field">Start (optional)<input type="datetime-local" name="since"></label>
+              <label class="field">First import: hours back<input type="number" name="lookback_hours" value="24" min="1" max="9600"></label>
+              <label class="field">Akvorado network names<select name="netname_as"><option value="none">ignore</option><option value="app">as applications</option><option value="zone">as zones</option></select></label>
+            </div>
+            <div class="form-actions"><button class="btn primary" type="submit" id="akv-btn">⇧ Import from Akvorado</button></div>
+          </form>
+          <div id="akv-result" class="result"></div>
         </div>
         <div class="card" id="srv-card">
           <div class="card-head"><h2>Import server list</h2><span class="spacer"></span><button class="btn small" id="srv-tpl" type="button">⇩ Server list template</button></div>
@@ -139,6 +156,39 @@ export async function render(el) {
       showResult(res, r);
       invalidate('sources', 'apps');
       toast(`Imported ${fmtNum(r.imported)} of ${fmtNum(r.received)} records`, r.failed ? 'info' : 'success');
+      loadList(el);
+    } catch (err) {
+      setHTML(res, '');
+      toastError(err);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  // ---- Akvorado (shown only when the server has NETFLOWVIZ_AKVORADO_CLICKHOUSE_URL)
+  api.get('/akvorado/status').then((st) => {
+    if (!st || !st.configured) return;
+    el.querySelector('#akv-card').classList.remove('hidden');
+    el.querySelector('#akv-host').textContent = `ClickHouse ${st.host || ''}, ${st.database}.${st.table}`;
+  }).catch(() => {});
+  el.querySelector('#akv-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target.elements;
+    const btn = el.querySelector('#akv-btn');
+    const res = el.querySelector('#akv-result');
+    btn.disabled = true;
+    setHTML(res, loading('Querying Akvorado…'));
+    try {
+      const body = { source: f.source.value.trim() || 'akvorado', lookback_hours: Number(f.lookback_hours.value) || 24, netname_as: f.netname_as.value };
+      if (f.since.value) body.since = new Date(f.since.value).toISOString();
+      const r = await api.post('/akvorado/import', body);
+      showResult(res, r);
+      if (r.window) {
+        res.insertAdjacentHTML('beforeend', `<div class="small muted" style="margin-top:6px"></div>`);
+        res.lastElementChild.textContent = `Window ${fmtDate(r.window.since)} – ${fmtDate(r.window.until)} · ${fmtNum(r.window.rows)} aggregated rows`
+          + (r.window.truncated ? ' (row cap reached: import a shorter window)' : '');
+      }
+      invalidate('sources', 'apps');
+      toast(`Imported ${fmtNum(r.imported)} of ${fmtNum(r.received)} records from Akvorado`, r.failed ? 'info' : 'success');
       loadList(el);
     } catch (err) {
       setHTML(res, '');

@@ -42,7 +42,7 @@ For scheduled tasks, skip `Connect-NetflowViz` and set `NETFLOWVIZ_URL` plus `NE
 | `Export-NfvExposure` | Exports the internet exposure findings (`-Kind findings`), the public services with the load balancer rule behind each (`-Kind services`) or the full analysis (`-Kind analysis`) to a file or as objects |
 | `Add-NfvExposureNat` | Adds a NAT entry public address[:port] → private address (VIP); `-AcceptInferred` stores the NAT entries inferred from public names |
 | `Export-NfvRuleAnalysis` | Latest rule analysis findings as CSV (file or objects), or `-Format json` for the full result |
-| `Export-NfvFirewallRule` | Firewall rules of a recommendation (`-RecommendationId`) or subnet plan (`-PlanId`) in json, csv, iptables, nftables, paloalto, fortigate or cisco-asa |
+| `Export-NfvFirewallRule` | Firewall rules of a recommendation (`-RecommendationId`) or subnet plan (`-PlanId`) in json, csv, iptables, nftables, paloalto, fortigate, cisco-asa or aerleon (zip with an Aerleon policy, `-AerleonTarget cisco, juniper`) |
 | `Export-NfvMigrationPlan` | Migration plan of a recommendation as Markdown or CSV |
 | `Get-NfvEgressDestination` | Internet egress destinations by name, with category, status and flags. Filters `-Application`, `-Scope`, `-Category`, `-Status`, `-Flag`, `-Search`, `-Source`; `-Summary` for totals and breakdowns |
 | `Get-NfvEgressRange`, `Add-NfvEgressRange`, `Remove-NfvEgressRange` | Network ranges that decide what counts as egress (`-Kind internal` or `managed`; admin role to change) |

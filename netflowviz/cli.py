@@ -4,6 +4,7 @@
     netflowviz import FILE [--source NAME] [--kind KIND] [--format csv|ndjson|json] [--db URL]
     netflowviz import-servers FILE [--format csv|ndjson|json] [--db URL]
     netflowviz sample [--count 5000] [--seed 42] [--db URL]
+    netflowviz import-akvorado [--clickhouse-url URL] [--source akvorado] [--since 24h|ISO] [--until ISO] [--db URL]
 """
 
 from __future__ import annotations
@@ -68,6 +69,53 @@ def _cmd_import_servers(args: argparse.Namespace) -> int:
     return 0 if (result["created"] or result["updated"] or not result["received"]) else 1
 
 
+def _parse_when(value: str | None):
+    """``24h`` / ``90m`` / ``7d`` (ago) or an ISO-8601 time; None stays None."""
+    from datetime import datetime, timedelta, timezone
+
+    if not value:
+        return None
+    units = {"m": "minutes", "h": "hours", "d": "days"}
+    if value[-1:] in units and value[:-1].replace(".", "", 1).isdigit():
+        return datetime.now(timezone.utc) - timedelta(**{units[value[-1]]: float(value[:-1])})
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _cmd_import_akvorado(args: argparse.Namespace) -> int:
+    from dataclasses import replace
+
+    from . import db
+    from .config import get_settings
+    from .services import akvorado
+
+    cfg = akvorado.ClickHouseConfig.from_settings(get_settings())
+    if args.clickhouse_url:
+        cfg = replace(cfg, url=args.clickhouse_url.rstrip("/")) if cfg else akvorado.ClickHouseConfig(
+            url=args.clickhouse_url.rstrip("/"))
+    if cfg is None:
+        print("error: give --clickhouse-url or set NETFLOWVIZ_AKVORADO_CLICKHOUSE_URL", file=sys.stderr)
+        return 2
+    if args.user is not None:
+        cfg = replace(cfg, user=args.user)
+    if args.database:
+        cfg = replace(cfg, database=args.database)
+    if args.table:
+        cfg = replace(cfg, table=args.table)
+    db.init_engine(args.db)
+    t0 = time.perf_counter()
+    try:
+        with db.SessionLocal() as session:
+            result, window = akvorado.import_from_akvorado(
+                session, cfg, source=args.source, since=_parse_when(args.since), until=_parse_when(args.until),
+                netname_as=args.netname_as, max_rows=args.max_rows)
+    except akvorado.AkvoradoError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    out = {**result.model_dump(), "window": window, "seconds": round(time.perf_counter() - t0, 2)}
+    print(json.dumps(out, indent=2))
+    return 0 if result.imported or not result.received else 1
+
+
 def _cmd_sample(args: argparse.Namespace) -> int:
     from . import db
     from .sample import load_sample
@@ -104,6 +152,23 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--format", choices=["csv", "ndjson", "json"], help="default: from extension / content")
     sv.add_argument("--db", help="SQLAlchemy URL")
     sv.set_defaults(func=_cmd_import_servers)
+
+    ak = sub.add_parser("import-akvorado", help="import aggregated flows from Akvorado's ClickHouse")
+    ak.add_argument("--clickhouse-url", help="ClickHouse HTTP URL, e.g. http://clickhouse:8123 "
+                                             "(default: $NETFLOWVIZ_AKVORADO_CLICKHOUSE_URL)")
+    ak.add_argument("--user", help="ClickHouse user (default: $NETFLOWVIZ_AKVORADO_CLICKHOUSE_USER); the password "
+                                   "comes from $NETFLOWVIZ_AKVORADO_CLICKHOUSE_PASSWORD")
+    ak.add_argument("--database", help="ClickHouse database (default: $NETFLOWVIZ_AKVORADO_CLICKHOUSE_DATABASE or default)")
+    ak.add_argument("--table", help="flows table (default: flows)")
+    ak.add_argument("--source", default="akvorado", help="source name to import into")
+    ak.add_argument("--since", help="window start: 24h, 90m, 7d ago or ISO-8601; default: newest flow already "
+                                    "imported for the source, or 24h for a new source")
+    ak.add_argument("--until", help="window end (ISO-8601 or 10m ago); default: now - 1 minute")
+    ak.add_argument("--netname-as", choices=["none", "app", "zone"], default="none",
+                    help="use Akvorado's SrcNetName / DstNetName as application or zone names")
+    ak.add_argument("--max-rows", type=int, default=500_000, help="cap on aggregated rows per run")
+    ak.add_argument("--db", help="SQLAlchemy URL")
+    ak.set_defaults(func=_cmd_import_akvorado)
 
     sm = sub.add_parser("sample", help="load a synthetic sample environment into the database")
     sm.add_argument("--count", type=int, default=5000, help="number of flow records to generate")
