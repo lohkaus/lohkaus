@@ -14,6 +14,8 @@ if (!['none', 'zone', 'environment', 'both'].includes(state.borders)) state.bord
 state.onlyCrossing = !!state.onlyCrossing;
 for (const k of ['envs', 'zones', 'apps']) if (!Array.isArray(state[k])) state[k] = [];
 if (state.neighbors === undefined) state.neighbors = true;
+if (state.envPeers === undefined) state.envPeers = true;
+if (state.zonePeers === undefined) state.zonePeers = true;
 state.showAll = false;
 let drill = null; // state snapshot to return to after "Expand group"
 const SMALL_EDGE_SHARE = 0.012; // on busy maps, edges under 3% of the busiest edge are hidden until "show all"
@@ -46,8 +48,10 @@ export async function render(el) {
       <label class="field">External ${seg('external', state.external, [['hide', 'Hide'], ['group', 'Group'], ['each', 'Each IP']])}</label>
     </div>
     <div class="map-toolbar map-filters" id="map-filters">
-      <div class="field">Environment <div class="chips" id="f-envs"></div></div>
-      <div class="field">Zone <div class="chips" id="f-zones"></div></div>
+      <div class="field">Environment <div class="chips" id="f-envs"></div>
+        <label class="check small" title="Also show traffic to and from other environments (untick: both ends in the selected environments)"><input type="checkbox" id="f-env-peers" ${state.envPeers ? 'checked' : ''}> + other envs</label></div>
+      <div class="field">Zone <div class="chips" id="f-zones"></div>
+        <label class="check small" title="Also show traffic to and from other zones (untick: both ends in the selected zones)"><input type="checkbox" id="f-zone-peers" ${state.zonePeers ? 'checked' : ''}> + other zones</label></div>
       <div class="field">Applications
         <div class="app-picker">
           <div class="dropdown" id="app-dd">
@@ -154,6 +158,8 @@ export async function render(el) {
   el.querySelector('#app-dd-apply').onclick = applyApps;
   const outside = (ev) => { if (pending !== null && !el.querySelector('#app-dd')?.contains(ev.target)) applyApps(); };
   document.addEventListener('mousedown', outside);
+  el.querySelector('#f-env-peers').addEventListener('change', (ev) => { state.envPeers = ev.target.checked; save(); if (state.envs.length) load(el); });
+  el.querySelector('#f-zone-peers').addEventListener('change', (ev) => { state.zonePeers = ev.target.checked; save(); if (state.zones.length) load(el); });
   el.querySelector('#f-neighbors').addEventListener('change', (ev) => { state.neighbors = ev.target.checked; save(); if (state.apps.length) load(el); });
   el.querySelector('#f-clear').onclick = () => { state.envs = []; state.zones = []; state.apps = []; drill = null; save(); load(el); };
   el.querySelector('#map-filters').addEventListener('click', (ev) => {
@@ -202,7 +208,8 @@ async function load(el) {
       level: state.level, action: state.action, min_connections: MIN_STEPS[state.minIdx],
       source: state.source, include_external: state.external !== 'hide',
       crossing: state.onlyCrossing ? crossingParam() : '',
-      environment: state.envs.join(','), zone: state.zones.join(','),
+      environment: state.envs.join(','), env_mode: state.envPeers ? 'either' : 'both',
+      zone: state.zones.join(','), zone_mode: state.zonePeers ? 'either' : 'both',
       applications: state.apps.join(','), neighbors: state.neighbors,
       group_by: state.groupBy === 'none' ? '' : state.groupBy,
     });
