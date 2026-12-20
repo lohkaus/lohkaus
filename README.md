@@ -2,6 +2,8 @@
 
 **[Documentation](https://lohkaus.eu/) · [Live demo](https://demo.lohkaus.eu/) (read-only, reset nightly)**
 
+> **About the name.** *Lohkaus* (say "LOH-kows") is Finnish for splitting something into blocks or segments. It comes from *lohko*, "block, segment", which is what the tool does to a network: it divides flat networks into segments based on the traffic that really flows between them.
+
 Lohkaus shows the network flows between applications in an existing environment. It then recommends a subnet structure that keeps as much traffic as possible inside subnets while still meeting your segmentation requirements, and generates the firewall rules that design needs. Claude can review and refine the recommendation.
 
 ![Flow map with zone and environment border crossings highlighted](docs/screenshots/flow-map.png)
