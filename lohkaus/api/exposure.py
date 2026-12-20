@@ -22,6 +22,8 @@ from sqlalchemy.orm import Session
 from ..analysis.exposure import (
     FINDING_FIELDS,
     SERVICE_FIELDS,
+    VULN_FIELDS,
+    VULN_STATUSES,
     analyze,
     service_csv_rows,
 )
@@ -36,7 +38,14 @@ from ..analysis.loadbalancers import ParsedLb
 from ..audit import record
 from ..auth import current_principal
 from ..config import get_settings
-from ..models import ExposureImport, ExposureNat, Flow, LoadBalancerConfig
+from ..models import (
+    ExposureImport,
+    ExposureNat,
+    ExposureVulnStatus,
+    Flow,
+    LoadBalancerConfig,
+    utcnow,
+)
 from ..services.graph import load_endpoint_index
 from ..services.ingest import upsert_dns
 from .common import DB, iso, not_found
@@ -50,6 +59,12 @@ MAX_FETCH_IPS = 256
 def _actor(request: Request) -> str | None:
     p = current_principal(request)
     return (p.name or p.subject) if p is not None else None
+
+
+def _marker(request: Request) -> str:
+    """Who marked a vulnerability: e-mail / name of the signed-in user, ``anonymous`` without authentication."""
+    p = current_principal(request)
+    return p.actor[:200] if p is not None else "anonymous"
 
 
 def import_out(i: ExposureImport, full: bool = False) -> dict[str, Any]:
@@ -361,7 +376,9 @@ def _analysis(db: Session) -> dict:
            for c in db.scalars(select(LoadBalancerConfig).order_by(LoadBalancerConfig.id))]
     nat = [nat_out(n) for n in db.scalars(select(ExposureNat))]
     endpoints, _ = load_endpoint_index(db)
-    result = analyze(data["internetdb"], data["scan"], data["dns"], lbs, nat, endpoints, _flows(db))
+    marks = {(v.ip, v.cve): {"status": v.status, "note": v.note, "marked_by": v.marked_by, "marked_at": iso(v.marked_at)}
+             for v in db.scalars(select(ExposureVulnStatus))}
+    result = analyze(data["internetdb"], data["scan"], data["dns"], lbs, nat, endpoints, _flows(db), marks)
     result["imports"] = [import_out(i) for i in reversed(imports)]
     result["load_balancers"] = [{"id": x["id"], "name": x["name"], "vendor": x["vendor"]} for x in lbs]
     s = get_settings()
@@ -401,6 +418,75 @@ def findings_csv(db: Session = DB) -> Response:
 @router.get("/services.csv")
 def services_csv(db: Session = DB) -> Response:
     return _csv(service_csv_rows(_analysis(db)["services"]), SERVICE_FIELDS, "exposure-services.csv")
+
+
+@router.get("/vulns.csv")
+def vulns_csv(db: Session = DB) -> Response:
+    rows = [{**v, "hostnames": " ".join(v["hostnames"])} for v in _analysis(db)["vulns"]]
+    return _csv(rows, VULN_FIELDS, "exposure-vulnerabilities.csv")
+
+
+# --------------------------------------------------------------------------- vulnerability status
+class VulnMark(BaseModel):
+    ip: str = Field(..., max_length=64)
+    cve: str = Field(..., min_length=1, max_length=64)
+    status: str = Field(..., description="solved | risk_accepted | open (clears the mark)")
+    note: str | None = Field(None, max_length=2000)
+
+    @field_validator("ip")
+    @classmethod
+    def _ip(cls, v: str) -> str:
+        try:
+            return str(ipaddress.ip_address(v.strip()))
+        except ValueError as exc:
+            raise ValueError(f"invalid IP address {v!r}") from exc
+
+    @field_validator("status")
+    @classmethod
+    def _status(cls, v: str) -> str:
+        v = v.strip().lower().replace("-", "_").replace(" ", "_")
+        if v not in (*VULN_STATUSES, "open"):
+            raise ValueError("status must be solved, risk_accepted or open")
+        return v
+
+
+class VulnMarks(BaseModel):
+    items: list[VulnMark] = Field(..., min_length=1, max_length=1000)
+
+
+def _mark_out(v: ExposureVulnStatus | None, ip: str, cve: str) -> dict[str, Any]:
+    if v is None:
+        return {"ip": ip, "cve": cve, "status": "open", "note": None, "marked_by": None, "marked_at": None}
+    return {"ip": v.ip, "cve": v.cve, "status": v.status, "note": v.note, "marked_by": v.marked_by,
+            "marked_at": iso(v.marked_at)}
+
+
+@router.put("/vulns")
+def mark_vulns(body: VulnMarks, request: Request, db: Session = DB) -> list[dict]:
+    """Mark known vulnerabilities (ip + CVE) as ``solved`` or ``risk_accepted``, or back to ``open``.
+
+    Stores who marked them and when; a risk acceptance needs a note (the reason). Every change is audited."""
+    who, out = _marker(request), []
+    for m in body.items:
+        cve = m.cve.strip().upper()
+        note = (m.note or "").strip() or None
+        if m.status == "risk_accepted" and not note:
+            raise HTTPException(status_code=422, detail=f"{cve} on {m.ip}: give a reason for accepting the risk")
+        v = db.scalar(select(ExposureVulnStatus).where(ExposureVulnStatus.ip == m.ip, ExposureVulnStatus.cve == cve))
+        if m.status == "open":
+            if v is not None:
+                db.delete(v)
+            v = None
+        else:
+            if v is None:
+                v = ExposureVulnStatus(ip=m.ip, cve=cve)
+                db.add(v)
+            v.status, v.note, v.marked_by, v.marked_at = m.status, note, who, utcnow()
+        out.append(_mark_out(v, m.ip, cve))
+    db.commit()
+    record(request, "exposure.vulns.mark", None,
+           {"items": [{k: o[k] for k in ("ip", "cve", "status", "note")} for o in out][:100]})
+    return out
 
 
 class ApplyBody(BaseModel):

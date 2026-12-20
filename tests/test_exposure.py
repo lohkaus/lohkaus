@@ -326,3 +326,63 @@ def test_exposure_scan_script(tmp_path):
     assert set(hosts) == {None, "127.0.0.1"}
     kind, parsed, _, _ = parse_exposure(out.read_text())
     assert kind == "scan" and len(parsed) == 2
+
+
+# --------------------------------------------------------------------------- vulnerability status
+def test_vuln_links_and_marks_in_analysis():
+    d = fixture_data()
+    res = analyze(d["internetdb"], [], [], [], [], {}, [])
+    v = {x["cve"]: x for x in res["vulns"]}
+    assert v["CVE-2023-4966"]["url"] == "https://nvd.nist.gov/vuln/detail/CVE-2023-4966"
+    assert v["CVE-2023-4966"]["status"] == "open" and res["summary"]["vulns"] == 2
+    f = next(f for f in res["findings"] if f["kind"] == "vulns")
+    assert f["links"]["CVE-2023-3519"].endswith("/CVE-2023-3519")
+
+    marks = {("94.237.10.10", "CVE-2023-4966"): {"status": "solved", "note": "patched", "marked_by": "a@x",
+                                                  "marked_at": "2026-01-01T00:00:00Z"}}
+    res = analyze(d["internetdb"], [], [], [], [], {}, [], marks)
+    f = next(f for f in res["findings"] if f["kind"] == "vulns")
+    assert f["vulns"] == ["CVE-2023-3519"] and "1 more marked" in f["detail"]
+    assert res["vulns"][0]["cve"] == "CVE-2023-3519"  # open first
+    assert res["summary"]["vulns"] == 1 and res["summary"]["vulns_solved"] == 1
+    marks[("94.237.10.10", "CVE-2023-3519")] = {"status": "risk_accepted", "note": "WAF"}
+    res = analyze(d["internetdb"], [], [], [], [], {}, [], marks)
+    assert not any(f["kind"] == "vulns" for f in res["findings"])
+    assert res["summary"]["vulns_risk_accepted"] == 1
+
+
+def test_vuln_url():
+    from lohkaus.analysis.exposure import vuln_url
+
+    assert vuln_url("cve-2021-44228") == "https://nvd.nist.gov/vuln/detail/CVE-2021-44228"
+    assert vuln_url("GHSA-xxxx") is None and vuln_url("CVE-2021-1\"><script>") is None
+
+
+def test_api_vuln_marks(client, session):
+    from lohkaus.models import AuditLog
+
+    client.post(f"{API}/import", files={"file": ("internetdb.json", (EX / "internetdb.json").read_bytes())})
+    ip = "94.237.10.10"
+    r = client.put(f"{API}/vulns", json={"items": [{"ip": ip, "cve": "cve-2023-4966", "status": "solved",
+                                                    "note": "patched to 14.1-8.50"}]})
+    assert r.status_code == 200, r.text
+    m = r.json()[0]
+    assert m["cve"] == "CVE-2023-4966" and m["status"] == "solved" and m["marked_by"] and m["marked_at"]
+    bad = {"items": [{"ip": ip, "cve": "CVE-2023-3519", "status": "risk_accepted"}]}
+    assert client.put(f"{API}/vulns", json=bad).status_code == 422  # reason required
+    bad["items"][0]["status"] = "ignored"
+    assert client.put(f"{API}/vulns", json=bad).status_code == 422
+    r = client.put(f"{API}/vulns", json={"items": [{"ip": ip, "cve": "CVE-2023-3519", "status": "risk-accepted",
+                                                    "note": "only reachable through the WAF"}]})
+    assert r.json()[0]["status"] == "risk_accepted"
+    a = client.get(API).json()
+    v = {x["cve"]: x for x in a["vulns"]}
+    assert v["CVE-2023-4966"]["note"] == "patched to 14.1-8.50" and v["CVE-2023-3519"]["status"] == "risk_accepted"
+    assert a["summary"]["vulns"] == 0 and not any(f["kind"] == "vulns" for f in a["findings"])
+    csv_text = client.get(f"{API}/vulns.csv").text
+    assert "risk_accepted" in csv_text and "nvd.nist.gov" in csv_text
+    r = client.put(f"{API}/vulns", json={"items": [{"ip": ip, "cve": "CVE-2023-3519", "status": "open"}]})
+    assert r.json()[0]["marked_by"] is None
+    assert client.get(API).json()["summary"]["vulns"] == 1
+    actions = [x.action for x in session.scalars(select(AuditLog))]
+    assert actions.count("exposure.vulns.mark") == 3
