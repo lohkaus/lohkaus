@@ -239,6 +239,30 @@ class ApiToken(Base):
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class ChatLink(Base):
+    """A short-lived link that lets a Claude chat review a recommendation through the MCP endpoint.
+
+    ``<public url>/mcp/t/<token>`` (or ``/mcp`` with ``Authorization: Bearer <token>``). Only the SHA-256 of
+    the token is stored. The link can read the review context and recommendations and submit reviews, which
+    become new recommendations computed with ``params``; nothing else.
+    """
+
+    __tablename__ = "chat_links"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    prefix: Mapped[str] = mapped_column(String(16), default="")
+    recommendation_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # params copied from it
+    params: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    submissions: Mapped[int] = mapped_column(Integer, default=0)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class SubnetPlan(Base):
     """A subnet layout designed by a user (re-subnetting), compared with today and a recommendation.
 

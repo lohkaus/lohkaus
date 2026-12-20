@@ -146,6 +146,30 @@ export LOHKAUS_AI_JSON_MODE=none
 
 Small local models often give poor or invalid proposals. That is safe: unparseable answers and moves that break a constraint or increase crossing traffic are rejected, and the deterministic result is kept. The `ai` block of each recommendation reports `provider`, `model`, the changes applied and any error.
 
+### Review in a Claude chat (no API key)
+
+You can also have Claude review a recommendation without any API key on the server. Open a recommendation and choose **✦ Review in Claude chat**.
+
+* **MCP link (admin).** Creates a short-lived link (30 minutes to 24 hours, revocable under Admin → Claude chat links) to Lohkaus's remote MCP endpoint. The link can only read the review context and recommendations and submit reviews. Add it to your client and ask *"Review the Lohkaus subnet recommendation with the lohkaus tools and submit your review."* Claude reads the same summary the API-key review sends, and its review goes through the same checks: moves that break a hard constraint are rejected, and all moves are reverted if cross-subnet traffic would grow past the tolerance. The result is saved as a new recommendation.
+
+  ```sh
+  # Claude Code
+  claude mcp add --transport http lohkaus "https://lohkaus.example.com/mcp/t/lhc_..."
+  ```
+  ```toml
+  # Codex: ~/.codex/config.toml
+  [mcp_servers.lohkaus]
+  url = "https://lohkaus.example.com/mcp/t/lhc_..."
+  ```
+  ```json
+  // OpenCode: opencode.json
+  {"mcp": {"lohkaus": {"type": "remote", "url": "https://lohkaus.example.com/mcp/t/lhc_...", "oauth": false}}}
+  ```
+  claude.ai and Claude Desktop: *Settings → Connectors → Add custom connector* with the link. Any other MCP client that speaks Streamable HTTP can use `https://<host>/mcp` with `Authorization: Bearer lhc_...`. The endpoint supports both the current MCP revision (2026-07-28, stateless) and older clients that start with `initialize`.
+
+  **Private networks:** Claude in the browser connects from Anthropic's servers, so it needs a URL reachable from the internet. A coding agent (Claude Code, Codex, OpenCode, ...) connects from the machine it runs on, so inside your network an internal `http://` URL works and the review is still pushed back to Lohkaus. Set `LOHKAUS_PUBLIC_URL` if the links should use another host name than the one the browser uses.
+* **Copy and paste.** For a chat that can't reach the server at all: **Copy prompt**, paste it into any Claude chat, then paste Claude's JSON answer back into the dialog.
+
 ## Databases
 
 | Database | URL | Install |

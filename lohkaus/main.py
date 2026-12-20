@@ -70,6 +70,10 @@ def create_app(database_url: str | None = None) -> FastAPI:
         ai_status.router,
     ):
         app.include_router(router)
+    from .api.chat import router as chat_router
+    from .api.mcp import router as mcp_router
+    app.include_router(chat_router)  # /api/v1/ai/chat-links, chat-prompt, chat-review (review in a Claude chat)
+    app.include_router(mcp_router)  # /mcp, /mcp/t/<token> (remote MCP endpoint for chat links)
     from .api.migration import router as migration_router
     app.include_router(migration_router)  # /api/v1/recommendations/{id}/migration-plan[.md|.csv]
     from .api.rule_analysis import router as rule_analysis_router

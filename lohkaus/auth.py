@@ -46,8 +46,8 @@ JWT_ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256",
 
 # Paths reachable without a principal (the UI itself loads and shows a sign-in screen).
 PUBLIC_PATHS = {"/", "/api/v1/health", "/api/v1/auth/me", "/docs", "/redoc", "/openapi.json",
-                "/docs/oauth2-redirect", "/favicon.ico"}
-PUBLIC_PREFIXES = ("/auth/", "/static/")
+                "/docs/oauth2-redirect", "/favicon.ico", "/mcp"}
+PUBLIC_PREFIXES = ("/auth/", "/static/", "/mcp/")  # /mcp checks its own chat-link token (api/mcp.py)
 
 # Tests swap this for ``httpx.MockTransport``.
 http_transport: httpx.BaseTransport | None = None
@@ -85,7 +85,7 @@ def is_public(path: str) -> bool:
 def required_role(method: str, path: str) -> str:
     """Role needed for ``method path`` (see docs/API.md "Role matrix")."""
     method = method.upper()
-    admin_paths = ("/api/v1/tokens", "/api/v1/audit", "/api/v1/settings")
+    admin_paths = ("/api/v1/tokens", "/api/v1/audit", "/api/v1/settings", "/api/v1/ai/chat-links")
     if path.startswith(admin_paths):
         return "admin"
     if method in SAFE_METHODS:

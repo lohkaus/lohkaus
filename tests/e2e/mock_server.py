@@ -868,6 +868,52 @@ def create_app() -> FastAPI:
         audit_add("token.revoke", str(tid), {"name": t["name"]})
         return Response(status_code=204)
 
+    # Claude chat review: MCP links and the copy/paste fallback
+    chat_links: list[dict] = []
+
+    @app.get(V + "/ai/chat-links")
+    def chat_links_list():
+        return [x for x in chat_links if not x["revoked"]]
+
+    @app.post(V + "/ai/chat-links", status_code=201)
+    async def chat_link_create(request: Request):
+        body = await request.json()
+        lid = len(chat_links) + 1
+        value = f"lhc_mock{lid:04d}secretvalue"
+        now = datetime.now(timezone.utc)
+        link = {"id": lid, "name": f"Claude review of #{body.get('recommendation_id')}", "prefix": value[:8],
+                "recommendation_id": body.get("recommendation_id"), "params": {}, "created_by": "anonymous",
+                "created_at": now.isoformat(), "last_used_at": None, "submissions": 0, "revoked": False, "expired": False,
+                "expires_at": (now + timedelta(minutes=int(body.get("ttl_minutes") or 60))).isoformat()}
+        chat_links.append(link)
+        audit_add("chat_link.create", str(lid), {"name": link["name"]})
+        base = str(request.base_url).rstrip("/")
+        return {**link, "token": value, "mcp_url": f"{base}/mcp/t/{value}", "mcp_endpoint": f"{base}/mcp"}
+
+    @app.delete(V + "/ai/chat-links/{lid}", status_code=204)
+    def chat_link_revoke(lid: int):
+        link = next((x for x in chat_links if x["id"] == lid), None)
+        if not link:
+            raise HTTPException(404, "chat link not found")
+        link["revoked"] = True
+        return Response(status_code=204)
+
+    @app.get(V + "/ai/chat-prompt")
+    def chat_prompt(recommendation_id: int | None = None):
+        return {"recommendation_id": recommendation_id, "name": "mock", "params": {},
+                "prompt": "You are a senior network security architect. ... {\"subnets\":[]}"}
+
+    @app.post(V + "/ai/chat-review", status_code=201)
+    async def chat_review(request: Request):
+        body = await request.json()
+        try:
+            json.loads(body["response"][body["response"].index("{"):body["response"].rindex("}") + 1])
+        except ValueError:
+            raise HTTPException(422, "could not parse pasted response")
+        rec = st.create_recommendation({"name": "reviewed in Claude chat", "use_ai": False})
+        return {"id": rec["id"], "name": rec["name"], "status": rec["status"], "error": None, "metrics": None,
+                "changes": [], "violations": 0}
+
     @app.get(V + "/audit")
     def audit_list(action: str = "", actor: str = "", limit: int = 100, offset: int = 0):
         items = [a for a in audit if (not action or a["action"] == action or a["action"].startswith(action + "."))

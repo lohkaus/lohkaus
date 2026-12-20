@@ -3,6 +3,7 @@ import { api } from '../api.js';
 import { html, setHTML, fmtNum, fmtPct, fmtDate, fmtPort, fmtCompact, loading, emptyState, toast, toastError, confirmDialog, formData, download, copyText } from '../util.js';
 import { hasCytoscape, createCy, buildElements, runLayout, exportPng, collapseExternal } from '../graph.js';
 import { renderMigration } from './migration.js';
+import { openChatReview } from './chatreview.js';
 
 const FORMATS = [['json', 'JSON'], ['csv', 'CSV'], ['iptables', 'iptables'], ['nftables', 'nftables'], ['paloalto', 'Palo Alto (set)'], ['fortigate', 'FortiGate'], ['cisco-asa', 'Cisco ASA'], ['aerleon', 'Aerleon policy (zip)']];
 const EXT = { json: 'json', csv: 'csv', iptables: 'sh', nftables: 'nft', paloalto: 'txt', fortigate: 'txt', 'cisco-asa': 'txt', aerleon: 'zip' };
@@ -140,6 +141,7 @@ function renderDetail(box, rec) {
       <div class="card-head"><h2 style="font-size:17px">${rec.name || `Recommendation #${rec.id}`}</h2>
         <span class="badge ${failed ? 'bad' : 'good'}">${rec.status || 'completed'}</span><span class="spacer"></span>
         ${rec.approved_at ? html`<span class="badge good" id="rec-approved" title="${fmtDate(rec.approved_at)}">✓ approved by ${rec.approved_by}</span>` : failed ? '' : html`<button class="btn small admin-only" id="rec-approve">Approve</button>`}
+        ${failed ? '' : html`<button class="btn small" id="rec-chat" title="Let Claude review this layout in a chat or a coding agent, without an API key on the server">✦ Review in Claude chat</button>`}
         ${failed ? '' : html`<a class="btn small write-only" id="rec-plan" href="#/plans?rec=${rec.id}" title="Start your own subnet plan from this recommendation and compare the traffic flows">Re-subnet from this</a>`}
         <button class="btn small danger admin-only" id="rec-del">Delete</button></div>
       <div class="small muted">${fmtDate(rec.created_at)} · base <span class="mono">${p.base_cidr || '?'}</span> · level ${p.level || 'application'}
@@ -225,6 +227,7 @@ function renderDetail(box, rec) {
     } catch (e) { toastError(e); }
   };
   if (failed) return;
+  box.querySelector('#rec-chat').onclick = () => openChatReview(rec, async (id) => { await loadRuns(); location.hash = `#/recommendations/${id}`; });
   const vm = box.querySelector('#viol-more');
   if (vm) vm.onclick = () => { box.querySelectorAll('.more-viol').forEach((x) => x.classList.remove('hidden')); vm.remove(); };
 
