@@ -41,9 +41,23 @@ function applyRoleClasses() {
   b.classList.toggle('can-admin', hasRole('admin'));
   // Admin view: admins only; in "none" mode always visible (it explains that auth is off).
   const adminLink = document.querySelector('#nav a[data-view="admin"]');
-  if (adminLink) adminLink.hidden = !(session.mode === 'none' || hasRole('admin'));
+  if (adminLink) adminLink.hidden = Boolean(session.read_only) || !(session.mode === 'none' || hasRole('admin'));
   const egressLink = document.querySelector('#nav a[data-view="egress"]');
   if (egressLink) egressLink.hidden = !featureOn('egress');
+}
+
+/** Read-only server (public demo): say so above every view. */
+function renderReadOnlyBanner() {
+  document.body.classList.toggle('read-only', Boolean(session.read_only));
+  if (!session.read_only || $('#readonly-banner')) return;
+  const main = $('#view');
+  if (!main || !main.parentNode) return;
+  const el = document.createElement('div');
+  el.id = 'readonly-banner';
+  el.className = 'readonly-banner small';
+  el.setAttribute('role', 'note');
+  setHTML(el, html`<b>Read-only demo.</b> Explore the sample environment; changes are turned off and the data is reset every night.`);
+  main.parentNode.insertBefore(el, main);
 }
 
 /** Resolves true when the app may render views, false when the sign-in screen is shown. */
@@ -55,6 +69,7 @@ export async function initAuth() {
   }
   renderUserBox();
   applyRoleClasses();
+  renderReadOnlyBanner();
   window.addEventListener('auth:required', () => showSignIn('Your session has expired. Please sign in again.'));
   if (session.mode === 'oidc' && !session.authenticated) {
     showSignIn();

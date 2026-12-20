@@ -1,0 +1,75 @@
+name: Docs
+
+# Builds the documentation site (MkDocs Material, sources assembled by scripts/build_docs.py) and
+# publishes it to the gh-pages branch, which GitHub Pages serves at https://lohkaus.eu.
+on:
+  push:
+    branches: [main]
+    paths:
+      - README.md
+      - docs/**
+      - powershell/README.md
+      - exporters/README.md
+      - mkdocs.yml
+      - scripts/build_docs.py
+      - .github/workflows/docs.yml
+  pull_request:
+    paths:
+      - README.md
+      - docs/**
+      - mkdocs.yml
+      - scripts/build_docs.py
+      - .github/workflows/docs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install "mkdocs-material>=9.5,<10"
+      - name: Build
+        run: |
+          python scripts/build_docs.py
+          mkdocs build
+      - uses: actions/upload-artifact@v5
+        with:
+          name: docs-site
+          path: build/site
+
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: docs-site
+          path: site
+      - name: Push to gh-pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git clone --depth 1 --branch gh-pages "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" pages
+          find pages -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a site/. pages/
+          touch pages/.nojekyll
+          cd pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -q -m "Docs from ${GITHUB_SHA::7}"
+          git push origin gh-pages

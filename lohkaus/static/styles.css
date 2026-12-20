@@ -493,3 +493,8 @@ body.role-viewer #nav a[data-view="import"] { display: none; }
 #ex-tab > .toolbar { padding: 10px 14px; border-bottom: 1px solid var(--border); align-items: center; }
 #ex-probes { width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 #ex-probes td, #ex-probes th { padding: 6px 8px; vertical-align: top; }
+
+/* Read-only demo banner (LOHKAUS_READ_ONLY=1) */
+.readonly-banner { margin: 0 0 .75rem; padding: .5rem .85rem; border-radius: 8px; border: 1px solid var(--accent, #3b82f6);
+  background: color-mix(in srgb, var(--accent, #3b82f6) 10%, transparent); }
+body.read-only #apikey-btn { display: none; }

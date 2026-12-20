@@ -62,6 +62,9 @@ class Settings:
 
     # Internet egress (FQDN) view and its /api/v1/egress API. "0" hides the view and the API.
     egress_enabled: bool = field(default_factory=lambda: os.environ.get("LOHKAUS_EGRESS_ENABLED", "1") != "0")
+    # Read-only mode (public demo): every request that would change data is refused with 403 and the UI
+    # treats every visitor as a viewer.
+    read_only: bool = field(default_factory=lambda: os.environ.get("LOHKAUS_READ_ONLY", "0") == "1")
 
     # Internet exposure view: let the server fetch Shodan InternetDB / DNSDumpster data itself. Off by
     # default because it sends our public addresses and domains to those services.

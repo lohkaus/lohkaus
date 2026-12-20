@@ -375,6 +375,8 @@ def authorize(request: Request) -> None:
     path = request.url.path
     if is_public(path):
         return
+    if settings.read_only and required_role(request.method, path) != "viewer":
+        raise AuthError(403, "this server is read-only (LOHKAUS_READ_ONLY=1)")
     principal = resolve_principal(request, settings)
     request.state.principal = principal
     if principal is None:
