@@ -1,0 +1,92 @@
+{
+  "_comment": "Claude's review of the demo's optimizer proposal, in the format of lohkaus.analysis.ai.Proposal. Written by Claude (claude-opus-5-5) from the summary the AI review receives for this data (sample seed 42, base 10.100.0.0/16, application level). seed.py replays it through the normal validation (apply_proposal), so moves that would break a constraint or raise crossing beyond the tolerance are still rejected. Regenerate it if the sample data or the optimizer changes.",
+  "moves": [
+    {
+      "unit": "app:web-portal",
+      "to_subnet": "prod-web-web-shop",
+      "reason": "web-portal is a front-end behind edge-lb and api-gateway (365 connections), not a user system; it belongs in the web tier, and workstations should not share a subnet with an internet-facing service"
+    },
+    {
+      "unit": "app:reporting",
+      "to_subnet": "prod-app-order-service",
+      "reason": "reporting is an application server that reads the data warehouse and Kafka; keeping it out of the office subnet lets the firewall treat user traffic and server traffic differently for a small crossing cost"
+    }
+  ],
+  "subnet_names": [
+    {
+      "subnet": "prod-web-web-shop",
+      "new_name": "prod-web-frontend"
+    },
+    {
+      "subnet": "prod-app-order-service",
+      "new_name": "prod-app-orders"
+    },
+    {
+      "subnet": "prod-data-data-warehouse",
+      "new_name": "prod-data-databases"
+    },
+    {
+      "subnet": "prod-pci-payment-service",
+      "new_name": "prod-pci-cde"
+    },
+    {
+      "subnet": "prod-users-office-clients",
+      "new_name": "prod-users-office"
+    },
+    {
+      "subnet": "prod-dmz-edge-lb",
+      "new_name": "prod-dmz-edge"
+    },
+    {
+      "subnet": "test-web-web-shop-test",
+      "new_name": "test-web-shop"
+    },
+    {
+      "subnet": "test-data-orders-db-test",
+      "new_name": "test-data-orders"
+    },
+    {
+      "subnet": "general-10-10-0-49",
+      "new_name": "general-unmapped"
+    }
+  ],
+  "rationales": [
+    {
+      "subnet": "prod-web-web-shop",
+      "rationale": "Customer-facing tier: web-shop, web-portal, api-gateway, customer-service and redis-cache. Most of their traffic stays inside; edge-lb reaches them on tcp/8080 and the API gateway calls the order and payment services."
+    },
+    {
+      "subnet": "prod-app-order-service",
+      "rationale": "Order processing: order-service, inventory-service, Kafka and reporting. Kafka is the hub of this group, so keeping its producers and consumers together avoids most east-west rules."
+    },
+    {
+      "subnet": "prod-data-data-warehouse",
+      "rationale": "Production databases in their own isolated data partition, as the zone policy requires. Only the application tier may reach them on database ports; the dmz-to-data deny policy stays enforceable at this boundary."
+    },
+    {
+      "subnet": "prod-pci-payment-service",
+      "rationale": "The cardholder data environment (payment-service, card-vault, payment-db) on its own, which shrinks PCI DSS scope to this subnet. Only api-gateway (tcp/443) needs inbound access."
+    },
+    {
+      "subnet": "prod-users-office-clients",
+      "rationale": "Office workstations together with directory, DNS/NTP, monitoring, syslog and the jump hosts, because clients talk to them constantly. Next step: move the management servers to a prod-mgmt subnet once firewall capacity allows; that raises crossing to about 66%, so the optimizer's 2% tolerance does not do it automatically."
+    },
+    {
+      "subnet": "prod-dmz-edge-lb",
+      "rationale": "Internet-facing load balancers alone in the DMZ, so internet traffic terminates here and only tcp/8080 to the web tier passes inward."
+    },
+    {
+      "subnet": "test-web-web-shop-test",
+      "rationale": "Test web shop kept apart from production, as the 'separate' policy requires."
+    },
+    {
+      "subnet": "test-data-orders-db-test",
+      "rationale": "Test orders database apart from production data, so test systems never need a path into the production data partition."
+    },
+    {
+      "subnet": "general-10-10-0-49",
+      "rationale": "Addresses that no application claims yet. Assign them in the inventory; until then they get no allow rules beyond what was observed."
+    }
+  ],
+  "summary": "The optimizer's layout is sound. It fixes all five segmentation violations of today's subnets (PCI systems in the flat network, a test database next to production ones, web-portal in the DMZ) while crossing traffic stays at about 62%. I made two moves that put servers where they belong rather than with the office clients: web-portal joins the web front-end and reporting joins the order-processing tier. Together they raise crossing by only about 0.3 points, but they remove internet-facing and server traffic from the user subnet. I also renamed the subnets after their role. The biggest remaining risk is that management servers (AD, DNS, jump hosts, monitoring) share a subnet with 30 workstations. Splitting them out costs about 4 points of crossing, so do it as a deliberate second step, for example in a re-subnet plan."
+}

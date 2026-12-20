@@ -4,7 +4,7 @@
 
 Everything goes through the public REST API (in-process), except the synthetic flows, servers and egress
 data from ``lohkaus.sample``. The result: ~5000 flows between ~25 applications in deliberately messy subnets,
-segmentation policies, an optimizer recommendation and (with an API key) one reviewed by Claude, both with
+segmentation policies, an optimizer recommendation and one reviewed by Claude (claude_review.json), both with
 migration plans, two re-subnet plans (one copied from a recommendation, one designed by hand), seven analysed
 firewall rulesets, four load balancer configurations, internet exposure data and internet egress data with
 an allowlist.
@@ -13,6 +13,7 @@ an allowlist.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -71,23 +72,39 @@ def check(resp, what: str):
     return resp.json() if resp.content and resp.headers.get("content-type", "").startswith("application/json") else None
 
 
+REVIEW_FILE = Path(__file__).resolve().parent / "claude_review.json"
+
+
 def claude_recommendation(c: TestClient) -> dict | None:
-    """A second recommendation reviewed by Claude, when an API key is available at build time
-    (``LOHKAUS_AI_API_KEY`` or ``ANTHROPIC_API_KEY``). Without a key, or if the AI call fails, the demo
-    has only the optimizer's recommendation."""
-    if not (os.environ.get("LOHKAUS_AI_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")):
-        print("recommendation with Claude: skipped (no API key)")
+    """A second recommendation with Claude's review (``claude_review.json``, written by Claude for this data).
+
+    The demo has no API key, so the recorded review stands in for the live call: ``call_claude`` is replaced
+    by one that returns the recorded proposal, and everything after it (constraint checks, the crossing
+    tolerance, renames, rationales, the stored ``ai`` block) runs exactly as for a live review."""
+    if not REVIEW_FILE.exists():
+        print("recommendation with Claude: skipped (no claude_review.json)")
         return None
-    rec = check(c.post("/api/v1/recommendations", json={
-        "name": "Proposal B: reviewed by Claude", **REC_PARAMS, "use_ai": True}), "AI recommendation")
-    ai = (rec.get("result") or {}).get("ai") or {}
-    if not ai.get("used"):
-        print("recommendation with Claude: failed, removed:", ai.get("error"))
-        c.delete(f"/api/v1/recommendations/{rec['id']}")
-        return None
+    from lohkaus.analysis import ai
+
+    recorded = ai.Proposal.model_validate({k: v for k, v in json.loads(REVIEW_FILE.read_text()).items()
+                                           if not k.startswith("_")})
+    live_call, live_client = ai.call_claude, ai._make_client
+    ai.call_claude = lambda client, model, summary: recorded
+    ai._make_client = lambda *a, **k: object()
+    os.environ["LOHKAUS_AI_ENABLED"] = "1"
+    try:
+        rec = check(c.post("/api/v1/recommendations", json={
+            "name": "Proposal B: reviewed by Claude", **REC_PARAMS, "use_ai": True,
+            "ai_model": "claude-opus-5-5"}), "AI recommendation")
+    finally:
+        ai.call_claude, ai._make_client = live_call, live_client
+        os.environ["LOHKAUS_AI_ENABLED"] = "0"
+    block = (rec.get("result") or {}).get("ai") or {}
+    if not block.get("used"):
+        sys.exit(f"recommendation with Claude failed: {block.get('error')}")
     check(c.post(f"/api/v1/recommendations/{rec['id']}/migration-plan", json={"max_apps_per_wave": 5}),
           "AI migration plan")
-    print("recommendation with Claude:", rec["id"], ai.get("model"))
+    print("recommendation with Claude:", rec["id"], "|", "; ".join(block.get("changes") or []))
     return rec
 
 
@@ -97,9 +114,7 @@ def main() -> None:
     ap.add_argument("--count", type=int, default=5000)
     args = ap.parse_args()
     fx = Path(args.fixtures)
-    if os.environ.get("ANTHROPIC_API_KEY") and not os.environ.get("LOHKAUS_AI_API_KEY"):
-        os.environ["LOHKAUS_AI_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]
-    os.environ["LOHKAUS_AI_ENABLED"] = "1" if os.environ.get("LOHKAUS_AI_API_KEY") else "0"
+    os.environ["LOHKAUS_AI_ENABLED"] = "0"
     os.environ.pop("LOHKAUS_READ_ONLY", None)
 
     from lohkaus import db as dbmod

@@ -56,7 +56,7 @@ function renderReadOnlyBanner() {
   el.id = 'readonly-banner';
   el.className = 'readonly-banner small';
   el.setAttribute('role', 'note');
-  setHTML(el, html`<b>Read-only demo.</b> Explore the sample environment; changes are turned off and the data is reset every night.`);
+  setHTML(el, html`<b>Read-only demo.</b> Explore the sample environment; changes are turned off.`);
   main.parentNode.insertBefore(el, main);
 }
 

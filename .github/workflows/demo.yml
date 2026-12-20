@@ -1,13 +1,10 @@
 name: Demo
 
-# Builds the read-only demo image (latest release + sample data, deploy/demo/) and deploys it to Cloud Run.
-# Every deploy is a new revision with a fresh copy of the data, so the nightly run resets the demo.
+# Builds the read-only demo image (latest release + sample data, deploy/demo/) and deploys it to Cloud Run
+# after every successful release, or on demand. The demo is read-only, so it needs no scheduled reset.
 # One-time Google Cloud setup: docs/demo-gcp.md. Repository variables used: GCP_PROJECT_ID, GCP_REGION,
-# GCP_WIF_PROVIDER, GCP_DEPLOY_SA (the job is skipped until GCP_WIF_PROVIDER is set). Optional secret:
-# ANTHROPIC_API_KEY, for the demo's Claude-reviewed recommendation.
+# GCP_WIF_PROVIDER, GCP_DEPLOY_SA (the job is skipped until GCP_WIF_PROVIDER is set).
 on:
-  schedule:
-    - cron: "17 2 * * *"  # nightly reset, 02:17 UTC
   workflow_run:
     workflows: ["Release"]
     types: [completed]
@@ -53,17 +50,11 @@ jobs:
           service_account: ${{ vars.GCP_DEPLOY_SA }}
       - uses: google-github-actions/setup-gcloud@v3
       - name: Build the demo image
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           IMAGE="${REGION}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${REPOSITORY}/${SERVICE}:$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
           docker pull "$BASE_IMAGE"
-          # ANTHROPIC_API_KEY (optional repository secret): adds a recommendation reviewed by Claude.
-          SECRET=()
-          if [ -n "$ANTHROPIC_API_KEY" ]; then SECRET=(--secret id=anthropic_api_key,env=ANTHROPIC_API_KEY); fi
-          DOCKER_BUILDKIT=1 docker build -f deploy/demo/Dockerfile --build-arg BASE_IMAGE="$BASE_IMAGE" \
-            "${SECRET[@]}" -t "$IMAGE" .
+          DOCKER_BUILDKIT=1 docker build -f deploy/demo/Dockerfile --build-arg BASE_IMAGE="$BASE_IMAGE" -t "$IMAGE" .
       - name: Smoke test
         run: |
           docker run -d --name demo -p 8000:8000 "$IMAGE"
