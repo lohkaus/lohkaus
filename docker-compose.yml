@@ -1,13 +1,13 @@
-# Local environment: Netflow Visualizer + Microsoft SQL Server 2022 (Developer edition).
+# Local environment: Lohkaus + Microsoft SQL Server 2022 (Developer edition).
 #
 #   cp deploy/compose/.env.example .env      # set MSSQL_SA_PASSWORD (and optional AI keys)
 #   docker compose up -d --build
-#   docker compose exec app netflowviz sample   # optional demo data
+#   docker compose exec app lohkaus sample   # optional demo data
 #   open http://localhost:8000
 #
 # SQL Server needs ~2 GB RAM. For a lighter setup use SQLite instead:
 #   docker compose -f docker-compose.yml -f deploy/compose/sqlite.override.yml up -d app
-name: netflowviz
+name: lohkaus
 
 services:
   mssql:
@@ -35,7 +35,7 @@ services:
         condition: service_healthy
     environment:
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
-      MSSQL_DB: ${MSSQL_DB:-netflowviz}
+      MSSQL_DB: ${MSSQL_DB:-lohkaus}
     entrypoint:
       - /bin/bash
       - -c
@@ -44,20 +44,20 @@ services:
 
   app:
     build: .
-    image: ${NETFLOWVIZ_IMAGE:-ghcr.io/olljanat-ai/netflow-visualizer:latest}
+    image: ${LOHKAUS_IMAGE:-ghcr.io/lohkaus/lohkaus:latest}
     depends_on:
       mssql-init:
         condition: service_completed_successfully
     ports:
-      - "${NETFLOWVIZ_PORT:-8000}:8000"
+      - "${LOHKAUS_PORT:-8000}:8000"
     environment:
-      NETFLOWVIZ_DATABASE_URL: "mssql+pyodbc://sa:${MSSQL_SA_PASSWORD}@mssql:1433/${MSSQL_DB:-netflowviz}?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes"
-      NETFLOWVIZ_API_KEY: ${NETFLOWVIZ_API_KEY:-}
-      NETFLOWVIZ_AUTH_MODE: ${NETFLOWVIZ_AUTH_MODE:-none}
-      NETFLOWVIZ_AI_PROVIDER: ${NETFLOWVIZ_AI_PROVIDER:-anthropic}
-      NETFLOWVIZ_AI_MODEL: ${NETFLOWVIZ_AI_MODEL:-}
-      NETFLOWVIZ_AI_BASE_URL: ${NETFLOWVIZ_AI_BASE_URL:-}
-      NETFLOWVIZ_AI_API_KEY: ${NETFLOWVIZ_AI_API_KEY:-}
+      LOHKAUS_DATABASE_URL: "mssql+pyodbc://sa:${MSSQL_SA_PASSWORD}@mssql:1433/${MSSQL_DB:-lohkaus}?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes"
+      LOHKAUS_API_KEY: ${LOHKAUS_API_KEY:-}
+      LOHKAUS_AUTH_MODE: ${LOHKAUS_AUTH_MODE:-none}
+      LOHKAUS_AI_PROVIDER: ${LOHKAUS_AI_PROVIDER:-anthropic}
+      LOHKAUS_AI_MODEL: ${LOHKAUS_AI_MODEL:-}
+      LOHKAUS_AI_BASE_URL: ${LOHKAUS_AI_BASE_URL:-}
+      LOHKAUS_AI_API_KEY: ${LOHKAUS_AI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     restart: unless-stopped
 

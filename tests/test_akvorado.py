@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
-from netflowviz.services import akvorado
+from lohkaus.services import akvorado
 
 ROWS = [
     {"src_ip": "10.0.0.5", "dst_ip": "10.0.1.10", "protocol": 6, "dst_port": 443, "action": "allow", "device": "r1",
@@ -71,7 +71,7 @@ def test_import_and_incremental_window(session):
     akvorado.import_from_akvorado(session, CFG, "akv", until=until + timedelta(hours=1), client=fake.client())
     assert fake.calls[1].url.params["param_since"] == "2026-12-20 08:10:00"
 
-    from netflowviz.models import Flow, Source
+    from lohkaus.models import Flow, Source
     src = session.query(Source).filter_by(name="akv").one()
     assert src.kind == "akvorado"
     f = session.query(Flow).filter_by(src_ip="10.0.0.5").one()
@@ -91,7 +91,7 @@ def test_api_status_and_import(client, monkeypatch):
     assert client.get("/api/v1/akvorado/status").json() == {"configured": False}
     assert client.post("/api/v1/akvorado/import", json={}).status_code == 409
 
-    monkeypatch.setenv("NETFLOWVIZ_AKVORADO_CLICKHOUSE_URL", "http://ch.example:8123/")
+    monkeypatch.setenv("LOHKAUS_AKVORADO_CLICKHOUSE_URL", "http://ch.example:8123/")
     st = client.get("/api/v1/akvorado/status").json()
     assert st == {"configured": True, "host": "ch.example", "database": "default", "table": "flows"}
 
@@ -123,9 +123,9 @@ def test_networks_feed(client):
 
 
 def test_cli_requires_url(monkeypatch, capsys, tmp_path):
-    from netflowviz.cli import _parse_when, main
+    from lohkaus.cli import _parse_when, main
 
-    monkeypatch.delenv("NETFLOWVIZ_AKVORADO_CLICKHOUSE_URL", raising=False)
+    monkeypatch.delenv("LOHKAUS_AKVORADO_CLICKHOUSE_URL", raising=False)
     assert main(["import-akvorado", "--db", f"sqlite:///{tmp_path / 'x.db'}"]) == 2
     assert "clickhouse-url" in capsys.readouterr().err
     assert _parse_when("2026-12-20T08:00:00Z") == datetime(2026, 12, 20, 8, tzinfo=timezone.utc)
@@ -133,8 +133,8 @@ def test_cli_requires_url(monkeypatch, capsys, tmp_path):
 
 
 def test_recommendation_aerleon_export(client):
-    from netflowviz.sample import load_sample
-    from netflowviz import db as dbmod
+    from lohkaus.sample import load_sample
+    from lohkaus import db as dbmod
 
     with dbmod.SessionLocal() as s:
         load_sample(s, count=800, seed=1)

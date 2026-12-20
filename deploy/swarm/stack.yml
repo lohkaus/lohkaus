@@ -1,52 +1,52 @@
-# Docker Swarm stack for Netflow Visualizer. SQL Server is NOT deployed here: point the
+# Docker Swarm stack for Lohkaus. SQL Server is NOT deployed here: point the
 # app at your existing SQL Server through a Docker secret holding the SQLAlchemy URL.
 #
-# 1. Image: defaults to ghcr.io/olljanat-ai/netflow-visualizer:latest (set NETFLOWVIZ_IMAGE to pin a
-#    version, e.g. ghcr.io/olljanat-ai/netflow-visualizer:0.4.0, or to use your own registry mirror).
+# 1. Image: defaults to ghcr.io/lohkaus/lohkaus:latest (set LOHKAUS_IMAGE to pin a
+#    version, e.g. ghcr.io/lohkaus/lohkaus:0.5.0, or to use your own registry mirror).
 # 2. Create secrets (values never appear in the stack file):
-#      printf '%s' 'mssql+pyodbc://netflowviz:PASSWORD@sql01.example.com:1433/netflowviz?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes' \
-#        | docker secret create netflowviz_db_url -
-#      openssl rand -hex 32 | docker secret create netflowviz_session_secret -
-#      printf '%s' 'sk-ant-...' | docker secret create netflowviz_ai_api_key -     # optional
-#      printf '%s' 'oidc-client-secret' | docker secret create netflowviz_oidc_client_secret -   # optional
+#      printf '%s' 'mssql+pyodbc://lohkaus:PASSWORD@sql01.example.com:1433/lohkaus?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes' \
+#        | docker secret create lohkaus_db_url -
+#      openssl rand -hex 32 | docker secret create lohkaus_session_secret -
+#      printf '%s' 'sk-ant-...' | docker secret create lohkaus_ai_api_key -     # optional
+#      printf '%s' 'oidc-client-secret' | docker secret create lohkaus_oidc_client_secret -   # optional
 # 3. Deploy:
-#      docker stack deploy -c deploy/swarm/stack.yml netflowviz
+#      docker stack deploy -c deploy/swarm/stack.yml lohkaus
 #
 # The SQL Server login needs db_ddladmin (first start creates/updates tables) plus db_datareader/db_datawriter.
-# The database itself must already exist (CREATE DATABASE netflowviz).
+# The database itself must already exist (CREATE DATABASE lohkaus).
 version: "3.8"
 
 services:
   app:
-    image: ${NETFLOWVIZ_IMAGE:-ghcr.io/olljanat-ai/netflow-visualizer:latest}
+    image: ${LOHKAUS_IMAGE:-ghcr.io/lohkaus/lohkaus:latest}
     environment:
-      NETFLOWVIZ_DATABASE_URL_FILE: /run/secrets/netflowviz_db_url
-      NETFLOWVIZ_SESSION_SECRET_FILE: /run/secrets/netflowviz_session_secret
-      NETFLOWVIZ_AUTH_MODE: ${NETFLOWVIZ_AUTH_MODE:-none}
-      NETFLOWVIZ_PUBLIC_URL: ${NETFLOWVIZ_PUBLIC_URL:-}
-      NETFLOWVIZ_OIDC_ISSUER: ${NETFLOWVIZ_OIDC_ISSUER:-}
-      NETFLOWVIZ_OIDC_CLIENT_ID: ${NETFLOWVIZ_OIDC_CLIENT_ID:-}
-      # NETFLOWVIZ_OIDC_CLIENT_SECRET_FILE: /run/secrets/netflowviz_oidc_client_secret
-      NETFLOWVIZ_OIDC_ROLE_MAP: ${NETFLOWVIZ_OIDC_ROLE_MAP:-}
-      NETFLOWVIZ_AI_PROVIDER: ${NETFLOWVIZ_AI_PROVIDER:-anthropic}
-      NETFLOWVIZ_AI_MODEL: ${NETFLOWVIZ_AI_MODEL:-}
-      NETFLOWVIZ_AI_BASE_URL: ${NETFLOWVIZ_AI_BASE_URL:-}
-      # NETFLOWVIZ_AI_API_KEY_FILE: /run/secrets/netflowviz_ai_api_key
+      LOHKAUS_DATABASE_URL_FILE: /run/secrets/lohkaus_db_url
+      LOHKAUS_SESSION_SECRET_FILE: /run/secrets/lohkaus_session_secret
+      LOHKAUS_AUTH_MODE: ${LOHKAUS_AUTH_MODE:-none}
+      LOHKAUS_PUBLIC_URL: ${LOHKAUS_PUBLIC_URL:-}
+      LOHKAUS_OIDC_ISSUER: ${LOHKAUS_OIDC_ISSUER:-}
+      LOHKAUS_OIDC_CLIENT_ID: ${LOHKAUS_OIDC_CLIENT_ID:-}
+      # LOHKAUS_OIDC_CLIENT_SECRET_FILE: /run/secrets/lohkaus_oidc_client_secret
+      LOHKAUS_OIDC_ROLE_MAP: ${LOHKAUS_OIDC_ROLE_MAP:-}
+      LOHKAUS_AI_PROVIDER: ${LOHKAUS_AI_PROVIDER:-anthropic}
+      LOHKAUS_AI_MODEL: ${LOHKAUS_AI_MODEL:-}
+      LOHKAUS_AI_BASE_URL: ${LOHKAUS_AI_BASE_URL:-}
+      # LOHKAUS_AI_API_KEY_FILE: /run/secrets/lohkaus_ai_api_key
     secrets:
-      - netflowviz_db_url
-      - netflowviz_session_secret
-      # - netflowviz_ai_api_key
-      # - netflowviz_oidc_client_secret
+      - lohkaus_db_url
+      - lohkaus_session_secret
+      # - lohkaus_ai_api_key
+      # - lohkaus_oidc_client_secret
     ports:
       # Put a TLS-terminating proxy (Traefik, nginx, F5...) in front for production.
       - target: 8000
-        published: ${NETFLOWVIZ_PORT:-8000}
+        published: ${LOHKAUS_PORT:-8000}
         protocol: tcp
         mode: ingress
     networks:
-      - netflowviz
+      - lohkaus
     deploy:
-      replicas: ${NETFLOWVIZ_REPLICAS:-2}
+      replicas: ${LOHKAUS_REPLICAS:-2}
       update_config:
         parallelism: 1
         order: start-first
@@ -63,15 +63,15 @@ services:
           memory: 256M
 
 networks:
-  netflowviz:
+  lohkaus:
     driver: overlay
 
 secrets:
-  netflowviz_db_url:
+  lohkaus_db_url:
     external: true
-  netflowviz_session_secret:
+  lohkaus_session_secret:
     external: true
-  # netflowviz_ai_api_key:
+  # lohkaus_ai_api_key:
   #   external: true
-  # netflowviz_oidc_client_secret:
+  # lohkaus_oidc_client_secret:
   #   external: true

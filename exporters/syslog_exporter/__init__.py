@@ -1,18 +1,18 @@
-"""Netflow Visualizer syslog exporter.
+"""Lohkaus syslog exporter.
 
 Reads firewall traffic logs collected by a syslog server (files, stdin, tail or
 a built-in UDP/TCP listener), parses them with vendor parsers, aggregates them
 into canonical flow records and writes CSV/NDJSON/JSON files or pushes them to
-the Netflow Visualizer API (``POST /api/v1/flows/import``).
+the Lohkaus API (``POST /api/v1/flows/import``).
 
 Standard library only (Python 3.9+), so the package (or the single-file
 ``syslog-exporter.pyz`` built by ``build_pyz.sh``) can be copied to a syslog
 server on its own.
 """
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
-# Copy of netflowviz.schemas.CANONICAL_FIELDS (kept here so the exporter has no
+# Copy of lohkaus.schemas.CANONICAL_FIELDS (kept here so the exporter has no
 # dependency on the server package). Order = CSV column order.
 CANONICAL_FIELDS = [
     "src_ip",

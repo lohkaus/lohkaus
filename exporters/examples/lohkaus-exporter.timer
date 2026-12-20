@@ -1,0 +1,13 @@
+# /etc/systemd/system/lohkaus-exporter.timer
+# systemctl daemon-reload && systemctl enable --now lohkaus-exporter.timer
+[Unit]
+Description=Run the Lohkaus syslog exporter every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

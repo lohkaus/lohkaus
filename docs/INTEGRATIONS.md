@@ -1,6 +1,6 @@
 # Integrations: Akvorado and Aerleon
 
-Two open-source projects plug into Netflow Visualizer at its existing seams:
+Two open-source projects plug into Lohkaus at its existing seams:
 
 | Project | Role | Seam | License / coupling |
 |---|---|---|---|
@@ -9,7 +9,7 @@ Two open-source projects plug into Netflow Visualizer at its existing seams:
 
 ## Akvorado as a flow source
 
-Akvorado collects flows from routers and switches, enriches them and stores them in ClickHouse. Netflow Visualizer reads
+Akvorado collects flows from routers and switches, enriches them and stores them in ClickHouse. Lohkaus reads
 the raw `flows` table and imports one time window at a time. Use it **next to** firewall logs, not instead of them:
 
 * **Sampled data.** Volumes are scaled by `SamplingRate`, but at 1:1000 rare flows (backups, monitoring, failover) can be
@@ -25,13 +25,13 @@ the raw `flows` table and imports one time window at a time. Use it **next to** 
 
 ### Configure
 
-Create a read-only ClickHouse user for Netflow Visualizer, then set:
+Create a read-only ClickHouse user for Lohkaus, then set:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `NETFLOWVIZ_AKVORADO_CLICKHOUSE_URL` | empty (off) | ClickHouse HTTP interface, e.g. `http://clickhouse:8123` |
-| `NETFLOWVIZ_AKVORADO_CLICKHOUSE_USER` / `_PASSWORD` | empty | ClickHouse credentials (`_PASSWORD_FILE` works for Docker secrets) |
-| `NETFLOWVIZ_AKVORADO_CLICKHOUSE_DATABASE` | `default` | Database that holds Akvorado's `flows` table |
+| `LOHKAUS_AKVORADO_CLICKHOUSE_URL` | empty (off) | ClickHouse HTTP interface, e.g. `http://clickhouse:8123` |
+| `LOHKAUS_AKVORADO_CLICKHOUSE_USER` / `_PASSWORD` | empty | ClickHouse credentials (`_PASSWORD_FILE` works for Docker secrets) |
+| `LOHKAUS_AKVORADO_CLICKHOUSE_DATABASE` | `default` | Database that holds Akvorado's `flows` table |
 
 The URL is a server setting only; the API never accepts one.
 
@@ -42,9 +42,9 @@ The URL is a server setting only; the API never accepts one.
 * CLI, for cron or a systemd timer (`--clickhouse-url` overrides the environment):
 
 ```sh
-netflowviz import-akvorado --source akvorado                   # continue from the last import (24h back the first time)
-netflowviz import-akvorado --since 7d --until 2026-12-20T00:00Z
-netflowviz import-akvorado --netname-as app                     # Akvorado network names -> applications
+lohkaus import-akvorado --source akvorado                   # continue from the last import (24h back the first time)
+lohkaus import-akvorado --since 7d --until 2026-12-20T00:00Z
+lohkaus import-akvorado --netname-as app                     # Akvorado network names -> applications
 ```
 
 Without `--since` / `since` the window starts at the newest `last_seen` already stored for the source and ends one minute
@@ -59,10 +59,10 @@ application or zone names.
 Run the same query with `clickhouse-client` where ClickHouse is reachable and import the file anywhere:
 
 ```sh
-python -c "from netflowviz.services.akvorado import build_query; print(build_query())" > akvorado.sql
+python -c "from lohkaus.services.akvorado import build_query; print(build_query())" > akvorado.sql
 clickhouse-client --param_since='2026-12-19 00:00:00' --param_until='2026-12-20 00:00:00' \
     --queries-file akvorado.sql > akvorado.ndjson
-netflowviz import akvorado.ndjson --source akvorado --kind akvorado --format ndjson
+lohkaus import akvorado.ndjson --source akvorado --kind akvorado --format ndjson
 ```
 
 The query output already has the canonical columns (`src_net` / `dst_net` are ignored by the file import).
@@ -78,8 +78,8 @@ outlet:
   metadata: {}
   networks: {}
   network-sources:
-    netflowviz:
-      url: http://netflowviz:8000/api/v1/akvorado/networks
+    lohkaus:
+      url: http://lohkaus:8000/api/v1/akvorado/networks
       interval: 10m
       transform: .networks[]
       # headers: {X-API-Key: nfv_...}   # when reads need authentication (oidc mode)

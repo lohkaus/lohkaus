@@ -1,7 +1,7 @@
 name: Release
 
 # Push a tag like v0.1.0, or run the workflow by hand with a tag name, to publish:
-#  - container images ghcr.io/<owner>/netflow-visualizer:{0.1.0,0.1,latest} (linux/amd64 + linux/arm64)
+#  - container images ghcr.io/<owner>/lohkaus:{0.1.0,0.1,latest} (linux/amd64 + linux/arm64)
 #  - a GitHub release with docker-compose files pinned to that image, the Swarm stack and the syslog exporter .pyz
 on:
   push:
@@ -17,7 +17,7 @@ permissions:
   packages: write
 
 env:
-  IMAGE: ghcr.io/${{ github.repository_owner }}/netflow-visualizer
+  IMAGE: ghcr.io/${{ github.repository_owner }}/lohkaus
 
 jobs:
   release:
@@ -58,8 +58,8 @@ jobs:
             type=semver,pattern={{major}}.{{minor}},value=${{ steps.tag.outputs.tag }}
             type=raw,value=latest
           labels: |
-            org.opencontainers.image.title=Netflow Visualizer
-            org.opencontainers.image.description=Network flow visualizer with AI-assisted subnet and firewall rule recommendations
+            org.opencontainers.image.title=Lohkaus
+            org.opencontainers.image.description=Network segmentation from real traffic: flow maps, subnet design and firewall rules
       - name: Build and push image
         uses: docker/build-push-action@v6
         with:
@@ -86,23 +86,23 @@ jobs:
           img = os.environ["IMAGE"] + ":" + os.environ["VERSION"]
           src = open("docker-compose.yml").read()
           src = re.sub(r"\n    build: \.\n", "\n", src)
-          src = src.replace("${NETFLOWVIZ_IMAGE:-ghcr.io/olljanat-ai/netflow-visualizer:latest}", "${NETFLOWVIZ_IMAGE:-%s}" % img)
+          src = src.replace("${LOHKAUS_IMAGE:-ghcr.io/lohkaus/lohkaus:latest}", "${LOHKAUS_IMAGE:-%s}" % img)
           src = src.replace("docker compose up -d --build", "docker compose up -d")
           open("dist/docker-compose.yml", "w").write(src)
           ov = open("deploy/compose/sqlite.override.yml").read().replace("up -d --build app", "up -d app")
           open("dist/docker-compose.sqlite.yml", "w").write(ov.replace("deploy/compose/sqlite.override.yml", "docker-compose.sqlite.yml"))
-          st = open("deploy/swarm/stack.yml").read().replace("${NETFLOWVIZ_IMAGE:-ghcr.io/olljanat-ai/netflow-visualizer:latest}", "${NETFLOWVIZ_IMAGE:-%s}" % img)
+          st = open("deploy/swarm/stack.yml").read().replace("${LOHKAUS_IMAGE:-ghcr.io/lohkaus/lohkaus:latest}", "${LOHKAUS_IMAGE:-%s}" % img)
           open("dist/swarm-stack.yml", "w").write(st)
           PY
           grep -q "$PINNED" dist/docker-compose.yml
           ! grep -q "build: \." dist/docker-compose.yml
           cp deploy/compose/.env.example dist/env.example
           (cd exporters && ./build_pyz.sh) && cp exporters/dist/syslog-exporter.pyz dist/
-          sed -i "s/ModuleVersion        = '[^']*'/ModuleVersion        = '${VERSION%%-*}'/" powershell/NetflowViz/NetflowViz.psd1
-          (cd powershell && zip -qr "../dist/NetflowViz-${VERSION}.zip" NetflowViz)
+          sed -i "s/ModuleVersion        = '[^']*'/ModuleVersion        = '${VERSION%%-*}'/" powershell/Lohkaus/Lohkaus.psd1
+          (cd powershell && zip -qr "../dist/Lohkaus-${VERSION}.zip" Lohkaus)
           (cd dist && sha256sum * > SHA256SUMS)
           cat > release-notes.md <<EOF2
-          ## Netflow Visualizer ${VERSION}
+          ## Lohkaus ${VERSION}
 
           **Container image:** \`${PINNED}\` (also \`latest\`), linux/amd64 and linux/arm64.
 
@@ -111,18 +111,18 @@ jobs:
           curl -LO https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/docker-compose.yml
           curl -L -o .env https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/env.example   # set MSSQL_SA_PASSWORD
           docker compose up -d
-          docker compose exec app netflowviz sample   # optional demo data
+          docker compose exec app lohkaus sample   # optional demo data
           \`\`\`
           SQLite only: also download \`docker-compose.sqlite.yml\` and run \`docker compose -f docker-compose.yml -f docker-compose.sqlite.yml up -d app\`.
 
           ### Docker Swarm (external SQL Server)
-          Download \`swarm-stack.yml\`, create the \`netflowviz_db_url\` and \`netflowviz_session_secret\` secrets (see the comments in the file), then \`docker stack deploy -c swarm-stack.yml netflowviz\`.
+          Download \`swarm-stack.yml\`, create the \`lohkaus_db_url\` and \`lohkaus_session_secret\` secrets (see the comments in the file), then \`docker stack deploy -c swarm-stack.yml lohkaus\`.
 
           ### Syslog exporter
           \`syslog-exporter.pyz\`: a single-file zipapp, Python 3.9+, standard library only. Run \`python3 syslog-exporter.pyz --help\`.
 
           ### PowerShell module
-          \`NetflowViz-${VERSION}.zip\`: import and export data from Windows PowerShell 5.1 or PowerShell 7+. Unzip into a folder in \`\$env:PSModulePath\`, then \`Import-Module NetflowViz\`.
+          \`Lohkaus-${VERSION}.zip\`: import and export data from Windows PowerShell 5.1 or PowerShell 7+. Unzip into a folder in \`\$env:PSModulePath\`, then \`Import-Module Lohkaus\`.
           EOF2
       - name: Publish GitHub release
         env:

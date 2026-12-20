@@ -6,12 +6,12 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from netflowviz import db as dbmod
-from netflowviz.analysis import egress_rules
-from netflowviz.analysis.egress import Allowlist, RangeMatcher
-from netflowviz.main import create_app
-from netflowviz.models import FqdnFlow, Flow
-from netflowviz.services.fqdn import clean_fqdn, clean_pattern, host_from_url, pattern_matches
+from lohkaus import db as dbmod
+from lohkaus.analysis import egress_rules
+from lohkaus.analysis.egress import Allowlist, RangeMatcher
+from lohkaus.main import create_app
+from lohkaus.models import FqdnFlow, Flow
+from lohkaus.services.fqdn import clean_fqdn, clean_pattern, host_from_url, pattern_matches
 
 T = "2026-12-10T10:00:00Z"
 
@@ -225,8 +225,8 @@ def test_fqdn_only_record_validation(client):
 
 
 def test_sample_data_has_egress(session):
-    from netflowviz.analysis.egress import analyze
-    from netflowviz.sample import load_sample
+    from lohkaus.analysis.egress import analyze
+    from lohkaus.sample import load_sample
 
     out = load_sample(session, count=500)
     assert out["egress"]["failed"] == 0
@@ -240,13 +240,13 @@ def test_sample_data_has_egress(session):
 
 # --------------------------------------------------------------------------- roles + feature flag
 def test_ranges_need_admin_rules_need_analyst(client, monkeypatch):
-    monkeypatch.setenv("NETFLOWVIZ_API_KEY", "secret")  # anonymous = viewer
+    monkeypatch.setenv("LOHKAUS_API_KEY", "secret")  # anonymous = viewer
     assert client.get("/api/v1/egress/ranges").status_code == 200
     assert client.post("/api/v1/egress/rules", json={"pattern": "a.example.com"}).status_code == 401
     assert client.post("/api/v1/egress/ranges", json={"name": "x", "cidr": "1.2.3.0/24"},
                        headers={"X-API-Key": "secret"}).status_code == 201
 
-    from netflowviz.auth import required_role
+    from lohkaus.auth import required_role
     assert required_role("POST", "/api/v1/egress/ranges") == "admin"
     assert required_role("PATCH", "/api/v1/egress/ranges/1") == "admin"
     assert required_role("POST", "/api/v1/egress/rules") == "analyst"
@@ -255,8 +255,8 @@ def test_ranges_need_admin_rules_need_analyst(client, monkeypatch):
 
 
 def test_feature_flag_off_hides_api(tmp_path, monkeypatch):
-    monkeypatch.delenv("NETFLOWVIZ_API_KEY", raising=False)
-    monkeypatch.setenv("NETFLOWVIZ_EGRESS_ENABLED", "0")
+    monkeypatch.delenv("LOHKAUS_API_KEY", raising=False)
+    monkeypatch.setenv("LOHKAUS_EGRESS_ENABLED", "0")
     app = create_app(f"sqlite:///{tmp_path / 'off.db'}")
     try:
         with TestClient(app) as c:
@@ -272,7 +272,7 @@ def test_feature_flag_on_by_default(client):
 
 # --------------------------------------------------------------------------- categories
 def test_categorizer_builtin_custom_and_specificity():
-    from netflowviz.analysis.egress_categories import Categorizer, clean_category_pattern, clean_name, expand
+    from lohkaus.analysis.egress_categories import Categorizer, clean_category_pattern, clean_name, expand
 
     c = Categorizer([{"name": "partners", "pattern": "github.com"}, {"name": "vpn", "pattern": "145.40.0.0/16"},
                      {"name": "sub-only", "pattern": "*.corp.example"}])

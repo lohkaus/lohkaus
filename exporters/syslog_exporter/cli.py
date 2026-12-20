@@ -77,11 +77,11 @@ def _common(p: argparse.ArgumentParser) -> None:
     g.add_argument("--output", "-o", metavar="PATH",
                    help="write .csv/.ndjson/.json ('-' = stdout, strftime codes allowed). Default: NDJSON to stdout")
     g.add_argument("--output-format", choices=["csv", "ndjson", "json"], help="override the format from extension")
-    g.add_argument("--api-url", metavar="URL", help="push to the Netflow Visualizer API, e.g. http://host:8000")
+    g.add_argument("--api-url", metavar="URL", help="push to the Lohkaus API, e.g. http://host:8000")
     g.add_argument("--source", default=None, help="source name for the import (default: syslog-<hostname>)")
     g.add_argument("--source-kind", default=None, help="source kind (default: forced format or 'syslog')")
-    g.add_argument("--api-key", default=os.environ.get("NETFLOWVIZ_API_KEY"),
-                   help="X-API-Key header (default: $NETFLOWVIZ_API_KEY)")
+    g.add_argument("--api-key", default=os.environ.get("LOHKAUS_API_KEY"),
+                   help="X-API-Key header (default: $LOHKAUS_API_KEY)")
     g.add_argument("--batch-size", type=int, default=5000)
     g.add_argument("--retries", type=int, default=5)
     g.add_argument("--backoff", type=float, default=1.0, help="first retry delay in seconds (doubles)")
@@ -95,7 +95,7 @@ def _common(p: argparse.ArgumentParser) -> None:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="syslog-exporter",
-                                 description="Export firewall traffic logs from syslog to Netflow Visualizer.")
+                                 description="Export firewall traffic logs from syslog to Lohkaus.")
     ap.add_argument("--version", action="version", version="%(prog)s " + __version__)
     sub = ap.add_subparsers(dest="command")
 

@@ -8,8 +8,8 @@ import json
 
 import pytest
 
-from netflowviz.analysis import firewall
-from netflowviz.analysis.firewall import build_rules, render
+from lohkaus.analysis import firewall
+from lohkaus.analysis.firewall import build_rules, render
 
 CIDRS = {"dmz-web": "10.0.0.0/26", "app-api": "10.0.1.0/27", "db-sql": "10.0.2.0/28", "v6-net": "fd00::/64"}
 
@@ -81,7 +81,7 @@ def test_iptables(rules):
 
 def test_nftables(rules):
     out = render(rules, "nftables")
-    assert "table inet netflowviz" in out and "policy drop" in out
+    assert "table inet lohkaus" in out and "policy drop" in out
     assert "set dmz_web" in out and "elements = { 10.0.0.0/26 }" in out
     assert "tcp dport 5432-5434 accept" in out
     assert "ip6 saddr @v6_net" in out

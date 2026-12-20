@@ -1,30 +1,30 @@
-# NetflowViz PowerShell module
+# Lohkaus PowerShell module
 
-Import and export Netflow Visualizer data from PowerShell: flows, the server inventory, firewall rulesets, and the generated firewall rules, migration plans and rule analysis findings. It talks to the [REST API](../docs/API.md) and needs nothing besides PowerShell. It works on Windows PowerShell 5.1 and PowerShell 7+ (Windows, Linux, macOS).
+Import and export Lohkaus data from PowerShell: flows, the server inventory, firewall rulesets, and the generated firewall rules, migration plans and rule analysis findings. It talks to the [REST API](../docs/API.md) and needs nothing besides PowerShell. It works on Windows PowerShell 5.1 and PowerShell 7+ (Windows, Linux, macOS).
 
 ## Install
 
-Copy the `NetflowViz` folder to a folder in `$env:PSModulePath`, or import it from where it is:
+Copy the `Lohkaus` folder to a folder in `$env:PSModulePath`, or import it from where it is:
 
 ```powershell
-Import-Module .\powershell\NetflowViz
-Get-Command -Module NetflowViz
+Import-Module .\powershell\Lohkaus
+Get-Command -Module Lohkaus
 Get-Help Import-NfvFlow -Full
 ```
 
-Each release also has `NetflowViz-<version>.zip` with the module folder.
+Each release also has `Lohkaus-<version>.zip` with the module folder.
 
 ## Connect
 
 ```powershell
-Connect-NetflowViz -Uri http://netflowviz:8000                                  # auth off
-Connect-NetflowViz -Uri https://netflowviz.example.com -ApiKey (Read-Host -AsSecureString 'API token')
-Connect-NetflowViz -Uri https://netflowviz.example.com -BearerToken $accessToken  # OIDC access token
+Connect-Lohkaus -Uri http://lohkaus:8000                                  # auth off
+Connect-Lohkaus -Uri https://lohkaus.example.com -ApiKey (Read-Host -AsSecureString 'API token')
+Connect-Lohkaus -Uri https://lohkaus.example.com -BearerToken $accessToken  # OIDC access token
 ```
 
-`-ApiKey` takes an API token (`nfv_...`, see [API tokens](../docs/API.md#api-tokens-admin)) or the server's `NETFLOWVIZ_API_KEY`, as a string or a SecureString. Imports need the analyst role. `-SkipCertificateCheck` accepts self-signed certificates on PowerShell 7.
+`-ApiKey` takes an API token (`nfv_...`, see [API tokens](../docs/API.md#api-tokens-admin)) or the server's `LOHKAUS_API_KEY`, as a string or a SecureString. Imports need the analyst role. `-SkipCertificateCheck` accepts self-signed certificates on PowerShell 7.
 
-For scheduled tasks, skip `Connect-NetflowViz` and set `NETFLOWVIZ_URL` plus `NETFLOWVIZ_API_KEY` (or `NETFLOWVIZ_BEARER_TOKEN`) in the environment. A token with a `source_scope` can only import flows into that source.
+For scheduled tasks, skip `Connect-Lohkaus` and set `LOHKAUS_URL` plus `LOHKAUS_API_KEY` (or `LOHKAUS_BEARER_TOKEN`) in the environment. A token with a `source_scope` can only import flows into that source.
 
 ## Commands
 
@@ -51,7 +51,7 @@ For scheduled tasks, skip `Connect-NetflowViz` and set `NETFLOWVIZ_URL` plus `NE
 | `Import-NfvDnsLog` | Uploads DNS evidence (IP -> name) so IP-only egress flows get names |
 | `Export-NfvEgressRule` | The egress allowlist as azure, paloalto, fortigate, squid, csv or json, to `-Path` or as objects / text |
 | `Invoke-NfvApi` | Any other API call, with the current connection |
-| `Connect-NetflowViz`, `Get-NfvConnection`, `Disconnect-NetflowViz` | Connection handling |
+| `Connect-Lohkaus`, `Get-NfvConnection`, `Disconnect-Lohkaus` | Connection handling |
 
 Exports to a file refuse to overwrite an existing file unless you pass `-Force`, and return the file. Errors from the API are thrown with the HTTP status and the server's message, for example `HTTP 403 - this API token may only import flows into source 'fw-dc1'`.
 
@@ -87,10 +87,10 @@ Get-VM | ForEach-Object {
 Copy data between two servers, or back it up:
 
 ```powershell
-Connect-NetflowViz http://old:8000
+Connect-Lohkaus http://old:8000
 Export-NfvFlow -Path .\flows.ndjson
 Export-NfvServer -Path .\servers.csv
-Connect-NetflowViz http://new:8000 -ApiKey $key
+Connect-Lohkaus http://new:8000 -ApiKey $key
 Import-NfvServer .\servers.csv
 Import-NfvFlow .\flows.ndjson
 ```
@@ -129,7 +129,7 @@ Invoke-NfvApi -Method POST "recommendations/$($rec.id)/migration-plan" -Body @{}
 Export-NfvMigrationPlan $rec.id -Path .\migration.md
 ```
 
-Internet egress (needs `NETFLOWVIZ_EGRESS_ENABLED`, on by default):
+Internet egress (needs `LOHKAUS_EGRESS_ENABLED`, on by default):
 
 ```powershell
 Add-NfvEgressRange -Name corp-public -Cidr 85.10.20.0/24                       # our own public range: not egress

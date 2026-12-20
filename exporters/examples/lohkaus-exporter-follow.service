@@ -1,0 +1,23 @@
+# /etc/systemd/system/lohkaus-exporter-follow.service
+# Alternative to the timer: a long-running follower (tail -F) that flushes every 60 s.
+[Unit]
+Description=Lohkaus syslog exporter (follow mode)
+After=network-online.target rsyslog.service
+Wants=network-online.target
+
+[Service]
+User=lohkaus
+Group=adm
+EnvironmentFile=-/etc/lohkaus/exporter.env
+StateDirectory=lohkaus
+ExecStart=/usr/bin/python3 /opt/lohkaus/syslog-exporter.pyz '/var/log/firewalls/*.log' \
+    --follow --flush-interval 60 --state /var/lib/lohkaus/follow.state \
+    --source fw-dc1 --api-url http://lohkaus.example.internal:8000 --assume-tz local
+Restart=on-failure
+RestartSec=10
+# SIGTERM -> final flush + state save
+KillSignal=SIGTERM
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

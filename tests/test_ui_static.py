@@ -5,7 +5,7 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
-STATIC = Path(__file__).resolve().parents[1] / "netflowviz" / "static"
+STATIC = Path(__file__).resolve().parents[1] / "lohkaus" / "static"
 
 
 class _Assets(HTMLParser):

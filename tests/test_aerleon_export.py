@@ -7,8 +7,8 @@ import zipfile
 
 import pytest
 
-from netflowviz.analysis import aerleon_export as ae
-from netflowviz.analysis.firewall import build_rules
+from lohkaus.analysis import aerleon_export as ae
+from lohkaus.analysis.firewall import build_rules
 
 yaml = pytest.importorskip("yaml")
 
@@ -91,11 +91,11 @@ def test_aclgen_generates_every_target(rules, target):
     api = pytest.importorskip("aerleon.api")
     from aerleon.lib import naming
 
-    d = ae.build_policy(rules, "netflowviz", [target])
+    d = ae.build_policy(rules, "lohkaus", [target])
     defs = naming.Naming()
     defs.ParseDefinitionsObject(yaml.safe_load(ae.to_yaml(d["networks"])), "networks")
     defs.ParseDefinitionsObject(yaml.safe_load(ae.to_yaml(d["services"])), "services")
     policy = yaml.safe_load(ae.to_yaml(d["policy"]))
-    policy["filename"] = "netflowviz"
+    policy["filename"] = "lohkaus"
     out = api.Generate([policy], defs)
     assert out and all(text.strip() for text in out.values())

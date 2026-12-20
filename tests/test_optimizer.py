@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from netflowviz.analysis.optimizer import AllocationError, Problem, allocate_cidrs, recommend
+from lohkaus.analysis.optimizer import AllocationError, Problem, allocate_cidrs, recommend
 
 
 def app(name, zone=None, n=2, subnet=None):

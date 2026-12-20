@@ -1,4 +1,4 @@
-"""PowerShell module (powershell/NetflowViz) against a live server. Skipped when pwsh is not installed."""
+"""PowerShell module (powershell/Lohkaus) against a live server. Skipped when pwsh is not installed."""
 from __future__ import annotations
 
 import os
@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 PWSH = shutil.which("pwsh")
-MODULE = Path(__file__).resolve().parents[1] / "powershell" / "NetflowViz"
+MODULE = Path(__file__).resolve().parents[1] / "powershell" / "Lohkaus"
 
 pytestmark = pytest.mark.skipif(PWSH is None, reason="pwsh (PowerShell 7) not installed")
 
@@ -65,8 +65,8 @@ db01,10.0.2.1,db,prod,data,db
 
 def test_module_manifest_is_valid(tmp_path):
     out = run_ps(
-        f"$m = Test-ModuleManifest '{MODULE / 'NetflowViz.psd1'}'\n"
-        "$exported = (Get-Module NetflowViz).ExportedFunctions.Keys | Sort-Object\n"
+        f"$m = Test-ModuleManifest '{MODULE / 'Lohkaus.psd1'}'\n"
+        "$exported = (Get-Module Lohkaus).ExportedFunctions.Keys | Sort-Object\n"
         "$declared = $m.ExportedFunctions.Keys | Sort-Object\n"
         "if (Compare-Object $exported $declared) { throw \"manifest/module mismatch: $exported / $declared\" }\n"
         "'ok'\n",
@@ -80,7 +80,7 @@ def test_import_and_export_round_trip(server_url, tmp_path, client):
     (tmp_path / "servers.csv").write_text(SERVERS_CSV)
     run_ps(
         f"""
-$null = Connect-NetflowViz '{server_url}'
+$null = Connect-Lohkaus '{server_url}'
 function Assert($cond, $msg) {{ if (-not $cond) {{ throw "assert failed: $msg" }} }}
 
 $r = Import-NfvFlow -Path flows.csv -Source fw-a -SourceKind paloalto
@@ -142,7 +142,7 @@ def test_ruleset_and_generated_exports(server_url, tmp_path):
     (tmp_path / "flows.csv").write_text(FLOWS_CSV)
     run_ps(
         f"""
-$null = Connect-NetflowViz '{server_url}'
+$null = Connect-Lohkaus '{server_url}'
 function Assert($cond, $msg) {{ if (-not $cond) {{ throw "assert failed: $msg" }} }}
 $null = Import-NfvFlow flows.csv -Source fw-a
 
@@ -172,15 +172,15 @@ Assert (@(Export-NfvFirewallRule -PlanId $plan.id).Count -gt 0) 'plan rules'
 
 def test_api_key_and_environment_connection(server_url, tmp_path, monkeypatch):
     (tmp_path / "flows.csv").write_text(FLOWS_CSV)
-    monkeypatch.setenv("NETFLOWVIZ_API_KEY", "s3cret")
+    monkeypatch.setenv("LOHKAUS_API_KEY", "s3cret")
     out = run_ps(
         f"""
 function Assert($cond, $msg) {{ if (-not $cond) {{ throw "assert failed: $msg" }} }}
-$env:NETFLOWVIZ_URL = '{server_url}'
-$env:NETFLOWVIZ_API_KEY = 's3cret'
+$env:LOHKAUS_URL = '{server_url}'
+$env:LOHKAUS_API_KEY = 's3cret'
 Assert ((Import-NfvFlow flows.csv -Source env).Imported -eq 3) 'env connection'
-$env:NETFLOWVIZ_API_KEY = 'wrong'
-Disconnect-NetflowViz
+$env:LOHKAUS_API_KEY = 'wrong'
+Disconnect-Lohkaus
 $msg = ''
 try {{ Import-NfvFlow flows.csv -Source env }} catch {{ $msg = "$_" }}
 Assert ($msg -match 'HTTP 401') "401 expected: $msg"
@@ -203,7 +203,7 @@ def test_egress_cmdlets(server_url, tmp_path, client):
     assert r.status_code == 200
     (tmp_path / "dns.txt").write_text("sftp.partner.example 145.40.12.10\n")
     out = run_ps(
-        f"Connect-NetflowViz -Uri '{server_url}' | Out-Null\n"
+        f"Connect-Lohkaus -Uri '{server_url}' | Out-Null\n"
         "Add-NfvEgressRange -Name partner -Cidr 145.40.12.0/24 -Kind managed | Out-Null\n"
         "'ranges=' + (Get-NfvEgressRange).Count\n"
         "'dns=' + (Import-NfvDnsLog .\\dns.txt).pairs\n"
@@ -238,7 +238,7 @@ def test_load_balancer_cmdlets(server_url, tmp_path):
     fixture = Path(__file__).parent / "fixtures" / "loadbalancers" / "f5_bigip.conf"
     run_ps(
         f"""
-$null = Connect-NetflowViz '{server_url}'
+$null = Connect-Lohkaus '{server_url}'
 function Assert($cond, $msg) {{ if (-not $cond) {{ throw "assert failed: $msg" }} }}
 $lb = Import-NfvLoadBalancer -Path '{fixture}' -Apply
 Assert ($lb.vendor -eq 'f5' -and $lb.name -eq 'f5_bigip' -and $lb.virtual_server_count -eq 3) 'lb import'
@@ -259,7 +259,7 @@ def test_exposure_cmdlets(server_url, tmp_path):
     fix = Path(__file__).parent / "fixtures"
     run_ps(
         f"""
-$null = Connect-NetflowViz '{server_url}'
+$null = Connect-Lohkaus '{server_url}'
 function Assert($cond, $msg) {{ if (-not $cond) {{ throw "assert failed: $msg" }} }}
 $null = Import-NfvLoadBalancer -Path '{fix / "loadbalancers" / "netscaler_ns.conf"}'
 $i = @(Get-ChildItem '{fix / "exposure"}' -Include *.json, *.ndjson -Recurse | Import-NfvExposure)

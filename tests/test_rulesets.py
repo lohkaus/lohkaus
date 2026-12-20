@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from netflowviz.analysis.rule_analysis import analyze, broad_reasons, find_shadowed, findings_rows
-from netflowviz.analysis.rulesets import RulesetError, detect_vendor, parse_ruleset
-from netflowviz.analysis.rulesets.model import Rule, Service
-from netflowviz.sample import load_sample
+from lohkaus.analysis.rule_analysis import analyze, broad_reasons, find_shadowed, findings_rows
+from lohkaus.analysis.rulesets import RulesetError, detect_vendor, parse_ruleset
+from lohkaus.analysis.rulesets.model import Rule, Service
+from lohkaus.sample import load_sample
 
 FIX = Path(__file__).parent / "fixtures" / "rulesets"
 API = "/api/v1/rulesets"
@@ -304,7 +304,7 @@ def test_negation_and_unresolved():
 # --------------------------------------------------------------------------- engine on the sample environment
 @pytest.fixture()
 def sample_flows(session):
-    from netflowviz.analysis.rule_analysis import load_flows
+    from lohkaus.analysis.rule_analysis import load_flows
 
     load_sample(session, count=3000, seed=42)
     return load_flows(session)
@@ -581,7 +581,7 @@ def test_api_multipart_form_fields(client):
 
 
 def test_api_size_limit(client, monkeypatch):
-    from netflowviz.api import rule_analysis as mod
+    from lohkaus.api import rule_analysis as mod
 
     monkeypatch.setattr(mod, "MAX_RULESET_BYTES", 1000)
     r = client.post(f"{API}/import", content=b"#" * 2000 + b"\n" + fixture("iptables.rules").encode())

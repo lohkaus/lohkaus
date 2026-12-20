@@ -8,11 +8,11 @@ import json
 import pytest
 from sqlalchemy import create_engine, inspect, text
 
-from netflowviz import db as dbmod
-from netflowviz.analysis.optimizer import Problem, recommend
-from netflowviz.api.policies import validate_policy
-from netflowviz.models import Endpoint
-from netflowviz.services.graph import border_flags
+from lohkaus import db as dbmod
+from lohkaus.analysis.optimizer import Problem, recommend
+from lohkaus.api.policies import validate_policy
+from lohkaus.models import Endpoint
+from lohkaus.services.graph import border_flags
 
 API = "/api/v1"
 
@@ -116,7 +116,7 @@ def test_export_round_trip(client):
 
 
 def test_cli_import_servers(tmp_path, capsys):
-    from netflowviz.cli import main
+    from lohkaus.cli import main
 
     f = tmp_path / "servers.csv"
     f.write_text("hostname,ip,env\nh1,10.5.0.1,prod\n")

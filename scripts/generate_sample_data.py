@@ -4,7 +4,7 @@
 Examples:
     python scripts/generate_sample_data.py --count 5000 --format csv -o sample.csv
     python scripts/generate_sample_data.py --count 100000 --format ndjson -o big.ndjson --no-apps
-    python scripts/generate_sample_data.py --load --db sqlite:///./netflowviz.db
+    python scripts/generate_sample_data.py --load --db sqlite:///./lohkaus.db
     python scripts/generate_sample_data.py --servers servers.csv     # sample server list (CMDB export)
 """
 
@@ -17,9 +17,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from netflowviz.sample import SERVER_FIELDS, generate_records, generate_server_list, load_sample  # noqa: E402
-from netflowviz.services.formats import serialise_records  # noqa: E402
-from netflowviz.schemas import CANONICAL_FIELDS  # noqa: E402
+from lohkaus.sample import SERVER_FIELDS, generate_records, generate_server_list, load_sample  # noqa: E402
+from lohkaus.services.formats import serialise_records  # noqa: E402
+from lohkaus.schemas import CANONICAL_FIELDS  # noqa: E402
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -39,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
 
     if args.servers:
-        from netflowviz.services.formats import detect_format
+        from lohkaus.services.formats import detect_format
 
         fmt = detect_format(args.servers) if args.servers.lower().endswith((".json", ".ndjson", ".jsonl")) else "csv"
         rows = generate_server_list(seed=args.seed)
@@ -50,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.load:
-        from netflowviz import db
+        from lohkaus import db
 
         db.init_engine(args.db)
         with db.SessionLocal() as session:

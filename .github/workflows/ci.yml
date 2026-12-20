@@ -24,13 +24,13 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_PASSWORD: netflowviz
-          POSTGRES_DB: netflowviz
+          POSTGRES_PASSWORD: lohkaus
+          POSTGRES_DB: lohkaus
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      NETFLOWVIZ_TEST_DATABASE_URL: ${{ matrix.db == 'postgres' && 'postgresql+psycopg://postgres:netflowviz@localhost:5432/netflowviz' || '' }}
+      LOHKAUS_TEST_DATABASE_URL: ${{ matrix.db == 'postgres' && 'postgresql+psycopg://postgres:lohkaus@localhost:5432/lohkaus' || '' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -76,16 +76,16 @@ jobs:
           context: .
           push: false
           load: true
-          tags: netflowviz:ci
+          tags: lohkaus:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Smoke test the image (SQLite + sample data)
         run: |
-          docker run -d --name nfv -p 8000:8000 netflowviz:ci
+          docker run -d --name nfv -p 8000:8000 lohkaus:ci
           for i in $(seq 1 30); do curl -fsS http://localhost:8000/api/v1/health && break; sleep 2; done
-          docker exec nfv netflowviz sample --db sqlite:////data/netflowviz.db
+          docker exec nfv lohkaus sample --db sqlite:////data/lohkaus.db
           curl -fsS http://localhost:8000/api/v1/stats
-          curl -fsS http://localhost:8000/ | grep -q "Netflow Visualizer"
+          curl -fsS http://localhost:8000/ | grep -q "Lohkaus"
           docker exec nfv python -c "import pyodbc; print([d for d in pyodbc.drivers()])" | grep -q "ODBC Driver 18"
       - name: Validate compose and stack files
         run: |

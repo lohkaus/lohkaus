@@ -1,6 +1,6 @@
-# Netflow Visualizer
+# Lohkaus
 
-Netflow Visualizer shows the network flows between applications in an existing environment. It then recommends a subnet structure that keeps as much traffic as possible inside subnets while still meeting your segmentation requirements, and generates the firewall rules that design needs. Claude can review and refine the recommendation.
+Lohkaus shows the network flows between applications in an existing environment. It then recommends a subnet structure that keeps as much traffic as possible inside subnets while still meeting your segmentation requirements, and generates the firewall rules that design needs. Claude can review and refine the recommendation.
 
 ![Flow map with zone and environment border crossings highlighted](docs/screenshots/flow-map.png)
 
@@ -12,7 +12,7 @@ Netflow Visualizer shows the network flows between applications in an existing e
  cloud flow logs / CSV / any other source ────────────────────────────┤ canonical flow records
  server list (name, IP, type, environment, zone) ─────────────────────┤ (JSON / NDJSON / CSV)
                                                                       ▼
-                                      ┌──────────────── netflowviz (FastAPI) ────────────────┐
+                                      ┌──────────────── lohkaus (FastAPI) ────────────────┐
                                       │ flow DB (SQLite / PostgreSQL)  ◄── REST API /api/v1   │
                                       │ graph builder ─► subnet optimizer ─► Claude review    │
                                       │                     │                                 │
@@ -34,10 +34,10 @@ Netflow Visualizer shows the network flows between applications in an existing e
 * **Internet exposure** ([API](docs/API.md#internet-exposure), UI "Internet exposure"). Import what the internet sees on your public addresses: open ports, host names, CPEs and known CVEs from **Shodan InternetDB**; a **scan** of HTTP / HTTPS ports without a host name (no `Host` header and no SNI, or `Host: <ip>`) from the bundled `scripts/exposure_scan.py`, `httpx -json` or `nmap -oX`; and the **public DNS names** DNSDumpster knows (API JSON, CSV or a name list). The server can also fetch InternetDB and DNSDumpster itself when you turn that on. Every public `ip:port` is mapped to the load balancer rule that serves it automatically: through NAT entries, VIPs that are public themselves, or NAT inferred from public names that host rules of a VIP answer for. You see which services hand out content to requests without a known host name and which default pool answers them, open ports no load balancer rule covers (SSH, RDP and databases flagged), disabled virtual servers whose port still answers, certificate names that are not in public DNS, public names that fall through to a default pool, and which names in load balancer rules are publicly known. Findings and services export as CSV.
 
   ![Internet exposure view](docs/screenshots/internet-exposure.png)
-* **Internet egress by FQDN** ([API](docs/API.md#internet-egress-fqdn), UI "Internet egress", can be turned off with `NETFLOWVIZ_EGRESS_ENABLED=0`). Admins define the organisation's own address space (`internal` ranges; private addresses always count as internal) and `managed` ranges (partner, cloud or own public networks that should get the same treatment). Every connection leaving them is shown by destination **name**: from TLS SNI / HTTP Host / proxy / URL fields in the logs (`dst_fqdn`, `url`, also FQDN-only records without an IP), or from DNS evidence for flows that only have an IP. CDN addresses shared by many names are listed, never guessed. Every destination gets a **category** (a built-in list of well-known services such as Microsoft 365, OS updates, package registries, file sharing or paste sites, plus your own entries, which win) that you can filter on and use in allowlist rules (`category:file-sharing`). Each application's destinations are checked against an allowlist (`host`, `*.domain`, IP / CIDR, ports, scope, allow or deny) with new, unnamed, non-web-port and firewall-blocked destinations flagged; one click approves a destination. The allowlist exports as Azure Firewall application / network rules, Palo Alto URL categories and FQDN objects, FortiGate FQDN addresses or a Squid allowlist.
+* **Internet egress by FQDN** ([API](docs/API.md#internet-egress-fqdn), UI "Internet egress", can be turned off with `LOHKAUS_EGRESS_ENABLED=0`). Admins define the organisation's own address space (`internal` ranges; private addresses always count as internal) and `managed` ranges (partner, cloud or own public networks that should get the same treatment). Every connection leaving them is shown by destination **name**: from TLS SNI / HTTP Host / proxy / URL fields in the logs (`dst_fqdn`, `url`, also FQDN-only records without an IP), or from DNS evidence for flows that only have an IP. CDN addresses shared by many names are listed, never guessed. Every destination gets a **category** (a built-in list of well-known services such as Microsoft 365, OS updates, package registries, file sharing or paste sites, plus your own entries, which win) that you can filter on and use in allowlist rules (`category:file-sharing`). Each application's destinations are checked against an allowlist (`host`, `*.domain`, IP / CIDR, ports, scope, allow or deny) with new, unnamed, non-web-port and firewall-blocked destinations flagged; one click approves a destination. The allowlist exports as Azure Firewall application / network rules, Palo Alto URL categories and FQDN objects, FortiGate FQDN addresses or a Squid allowlist.
 
   ![Internet egress view](docs/screenshots/egress.png)
-* **Akvorado as a flow source** ([docs](docs/INTEGRATIONS.md#akvorado-as-a-flow-source)). If you run [Akvorado](https://github.com/akvorado/akvorado) for NetFlow / IPFIX / sFlow, point `NETFLOWVIZ_AKVORADO_CLICKHOUSE_URL` at its ClickHouse and import from the UI, the API or `netflowviz import-akvorado` (cron friendly, incremental). Replies are folded into their requests and volumes scaled by the sampling rate. Sampled data can miss rare flows, so keep firewall logs as a source before generating rules. Our applications, zones and environments are also served as an Akvorado `network-sources` feed.
+* **Akvorado as a flow source** ([docs](docs/INTEGRATIONS.md#akvorado-as-a-flow-source)). If you run [Akvorado](https://github.com/akvorado/akvorado) for NetFlow / IPFIX / sFlow, point `LOHKAUS_AKVORADO_CLICKHOUSE_URL` at its ClickHouse and import from the UI, the API or `lohkaus import-akvorado` (cron friendly, incremental). Replies are folded into their requests and volumes scaled by the sampling rate. Sampled data can miss rare flows, so keep firewall logs as a source before generating rules. Our applications, zones and environments are also served as an Akvorado `network-sources` feed.
 * **PowerShell module** ([powershell/](powershell/README.md), also manages the internet egress ranges, allowlist and categories, and imports internet exposure data) for Windows PowerShell 5.1 and PowerShell 7+: import flows and server lists from files or from any objects in the pipeline, import firewall rulesets and load balancer configs, and export flows, the inventory, firewall rules, migration plans and rule analysis findings to files or as objects.
 * **Syslog exporters** ([exporters/](exporters/README.md)) are standard-library Python only. They parse Palo Alto, FortiGate, Cisco ASA/FTD, Check Point, Juniper SRX, VMware NSX distributed firewall (`dfwpktlogs`), Azure Firewall diagnostic logs, Squid proxy access logs, pfSense/OPNsense, iptables/nftables (also Cumulus Linux ACL `LOG` lines), CEF/LEEF and generic key=value logs. Destination host names (SNI / HTTP Host, FortiGate `hostname`, PAN-OS URL logs, Azure Firewall application rules, Squid, CEF `dhost` / `request`, key=value `sni` / `http_host` / `url`) are passed on as `dst_fqdn` for the egress view. Output is canonical files, or batches pushed to the API, with resume state for cron runs or a follow mode.
 
@@ -45,16 +45,16 @@ Netflow Visualizer shows the network flows between applications in an existing e
 
 ```sh
 pip install -e ".[ai]"            # Python 3.10+; [ai]=Claude, [openai]=OpenAI-compatible, [ai-all]=both, none=no AI
-netflowviz sample                 # load a synthetic demo environment (optional)
-netflowviz serve --port 8000      # UI at http://localhost:8000, API docs at /docs
+lohkaus sample                 # load a synthetic demo environment (optional)
+lohkaus serve --port 8000      # UI at http://localhost:8000, API docs at /docs
 ```
 
 Import your own data:
 
 ```sh
-netflowviz import flows.csv --source fw-dc1 --kind paloalto
-netflowviz import-akvorado --clickhouse-url http://clickhouse:8123   # flows from Akvorado
-netflowviz import-servers servers.csv          # name, ip, server_type, environment, zone, application
+lohkaus import flows.csv --source fw-dc1 --kind paloalto
+lohkaus import-akvorado --clickhouse-url http://clickhouse:8123   # flows from Akvorado
+lohkaus import-servers servers.csv          # name, ip, server_type, environment, zone, application
 # or over HTTP
 curl -F file=@flows.csv "http://localhost:8000/api/v1/flows/import/file?source=fw-dc1"
 curl -F file=@servers.csv http://localhost:8000/api/v1/servers/import
@@ -63,8 +63,8 @@ curl -F file=@servers.csv http://localhost:8000/api/v1/servers/import
 Or from PowerShell (Windows PowerShell 5.1 or PowerShell 7+, see [powershell/README.md](powershell/README.md)):
 
 ```powershell
-Import-Module ./powershell/NetflowViz
-Connect-NetflowViz http://localhost:8000
+Import-Module ./powershell/Lohkaus
+Connect-Lohkaus http://localhost:8000
 Import-NfvFlow -Path flows.csv -Source fw-dc1 -SourceKind paloalto
 Import-NfvServer -Path servers.csv
 Export-NfvFlow -Path backup.ndjson
@@ -74,39 +74,39 @@ Export from syslog servers (see [exporters/README.md](exporters/README.md)):
 
 ```sh
 cd exporters
-python3 -m syslog_exporter '/var/log/firewalls/*.log' --state /var/lib/netflowviz/exporter.state \
-    --api-url http://netflowviz:8000 --source fw-dc1
+python3 -m syslog_exporter '/var/log/firewalls/*.log' --state /var/lib/lohkaus/exporter.state \
+    --api-url http://lohkaus:8000 --source fw-dc1
 ```
 
 ## Configuration
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `NETFLOWVIZ_DATABASE_URL` | `sqlite:///./netflowviz.db` | SQLAlchemy URL: SQLite, PostgreSQL (`postgresql+psycopg://user:pw@host/netflowviz`) or SQL Server (`mssql+pyodbc://user:pw@host:1433/netflowviz?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes`). See [Databases](#databases) |
-| `NETFLOWVIZ_API_KEY` | empty | Legacy shared key. `none` auth mode: if set, all write requests need the header `X-API-Key`. Accepted as an admin-equivalent key in every mode. See [Authentication](#authentication) |
-| `NETFLOWVIZ_CORS_ORIGINS` | empty | Comma-separated browser origins allowed to call the API cross-origin. Empty = same-origin only |
-| `NETFLOWVIZ_AUTH_MODE` | `none` | `none` (reads open) or `oidc` (OIDC login, roles viewer / analyst / admin, reads need auth) |
-| `NETFLOWVIZ_OIDC_ISSUER` | | oidc: issuer URL (discovery via `/.well-known/openid-configuration`) |
-| `NETFLOWVIZ_OIDC_CLIENT_ID` / `NETFLOWVIZ_OIDC_CLIENT_SECRET` | | oidc: client; the secret is optional for public (PKCE-only) clients |
-| `NETFLOWVIZ_OIDC_SCOPES` | `openid profile email` | oidc: requested scopes |
-| `NETFLOWVIZ_OIDC_AUDIENCE` | client id | oidc: accepted `aud` values of bearer tokens (comma separated), e.g. `api://netflowviz` |
-| `NETFLOWVIZ_OIDC_ROLES_CLAIM` | `roles` | oidc: claim with roles / groups; dotted for nested claims (`realm_access.roles`), or `groups` |
-| `NETFLOWVIZ_OIDC_ROLE_MAP` | empty (claim values `admin`/`analyst`/`viewer` as-is) | oidc: `admin:NetflowAdmins,analyst:NetflowAnalysts\|Ops,viewer:*` |
-| `NETFLOWVIZ_OIDC_DEFAULT_ROLE` | empty (= 403) | oidc: role for users matching no mapping |
-| `NETFLOWVIZ_SESSION_SECRET` | | oidc: **required**, random string used to sign session cookies |
-| `NETFLOWVIZ_SESSION_MAX_AGE` | `28800` | oidc: session lifetime in seconds |
-| `NETFLOWVIZ_PUBLIC_URL` | request URL | External base URL; redirect URI = `<url>/auth/callback`; https makes cookies `Secure` |
-| `NETFLOWVIZ_EGRESS_ENABLED` | `1` | Set to `0` to hide the Internet egress view and its `/api/v1/egress` API |
-| `NETFLOWVIZ_EXPOSURE_FETCH` | `0` | Set to `1` to let the Internet exposure view fetch Shodan InternetDB and DNSDumpster data itself (sends your public addresses / domain to those services) |
-| `NETFLOWVIZ_DNSDUMPSTER_API_KEY` | empty | DNSDumpster API key for the fetch; `NETFLOWVIZ_INTERNETDB_URL` / `NETFLOWVIZ_DNSDUMPSTER_URL` override the service URLs |
-| `NETFLOWVIZ_AKVORADO_CLICKHOUSE_URL` | empty | Akvorado's ClickHouse HTTP URL (e.g. `http://clickhouse:8123`) to import flows from; `_USER`, `_PASSWORD`, `_DATABASE` (default `default`) set the read-only login. See [Integrations](docs/INTEGRATIONS.md) |
-| `NETFLOWVIZ_AI_ENABLED` | `1` | Set to `0` to never call the AI |
-| `NETFLOWVIZ_AI_PROVIDER` | `anthropic` | `anthropic` (Claude) or `openai` (any OpenAI-compatible Chat Completions endpoint: OpenAI, Azure OpenAI, vLLM, Ollama, LM Studio, LocalAI, llama.cpp server, LiteLLM) |
-| `NETFLOWVIZ_AI_MODEL` | `claude-opus-5-5` (anthropic); `OPENAI_MODEL` or unset (openai) | Model used for recommendation review. Required for `openai`: if unset, AI is skipped with a message asking you to set it. Can be overridden per run with `ai_model` in the recommendation request |
-| `NETFLOWVIZ_AI_BASE_URL` | SDK default | API base URL, e.g. `http://localhost:11434/v1` (Ollama), `http://vllm:8000/v1` |
-| `NETFLOWVIZ_AI_API_KEY` | empty | API key. Falls back to `OPENAI_API_KEY` (openai) or `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `ant auth login` profile (anthropic). For a self-hosted server without auth leave it empty; a placeholder key is sent |
-| `NETFLOWVIZ_AI_TIMEOUT` | `300` | Request timeout in seconds (local models can be slow) |
-| `NETFLOWVIZ_AI_JSON_MODE` | `schema` | openai only: `schema` (strict `response_format` JSON schema), `json_object`, or `none` (JSON requested in the prompt only, then extracted from the answer, code fences allowed). With `schema`, if the server rejects `response_format` the request is retried with `json_object`, then `none` |
+| `LOHKAUS_DATABASE_URL` | `sqlite:///./lohkaus.db` | SQLAlchemy URL: SQLite, PostgreSQL (`postgresql+psycopg://user:pw@host/lohkaus`) or SQL Server (`mssql+pyodbc://user:pw@host:1433/lohkaus?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes`). See [Databases](#databases) |
+| `LOHKAUS_API_KEY` | empty | Legacy shared key. `none` auth mode: if set, all write requests need the header `X-API-Key`. Accepted as an admin-equivalent key in every mode. See [Authentication](#authentication) |
+| `LOHKAUS_CORS_ORIGINS` | empty | Comma-separated browser origins allowed to call the API cross-origin. Empty = same-origin only |
+| `LOHKAUS_AUTH_MODE` | `none` | `none` (reads open) or `oidc` (OIDC login, roles viewer / analyst / admin, reads need auth) |
+| `LOHKAUS_OIDC_ISSUER` | | oidc: issuer URL (discovery via `/.well-known/openid-configuration`) |
+| `LOHKAUS_OIDC_CLIENT_ID` / `LOHKAUS_OIDC_CLIENT_SECRET` | | oidc: client; the secret is optional for public (PKCE-only) clients |
+| `LOHKAUS_OIDC_SCOPES` | `openid profile email` | oidc: requested scopes |
+| `LOHKAUS_OIDC_AUDIENCE` | client id | oidc: accepted `aud` values of bearer tokens (comma separated), e.g. `api://lohkaus` |
+| `LOHKAUS_OIDC_ROLES_CLAIM` | `roles` | oidc: claim with roles / groups; dotted for nested claims (`realm_access.roles`), or `groups` |
+| `LOHKAUS_OIDC_ROLE_MAP` | empty (claim values `admin`/`analyst`/`viewer` as-is) | oidc: `admin:LohkausAdmins,analyst:LohkausAnalysts\|Ops,viewer:*` |
+| `LOHKAUS_OIDC_DEFAULT_ROLE` | empty (= 403) | oidc: role for users matching no mapping |
+| `LOHKAUS_SESSION_SECRET` | | oidc: **required**, random string used to sign session cookies |
+| `LOHKAUS_SESSION_MAX_AGE` | `28800` | oidc: session lifetime in seconds |
+| `LOHKAUS_PUBLIC_URL` | request URL | External base URL; redirect URI = `<url>/auth/callback`; https makes cookies `Secure` |
+| `LOHKAUS_EGRESS_ENABLED` | `1` | Set to `0` to hide the Internet egress view and its `/api/v1/egress` API |
+| `LOHKAUS_EXPOSURE_FETCH` | `0` | Set to `1` to let the Internet exposure view fetch Shodan InternetDB and DNSDumpster data itself (sends your public addresses / domain to those services) |
+| `LOHKAUS_DNSDUMPSTER_API_KEY` | empty | DNSDumpster API key for the fetch; `LOHKAUS_INTERNETDB_URL` / `LOHKAUS_DNSDUMPSTER_URL` override the service URLs |
+| `LOHKAUS_AKVORADO_CLICKHOUSE_URL` | empty | Akvorado's ClickHouse HTTP URL (e.g. `http://clickhouse:8123`) to import flows from; `_USER`, `_PASSWORD`, `_DATABASE` (default `default`) set the read-only login. See [Integrations](docs/INTEGRATIONS.md) |
+| `LOHKAUS_AI_ENABLED` | `1` | Set to `0` to never call the AI |
+| `LOHKAUS_AI_PROVIDER` | `anthropic` | `anthropic` (Claude) or `openai` (any OpenAI-compatible Chat Completions endpoint: OpenAI, Azure OpenAI, vLLM, Ollama, LM Studio, LocalAI, llama.cpp server, LiteLLM) |
+| `LOHKAUS_AI_MODEL` | `claude-opus-5-5` (anthropic); `OPENAI_MODEL` or unset (openai) | Model used for recommendation review. Required for `openai`: if unset, AI is skipped with a message asking you to set it. Can be overridden per run with `ai_model` in the recommendation request |
+| `LOHKAUS_AI_BASE_URL` | SDK default | API base URL, e.g. `http://localhost:11434/v1` (Ollama), `http://vllm:8000/v1` |
+| `LOHKAUS_AI_API_KEY` | empty | API key. Falls back to `OPENAI_API_KEY` (openai) or `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `ant auth login` profile (anthropic). For a self-hosted server without auth leave it empty; a placeholder key is sent |
+| `LOHKAUS_AI_TIMEOUT` | `300` | Request timeout in seconds (local models can be slow) |
+| `LOHKAUS_AI_JSON_MODE` | `schema` | openai only: `schema` (strict `response_format` JSON schema), `json_object`, or `none` (JSON requested in the prompt only, then extracted from the answer, code fences allowed). With `schema`, if the server rejects `response_format` the request is retried with `json_object`, then `none` |
 
 Provider, base URL and key are server-side settings only; the API never accepts them. `GET /api/v1/ai/status` shows the active backend (no secrets).
 
@@ -121,22 +121,22 @@ export ANTHROPIC_API_KEY=sk-ant-...
 
 # OpenAI
 pip install -e ".[openai]"
-export NETFLOWVIZ_AI_PROVIDER=openai NETFLOWVIZ_AI_MODEL=gpt-4o OPENAI_API_KEY=sk-...
+export LOHKAUS_AI_PROVIDER=openai LOHKAUS_AI_MODEL=gpt-4o OPENAI_API_KEY=sk-...
 
 # Azure OpenAI (v1 API; the model is your deployment name)
-export NETFLOWVIZ_AI_PROVIDER=openai NETFLOWVIZ_AI_MODEL=my-gpt4o-deployment \
-       NETFLOWVIZ_AI_BASE_URL=https://my-resource.openai.azure.com/openai/v1/ NETFLOWVIZ_AI_API_KEY=<azure key>
+export LOHKAUS_AI_PROVIDER=openai LOHKAUS_AI_MODEL=my-gpt4o-deployment \
+       LOHKAUS_AI_BASE_URL=https://my-resource.openai.azure.com/openai/v1/ LOHKAUS_AI_API_KEY=<azure key>
 
 # Ollama (self-hosted, no key)
-export NETFLOWVIZ_AI_PROVIDER=openai NETFLOWVIZ_AI_MODEL=llama3.1:70b \
-       NETFLOWVIZ_AI_BASE_URL=http://localhost:11434/v1
+export LOHKAUS_AI_PROVIDER=openai LOHKAUS_AI_MODEL=llama3.1:70b \
+       LOHKAUS_AI_BASE_URL=http://localhost:11434/v1
 
 # vLLM (self-hosted; key only if started with --api-key)
-export NETFLOWVIZ_AI_PROVIDER=openai NETFLOWVIZ_AI_MODEL=Qwen/Qwen2.5-72B-Instruct \
-       NETFLOWVIZ_AI_BASE_URL=http://vllm:8000/v1 NETFLOWVIZ_AI_API_KEY=token-abc
+export LOHKAUS_AI_PROVIDER=openai LOHKAUS_AI_MODEL=Qwen/Qwen2.5-72B-Instruct \
+       LOHKAUS_AI_BASE_URL=http://vllm:8000/v1 LOHKAUS_AI_API_KEY=token-abc
 
 # Older or minimal servers without response_format support
-export NETFLOWVIZ_AI_JSON_MODE=none
+export LOHKAUS_AI_JSON_MODE=none
 ```
 
 Small local models often give poor or invalid proposals. That is safe: unparseable answers and moves that break a constraint or increase crossing traffic are rejected, and the deterministic result is kept. The `ai` block of each recommendation reports `provider`, `model`, the changes applied and any error.
@@ -145,18 +145,18 @@ Small local models often give poor or invalid proposals. That is safe: unparseab
 
 | Database | URL | Install |
 |---|---|---|
-| SQLite (default) | `sqlite:///./netflowviz.db` | built in; fine for a single instance and millions of flows |
-| PostgreSQL | `postgresql+psycopg://user:pw@host:5432/netflowviz` | `pip install -e ".[postgres]"` |
-| Microsoft SQL Server / Azure SQL | `mssql+pyodbc://user:pw@host:1433/netflowviz?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes` | `pip install -e ".[mssql]"` (pyodbc) **plus** the [Microsoft ODBC Driver 18 for SQL Server](https://learn.microsoft.com/sql/connect/odbc/download-odbc-driver-for-sql-server) (`msodbcsql18` package on Linux) |
-| SQL Server via pymssql | `mssql+pymssql://user:pw@host:1433/netflowviz` | `pip install pymssql` (no ODBC driver needed) |
+| SQLite (default) | `sqlite:///./lohkaus.db` | built in; fine for a single instance and millions of flows |
+| PostgreSQL | `postgresql+psycopg://user:pw@host:5432/lohkaus` | `pip install -e ".[postgres]"` |
+| Microsoft SQL Server / Azure SQL | `mssql+pyodbc://user:pw@host:1433/lohkaus?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes` | `pip install -e ".[mssql]"` (pyodbc) **plus** the [Microsoft ODBC Driver 18 for SQL Server](https://learn.microsoft.com/sql/connect/odbc/download-odbc-driver-for-sql-server) (`msodbcsql18` package on Linux) |
+| SQL Server via pymssql | `mssql+pymssql://user:pw@host:1433/lohkaus` | `pip install pymssql` (no ODBC driver needed) |
 
-Create the empty database first (`CREATE DATABASE netflowviz`); tables are created on start and later columns are added automatically (`ALTER TABLE .. ADD ..`). On SQL Server, drop `TrustServerCertificate=yes` once the server has a trusted certificate; for Entra ID authentication add `&Authentication=ActiveDirectoryMsi` (or `ActiveDirectoryPassword`) to the URL. Special characters in the password must be URL-encoded. Queries are kept portable: IN-lists are chunked below SQL Server's 2100-parameter limit, no row-value `IN`, booleans compared with `= 1`, paging always ordered (`tests/test_mssql_compat.py` compiles the schema and key statements for SQL Server).
+Create the empty database first (`CREATE DATABASE lohkaus`); tables are created on start and later columns are added automatically (`ALTER TABLE .. ADD ..`). On SQL Server, drop `TrustServerCertificate=yes` once the server has a trusted certificate; for Entra ID authentication add `&Authentication=ActiveDirectoryMsi` (or `ActiveDirectoryPassword`) to the URL. Special characters in the password must be URL-encoded. Queries are kept portable: IN-lists are chunked below SQL Server's 2100-parameter limit, no row-value `IN`, booleans compared with `= 1`, paging always ordered (`tests/test_mssql_compat.py` compiles the schema and key statements for SQL Server).
 
 ## Authentication
 
-Off by default (`NETFLOWVIZ_AUTH_MODE=none`): reads are open and `NETFLOWVIZ_API_KEY`, when set, protects writes, as in earlier versions.
+Off by default (`LOHKAUS_AUTH_MODE=none`): reads are open and `LOHKAUS_API_KEY`, when set, protects writes, as in earlier versions.
 
-With `NETFLOWVIZ_AUTH_MODE=oidc` the UI shows a sign-in screen (OIDC authorization code flow with PKCE against your IdP) and every API call needs a session, an IdP bearer token or an API token. `pip install -e ".[auth]"` (PyJWT). Roles:
+With `LOHKAUS_AUTH_MODE=oidc` the UI shows a sign-in screen (OIDC authorization code flow with PKCE against your IdP) and every API call needs a session, an IdP bearer token or an API token. `pip install -e ".[auth]"` (PyJWT). Roles:
 
 * **viewer** - read everything
 * **analyst** - + imports, inventory edits, policies, run recommendations / analyses / migration plans
@@ -164,31 +164,31 @@ With `NETFLOWVIZ_AUTH_MODE=oidc` the UI shows a sign-in screen (OIDC authorizati
 
 The full role matrix is in [docs/API.md](docs/API.md#role-matrix). Imports, policy / inventory changes, approvals, token changes and logins are written to an audit log (Admin view, `GET /api/v1/audit`).
 
-**Microsoft Entra ID** - register an app (Web platform, redirect URI `https://netflow.example.com/auth/callback`), create a client secret, define app roles `NetflowAdmins` / `NetflowAnalysts` / `NetflowViewers` and assign users or groups:
+**Microsoft Entra ID** - register an app (Web platform, redirect URI `https://lohkaus.example.com/auth/callback`), create a client secret, define app roles `LohkausAdmins` / `LohkausAnalysts` / `LohkausViewers` and assign users or groups:
 
 ```sh
-NETFLOWVIZ_AUTH_MODE=oidc
-NETFLOWVIZ_OIDC_ISSUER=https://login.microsoftonline.com/<tenant-id>/v2.0
-NETFLOWVIZ_OIDC_CLIENT_ID=<application-id>
-NETFLOWVIZ_OIDC_CLIENT_SECRET=<secret>
-NETFLOWVIZ_OIDC_ROLES_CLAIM=roles
-NETFLOWVIZ_OIDC_ROLE_MAP=admin:NetflowAdmins,analyst:NetflowAnalysts,viewer:NetflowViewers
-NETFLOWVIZ_OIDC_AUDIENCE=<application-id>,api://<application-id>   # to accept access tokens from scripts
-NETFLOWVIZ_SESSION_SECRET=$(openssl rand -hex 32)
-NETFLOWVIZ_PUBLIC_URL=https://netflow.example.com
+LOHKAUS_AUTH_MODE=oidc
+LOHKAUS_OIDC_ISSUER=https://login.microsoftonline.com/<tenant-id>/v2.0
+LOHKAUS_OIDC_CLIENT_ID=<application-id>
+LOHKAUS_OIDC_CLIENT_SECRET=<secret>
+LOHKAUS_OIDC_ROLES_CLAIM=roles
+LOHKAUS_OIDC_ROLE_MAP=admin:LohkausAdmins,analyst:LohkausAnalysts,viewer:LohkausViewers
+LOHKAUS_OIDC_AUDIENCE=<application-id>,api://<application-id>   # to accept access tokens from scripts
+LOHKAUS_SESSION_SECRET=$(openssl rand -hex 32)
+LOHKAUS_PUBLIC_URL=https://lohkaus.example.com
 ```
 
-**Keycloak** - create a confidential (or public + PKCE) OpenID Connect client with valid redirect URI `https://netflow.example.com/auth/callback` and realm roles `netflow-admin`, `netflow-analyst`:
+**Keycloak** - create a confidential (or public + PKCE) OpenID Connect client with valid redirect URI `https://lohkaus.example.com/auth/callback` and realm roles `netflow-admin`, `netflow-analyst`:
 
 ```sh
-NETFLOWVIZ_AUTH_MODE=oidc
-NETFLOWVIZ_OIDC_ISSUER=https://keycloak.example.com/realms/corp
-NETFLOWVIZ_OIDC_CLIENT_ID=netflowviz
-NETFLOWVIZ_OIDC_CLIENT_SECRET=<secret>             # omit for a public client
-NETFLOWVIZ_OIDC_ROLES_CLAIM=realm_access.roles     # or "groups" with a group-membership mapper
-NETFLOWVIZ_OIDC_ROLE_MAP=admin:netflow-admin,analyst:netflow-analyst,viewer:*
-NETFLOWVIZ_SESSION_SECRET=$(openssl rand -hex 32)
-NETFLOWVIZ_PUBLIC_URL=https://netflow.example.com
+LOHKAUS_AUTH_MODE=oidc
+LOHKAUS_OIDC_ISSUER=https://keycloak.example.com/realms/corp
+LOHKAUS_OIDC_CLIENT_ID=lohkaus
+LOHKAUS_OIDC_CLIENT_SECRET=<secret>             # omit for a public client
+LOHKAUS_OIDC_ROLES_CLAIM=realm_access.roles     # or "groups" with a group-membership mapper
+LOHKAUS_OIDC_ROLE_MAP=admin:netflow-admin,analyst:netflow-analyst,viewer:*
+LOHKAUS_SESSION_SECRET=$(openssl rand -hex 32)
+LOHKAUS_PUBLIC_URL=https://lohkaus.example.com
 ```
 
 Any other OIDC provider (Okta, Auth0, Authentik, Dex, Google) works the same way: issuer, client and the claim that carries roles or groups.
@@ -201,20 +201,20 @@ curl -X POST -H "X-API-Key: $ADMIN_TOKEN" -H 'Content-Type: application/json' \
 python3 -m syslog_exporter ... --source fw-dc1 --api-key nfv_...      # sent as X-API-Key
 ```
 
-`NETFLOWVIZ_API_KEY` keeps working in both modes as an admin-equivalent key (a warning is logged in `oidc` mode); prefer scoped tokens.
+`LOHKAUS_API_KEY` keeps working in both modes as an admin-equivalent key (a warning is logged in `oidc` mode); prefer scoped tokens.
 
 ## Docker
 
-Released images are published to `ghcr.io/olljanat-ai/netflow-visualizer` (tags `latest`, `0.3`, `0.3.0`, for linux/amd64 and linux/arm64). Each [GitHub release](https://github.com/olljanat-ai/netflow-visualizer/releases) ships a `docker-compose.yml` pinned to its image, the Swarm stack and the syslog exporter `.pyz`. To publish a release, push a `vX.Y.Z` tag (see `.github/workflows/release.yml`).
+Released images are published to `ghcr.io/lohkaus/lohkaus` (tags `latest`, `0.5`, `0.5.0`, for linux/amd64 and linux/arm64). Each [GitHub release](https://github.com/lohkaus/lohkaus/releases) ships a `docker-compose.yml` pinned to its image, the Swarm stack and the syslog exporter `.pyz`. To publish a release, push a `vX.Y.Z` tag (see `.github/workflows/release.yml`).
 
-The image includes the SQLite, PostgreSQL and SQL Server (ODBC Driver 18) drivers, both AI providers and OIDC support. Every `NETFLOWVIZ_*`, `ANTHROPIC_*` and `OPENAI_*` setting can also be read from a file by setting `<NAME>_FILE`, for example from Docker secrets: `NETFLOWVIZ_DATABASE_URL_FILE=/run/secrets/netflowviz_db_url`.
+The image includes the SQLite, PostgreSQL and SQL Server (ODBC Driver 18) drivers, both AI providers and OIDC support. Every `LOHKAUS_*`, `ANTHROPIC_*` and `OPENAI_*` setting can also be read from a file by setting `<NAME>_FILE`, for example from Docker secrets: `LOHKAUS_DATABASE_URL_FILE=/run/secrets/lohkaus_db_url`.
 
 ### Local: docker compose (app + SQL Server 2022)
 
 ```sh
 cp deploy/compose/.env.example .env        # set MSSQL_SA_PASSWORD, optional AI keys
 docker compose up -d --build               # SQL Server, one-shot database creation, app
-docker compose exec app netflowviz sample  # optional demo data
+docker compose exec app lohkaus sample  # optional demo data
 # UI: http://localhost:8000
 ```
 
@@ -225,31 +225,31 @@ SQL Server needs about 2 GB of RAM. To run only the app on SQLite instead, use `
 [deploy/swarm/stack.yml](deploy/swarm/stack.yml) runs 2 app replicas with rolling, start-first updates. It does not deploy SQL Server: the app connects to your existing SQL Server through a secret.
 
 ```sh
-# image defaults to ghcr.io/olljanat-ai/netflow-visualizer:latest; set NETFLOWVIZ_IMAGE to pin a version or use your own registry
-printf '%s' 'mssql+pyodbc://netflowviz:PASSWORD@sql01.example.com:1433/netflowviz?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes' \
-  | docker secret create netflowviz_db_url -
-openssl rand -hex 32 | docker secret create netflowviz_session_secret -
-NETFLOWVIZ_IMAGE=ghcr.io/olljanat-ai/netflow-visualizer:0.3.0 docker stack deploy -c deploy/swarm/stack.yml netflowviz
+# image defaults to ghcr.io/lohkaus/lohkaus:latest; set LOHKAUS_IMAGE to pin a version or use your own registry
+printf '%s' 'mssql+pyodbc://lohkaus:PASSWORD@sql01.example.com:1433/lohkaus?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes' \
+  | docker secret create lohkaus_db_url -
+openssl rand -hex 32 | docker secret create lohkaus_session_secret -
+LOHKAUS_IMAGE=ghcr.io/lohkaus/lohkaus:0.5.0 docker stack deploy -c deploy/swarm/stack.yml lohkaus
 ```
 
-The database must already exist. The SQL login needs `db_ddladmin`, because tables are created and upgraded on startup, plus `db_datareader` and `db_datawriter`. Sessions and OIDC login state live in signed cookies, so any replica can serve any request. Put a TLS-terminating proxy in front and set `NETFLOWVIZ_PUBLIC_URL` when you use OIDC.
+The database must already exist. The SQL login needs `db_ddladmin`, because tables are created and upgraded on startup, plus `db_datareader` and `db_datawriter`. Sessions and OIDC login state live in signed cookies, so any replica can serve any request. Put a TLS-terminating proxy in front and set `LOHKAUS_PUBLIC_URL` when you use OIDC.
 
 ## Security headers
 
-Every response sets `Content-Security-Policy` (same-origin scripts only, no inline script or eval, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy`. API responses also set `Cache-Control: no-store`. `Strict-Transport-Security` is added when the request arrives over HTTPS (through `--proxy-headers` behind a TLS proxy) or when `NETFLOWVIZ_PUBLIC_URL` is `https://`. The `/docs` page gets a CSP that also allows the Swagger UI bundle from jsDelivr. CORS is off unless `NETFLOWVIZ_CORS_ORIGINS` is set.
+Every response sets `Content-Security-Policy` (same-origin scripts only, no inline script or eval, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy`. API responses also set `Cache-Control: no-store`. `Strict-Transport-Security` is added when the request arrives over HTTPS (through `--proxy-headers` behind a TLS proxy) or when `LOHKAUS_PUBLIC_URL` is `https://`. The `/docs` page gets a CSP that also allows the Swagger UI bundle from jsDelivr. CORS is off unless `LOHKAUS_CORS_ORIGINS` is set.
 
 ## Project layout
 
 | Path | Contents |
 |---|---|
-| `netflowviz/models.py`, `schemas.py` | Database schema and canonical flow record |
-| `netflowviz/api/` | REST endpoints (contract in [docs/API.md](docs/API.md)) |
-| `netflowviz/auth.py`, `audit.py`, `dbcompat.py` | Authentication / role matrix / API tokens, audit log, portable-SQL helpers (SQL Server) |
-| `netflowviz/services/` | Ingest, format parsing, CIDR mapping, server import, graph builder |
-| `netflowviz/analysis/` | Subnet optimizer, AI refinement (Claude / OpenAI-compatible), firewall rule generation |
-| `netflowviz/static/` | Web UI (plain ES modules, Cytoscape.js bundled, no build step) |
+| `lohkaus/models.py`, `schemas.py` | Database schema and canonical flow record |
+| `lohkaus/api/` | REST endpoints (contract in [docs/API.md](docs/API.md)) |
+| `lohkaus/auth.py`, `audit.py`, `dbcompat.py` | Authentication / role matrix / API tokens, audit log, portable-SQL helpers (SQL Server) |
+| `lohkaus/services/` | Ingest, format parsing, CIDR mapping, server import, graph builder |
+| `lohkaus/analysis/` | Subnet optimizer, AI refinement (Claude / OpenAI-compatible), firewall rule generation |
+| `lohkaus/static/` | Web UI (plain ES modules, Cytoscape.js bundled, no build step) |
 | `exporters/` | Standalone syslog exporters |
-| `powershell/` | `NetflowViz` PowerShell module for importing and exporting data |
+| `powershell/` | `Lohkaus` PowerShell module for importing and exporting data |
 | `tests/` | pytest suite, including Playwright UI smoke tests in `tests/e2e/` |
 
 ## Development

@@ -20,7 +20,7 @@ def test_docs_get_relaxed_csp(client):
 
 
 def test_hsts_when_public_url_is_https(client, monkeypatch):
-    monkeypatch.setenv("NETFLOWVIZ_PUBLIC_URL", "https://netflow.example.com")
+    monkeypatch.setenv("LOHKAUS_PUBLIC_URL", "https://lohkaus.example.com")
     assert "max-age=31536000" in client.get("/api/v1/health").headers["strict-transport-security"]
 
 

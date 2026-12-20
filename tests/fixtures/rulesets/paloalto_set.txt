@@ -1,5 +1,5 @@
 # SYNTHETIC PAN-OS configuration (set format) for tests and demos - not a real device.
-# Designed against the demo data of `netflowviz sample` (netflowviz/sample.py) so that a rule
+# Designed against the demo data of `lohkaus sample` (lohkaus/sample.py) so that a rule
 # analysis shows every finding type: unused, overly broad, shadowed (redundant + conflicting),
 # deny flows / possible breakage, logged-rule mismatches and allowed flows no rule permits.
 set deviceconfig system hostname pa-dc1-01

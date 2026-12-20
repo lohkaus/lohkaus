@@ -1,5 +1,5 @@
 # SYNTHETIC iptables-save output for tests and demos - not a real host.
-# Linux router between office clients (10.200.0.0/22) and the server networks of `netflowviz sample`.
+# Linux router between office clients (10.200.0.0/22) and the server networks of `lohkaus sample`.
 *nat
 :PREROUTING ACCEPT [0:0]
 -A PREROUTING -p tcp --dport 8080 -j DNAT --to-destination 10.10.0.10:80

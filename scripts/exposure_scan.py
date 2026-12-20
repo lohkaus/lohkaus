@@ -11,7 +11,7 @@ the names in the certificate the server presents without SNI. Certificates are n
 to see what answers). Output is NDJSON for ``POST /api/v1/exposure/import?kind=scan``.
 
     python3 scripts/exposure_scan.py 94.237.10.0/28 203.0.113.7 -p 80,443,8080,8443 -o scan.ndjson
-    python3 scripts/exposure_scan.py -f public-ips.txt --api-url http://netflowviz:8000 [--api-key KEY]
+    python3 scripts/exposure_scan.py -f public-ips.txt --api-url http://lohkaus:8000 [--api-key KEY]
 
 Only scan addresses you are allowed to scan.
 """
@@ -76,8 +76,8 @@ def probe(ip: str, port: int, scheme: str, mode: str, timeout: float) -> dict:
     rec = {"ip": ip, "port": port, "scheme": scheme, "probe": mode, "status": None, "server": None, "title": None,
            "location": None, "tls_names": [], "error": None}
     host = f"[{ip}]" if ":" in ip else ip
-    req = (b"GET / HTTP/1.0\r\nUser-Agent: netflowviz-exposure-scan\r\nAccept: */*\r\n\r\n" if mode == "no-host" else
-           f"GET / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: netflowviz-exposure-scan\r\nAccept: */*\r\n"
+    req = (b"GET / HTTP/1.0\r\nUser-Agent: lohkaus-exposure-scan\r\nAccept: */*\r\n\r\n" if mode == "no-host" else
+           f"GET / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: lohkaus-exposure-scan\r\nAccept: */*\r\n"
            "Connection: close\r\n\r\n".encode())
     try:
         sock = socket.create_connection((ip, port), timeout=timeout)
@@ -152,8 +152,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-t", "--timeout", type=float, default=5.0)
     ap.add_argument("-w", "--workers", type=int, default=32)
     ap.add_argument("-o", "--output", default="-", help="NDJSON file (default stdout)")
-    ap.add_argument("--api-url", help="post the results to this Netflow Visualizer instead")
-    ap.add_argument("--api-key", default=os.environ.get("NETFLOWVIZ_API_KEY", ""), help="X-API-Key for --api-url")
+    ap.add_argument("--api-url", help="post the results to this Lohkaus instead")
+    ap.add_argument("--api-key", default=os.environ.get("LOHKAUS_API_KEY", ""), help="X-API-Key for --api-url")
     ap.add_argument("--name", default="exposure scan", help="import name with --api-url")
     a = ap.parse_args(argv)
     ips = targets(a)
