@@ -517,6 +517,10 @@ def create_app() -> FastAPI:
     def sources():
         return [{**s, "flow_count": sum(1 for f in st.flows if f["source"] == s["name"])} for s in st.sources]
 
+    @app.get(V + "/akvorado/status")
+    def akvorado_status():
+        return {"configured": False}
+
     @app.get(V + "/imports")
     def imports():
         return sorted(st.imports, key=lambda b: b["created_at"], reverse=True)
