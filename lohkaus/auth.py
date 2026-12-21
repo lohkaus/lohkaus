@@ -7,6 +7,8 @@ Modes (``LOHKAUS_AUTH_MODE``):
 * ``oidc`` - every API call except the public ones needs a principal: a browser session
   (OIDC authorization-code flow with PKCE, see ``api/auth.py``), an IdP bearer token
   (``Authorization: Bearer <JWT>``, validated against the issuer's JWKS) or an API token.
+  With ``LOHKAUS_OIDC_ANONYMOUS_ROLE=viewer`` visitors who have not signed in get that role,
+  so reads are open and only changes need a sign-in.
 
 In both modes ``nfv_...`` API tokens (table ``api_tokens``) and the legacy ``LOHKAUS_API_KEY``
 (admin-equivalent) are accepted in ``X-API-Key`` or ``Authorization: Bearer``.
@@ -163,6 +165,8 @@ def validate_settings(settings: Settings) -> None:
         raise RuntimeError(f"LOHKAUS_AUTH_MODE must be 'none' or 'oidc', not {settings.auth_mode!r}")
     if settings.oidc_default_role and settings.oidc_default_role not in ROLES:
         raise RuntimeError(f"LOHKAUS_OIDC_DEFAULT_ROLE must be one of {ROLES}")
+    if settings.oidc_anonymous_role and settings.oidc_anonymous_role not in ("viewer", "analyst"):
+        raise RuntimeError("LOHKAUS_OIDC_ANONYMOUS_ROLE must be empty, 'viewer' or 'analyst'")
     if settings.auth_mode == "oidc":
         missing = [n for n, v in (("LOHKAUS_OIDC_ISSUER", settings.oidc_issuer),
                                   ("LOHKAUS_OIDC_CLIENT_ID", settings.oidc_client_id),
@@ -370,6 +374,8 @@ def resolve_principal(request: Request, settings: Settings | None = None) -> Pri
         if data and data.get("sub"):
             return Principal(subject=data["sub"], role=data.get("role"), kind="session",
                              name=data.get("name"), email=data.get("email"))
+        if settings.oidc_anonymous_role:  # e.g. viewer: reads open, sign in to change things
+            return Principal(subject="anonymous", role=settings.oidc_anonymous_role, kind="anonymous")
         return None
     # none mode, no credential: open reads; writes too unless the legacy API key is configured.
     return Principal(subject="anonymous", role="viewer" if settings.api_key else "admin", kind="anonymous")
@@ -392,7 +398,7 @@ def authorize(request: Request) -> None:
     need = required_role(request.method, path)
     if not principal.has(need):
         if principal.kind == "anonymous":
-            raise AuthError(401, "missing or invalid X-API-Key")
+            raise AuthError(401, "sign in required" if settings.auth_mode == "oidc" else "missing or invalid X-API-Key")
         role = principal.role or "none"
         raise AuthError(403, f"role {role} can't do this (needs {need})")
 

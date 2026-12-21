@@ -195,6 +195,29 @@ def test_no_role_is_forbidden_and_default_role(oc, idp, monkeypatch):
     assert oc.get("/api/v1/stats", headers=bearer(idp, None)).status_code == 200
 
 
+def test_anonymous_read_access(oc, idp, monkeypatch):
+    monkeypatch.setenv("LOHKAUS_OIDC_ANONYMOUS_ROLE", "viewer")
+    me = oc.get("/api/v1/auth/me").json()
+    assert me["authenticated"] is False and me["role"] == "viewer" and me["kind"] == "anonymous"
+    assert oc.get("/api/v1/stats").status_code == 200
+    assert oc.get("/api/v1/flows").status_code == 200
+    r = oc.post("/api/v1/flows/import", json={"flows": FLOWS})
+    assert r.status_code == 401 and r.json()["detail"] == "sign in required"
+    assert oc.get("/api/v1/tokens").status_code == 401
+    # a bad credential is still rejected, and signed-in users keep their own role
+    assert oc.get("/api/v1/stats", headers={"X-API-Key": "nfv_bogus"}).status_code == 401
+    h = bearer(idp, "admin")
+    assert oc.post("/api/v1/flows/import", json={"flows": FLOWS}, headers=h).status_code == 200
+    assert oc.get("/api/v1/tokens", headers=h).status_code == 200
+
+
+def test_anonymous_role_validated(monkeypatch):
+    from lohkaus.config import Settings
+    monkeypatch.setenv("LOHKAUS_OIDC_ANONYMOUS_ROLE", "admin")
+    with pytest.raises(RuntimeError, match="ANONYMOUS_ROLE"):
+        auth.validate_settings(Settings())
+
+
 @pytest.mark.parametrize("claims", [
     {"exp": int(time.time()) - 3600},
     {"aud": "someone-else"},

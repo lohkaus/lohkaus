@@ -71,7 +71,7 @@ export async function request(method, path, opts = {}) {
     const msg = describeError(res.status, payload);
     if (res.status === 401 && session.mode === 'oidc') {
       window.dispatchEvent(new CustomEvent('auth:required'));  // app.js shows the sign-in screen
-      throw new ApiError('Your session has expired — please sign in again', 401, payload);
+      throw new ApiError(session.authenticated ? 'Your session has expired — please sign in again' : 'Sign in to make changes', 401, payload);
     }
     if (res.status === 403 && session.mode === 'oidc') {
       throw new ApiError(`Your role (${session.role || 'none'}) can't do this: ${msg}`, 403, payload);

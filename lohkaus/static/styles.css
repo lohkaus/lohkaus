@@ -93,6 +93,7 @@ p { margin: 0 0 8px; }
 .nowrap { white-space: nowrap; }
 .right { text-align: right; }
 .hidden { display: none !important; }
+#nav a[hidden] { display: none; }  /* nav links use display:flex, which beats the hidden attribute */
 
 /* Layout */
 .shell { display: grid; grid-template-columns: 216px 1fr; height: 100vh; }
