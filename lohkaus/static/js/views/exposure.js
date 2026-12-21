@@ -431,11 +431,15 @@ function natTab(a) {
     : noRows('No NAT entries. Public addresses that are VIPs themselves need none.')}`;
 }
 
+const ranges = (xs, n = 6) => (xs && xs.length
+  ? html`<span class="mono small" title="${xs.join(', ')}">${xs.slice(0, n).join(', ')}${xs.length > n ? html` <span class="faint">+${xs.length - n} more</span>` : ''}</span>`
+  : html`<span class="faint">–</span>`);
+
 function importsTab(a) {
   const m = limited(a.imports);
-  return html`<div class="table-wrap"><table class="tbl ra-tbl" id="ex-imports"><thead><tr><th>Name</th><th>Data</th><th>Format</th><th class="num">Records</th><th>Imported</th><th></th></tr></thead>
+  return html`<div class="table-wrap"><table class="tbl ra-tbl" id="ex-imports"><thead><tr><th>Name</th><th>Data</th><th>IP ranges</th><th>Format</th><th class="num">Records</th><th>Imported</th><th></th></tr></thead>
     <tbody>${m.rows.map((i) => html`<tr><td><b>${i.name}</b>${i.warning_count ? html` <span class="badge warn">${i.warning_count} warning${i.warning_count === 1 ? '' : 's'}</span>` : ''}</td>
-      <td>${i.kind_label}</td><td>${i.format || ''}${i.origin === 'fetch' ? html` <span class="badge">fetched</span>` : ''}</td><td class="num">${fmtNum(i.record_count)}</td>
+      <td>${i.kind_label}</td><td>${ranges(i.ranges)}</td><td>${i.format || ''}${i.origin === 'fetch' ? html` <span class="badge">fetched</span>` : ''}</td><td class="num">${fmtNum(i.record_count)}</td>
       <td class="small">${fmtDate(i.created_at)}${i.created_by ? html` · ${i.created_by}` : ''}</td>
       <td class="write-only"><button class="btn small ghost" type="button" data-del-import="${i.id}" title="Delete">✕</button></td></tr>`)}</tbody></table></div>${more(m)}`;
 }
