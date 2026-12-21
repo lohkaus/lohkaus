@@ -2002,6 +2002,7 @@ Each layout <code>L</code>: <code>metrics</code> (<code>total_connections</code>
 </ul>
 <h3 id="roles">Roles<a class="headerlink" href="#roles" title="Permanent link">&para;</a></h3>
 <p>Roles come from the claim <code>LOHKAUS_OIDC_ROLES_CLAIM</code> (default <code>roles</code>; dotted path for nested claims, e.g. <code>realm_access.roles</code>; list or space/comma separated string) mapped by <code>LOHKAUS_OIDC_ROLE_MAP</code> (<code>admin:LohkausAdmins,analyst:LohkausAnalysts|Ops,viewer:*</code>; highest matching role wins; <code>*</code> matches everyone; empty map = claim values <code>admin</code> / <code>analyst</code> / <code>viewer</code> used as-is). No match -&gt; <code>LOHKAUS_OIDC_DEFAULT_ROLE</code> (empty = no role -&gt; 403).</p>
+<p>Anonymous read access: with <code>LOHKAUS_OIDC_ANONYMOUS_ROLE=viewer</code> a request without credentials gets the <code>viewer</code> role (<code>kind: "anonymous"</code>, <code>authenticated: false</code> in <code>/api/v1/auth/me</code>) instead of <code>401</code>, so the UI opens without a sign-in screen and only changes need one (a change without credentials gets <code>401</code>). Empty (default) = every request needs credentials.</p>
 <h3 id="role-matrix">Role matrix<a class="headerlink" href="#role-matrix" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
