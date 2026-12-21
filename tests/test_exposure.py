@@ -224,6 +224,9 @@ def test_api_flow(client, session):
     assert client.post(f"{API}/import", content=b"").status_code == 422
     assert len(client.get(f"{API}/imports").json()) == 4
     assert client.get(f"{API}/imports/{ids[0]}").json()["records"][0]["ip"] == "94.237.10.10"
+    by_name = {i["name"]: i for i in client.get(f"{API}/imports").json()}
+    assert by_name["raw"]["ranges"] == ["94.237.10.10"]
+    assert all(i["ranges"] for i in by_name.values())
     r = client.post(f"{API}/nat/import", content=(EX / "nat.csv").read_bytes())
     assert r.json() == {"written": 1, "errors": 0, "messages": []}
     assert client.post(f"{API}/nat", json={"public_ip": "1.2.3", "private_ip": "10.0.0.1"}).status_code == 422
@@ -278,6 +281,7 @@ def test_fetch(client, monkeypatch):
     r = client.post(f"{API}/fetch/internetdb", json={"ips": ["8.8.8.8", "8.8.4.4", "10.0.0.1"]})
     assert r.status_code == 201, r.text
     assert r.json()["record_count"] == 1 and r.json()["queried"] == 2  # private addresses are never sent
+    assert r.json()["ranges"] == ["8.8.4.4", "8.8.8.8", "10.0.0.1"]  # what was asked, also addresses without data
     assert client.post(f"{API}/fetch/internetdb", json={"ips": ["8.0.0.0/8"]}).status_code == 422
     r = client.post(f"{API}/fetch/dnsdumpster", json={"domain": "example.com"})
     assert r.status_code == 201 and r.json()["record_count"] == 11
@@ -286,6 +290,7 @@ def test_fetch(client, monkeypatch):
     # no ips: every public address known to the view
     r = client.post(f"{API}/fetch/internetdb", json={})
     assert r.status_code == 201 and r.json()["queried"] == 7  # 8.8.8.8 + the six DNSDumpster addresses
+    assert len(r.json()["ranges"]) <= 7
     assert client.get("/api/v1/auth/me").json()["features"]["dnsdumpster_fetch"] is True
 
 
@@ -386,3 +391,10 @@ def test_api_vuln_marks(client, session):
     assert client.get(API).json()["summary"]["vulns"] == 1
     actions = [x.action for x in session.scalars(select(AuditLog))]
     assert actions.count("exposure.vulns.mark") == 3
+
+
+def test_collapse_ips():
+    from lohkaus.api.exposure import collapse_ips
+
+    ips = [f"94.237.10.{n}" for n in range(256)] + ["8.8.8.8", "2001:db8::1", "bad", "10.0.0.0/30", "10.0.0.4/30"]
+    assert collapse_ips(ips) == ["8.8.8.8", "10.0.0.0/29", "94.237.10.0/24", "2001:db8::1"]

@@ -67,10 +67,34 @@ def _marker(request: Request) -> str:
     return p.actor[:200] if p is not None else "anonymous"
 
 
+def collapse_ips(values: list[str]) -> list[str]:
+    """IPs / CIDRs merged into the fewest CIDR ranges (IPv4 first, single addresses without a prefix length);
+    invalid values are dropped."""
+    nets = []
+    for v in values:
+        try:
+            nets.append(ipaddress.ip_network(str(v).strip(), strict=False))
+        except ValueError:
+            continue
+    return [str(n.network_address) if n.num_addresses == 1 else str(n)
+            for version in (4, 6) for n in ipaddress.collapse_addresses(x for x in nets if x.version == version)]
+
+
+def import_ranges(i: ExposureImport) -> list[str]:
+    """The IP ranges an import covers: what a fetch asked for, else the addresses in its records."""
+    if i.queried:
+        return collapse_ips(i.queried)
+    ips: list[str] = []
+    for r in i.records or []:
+        ips += r.get("ips") or ([r["ip"]] if r.get("ip") else [])
+    return collapse_ips(ips)
+
+
 def import_out(i: ExposureImport, full: bool = False) -> dict[str, Any]:
     out = {"id": i.id, "kind": i.kind, "kind_label": KIND_LABELS.get(i.kind, i.kind), "name": i.name,
            "format": i.format, "origin": i.origin, "filename": i.filename, "record_count": i.record_count,
-           "warning_count": len(i.warnings or []), "created_by": i.created_by, "created_at": iso(i.created_at)}
+           "ranges": import_ranges(i), "warning_count": len(i.warnings or []), "created_by": i.created_by,
+           "created_at": iso(i.created_at)}
     if full:
         out["records"] = i.records or []
         out["warnings"] = i.warnings or []
@@ -84,10 +108,10 @@ def nat_out(n: ExposureNat) -> dict[str, Any]:
 
 
 def _store(db: Session, request: Request, kind: str, recs: list, warnings: list, fmt: str, name: str | None,
-           filename: str | None, origin: str) -> ExposureImport:
+           filename: str | None, origin: str, queried: list[str] | None = None) -> ExposureImport:
     i = ExposureImport(kind=kind, name=(name or filename or f"{KIND_LABELS[kind]}").strip()[:200], format=fmt,
                        origin=origin, filename=filename, record_count=len(recs), records=recs,
-                       warnings=warnings[:500], created_by=_actor(request))
+                       warnings=warnings[:500], queried=queried, created_by=_actor(request))
     db.add(i)
     db.commit()
     return i
@@ -247,7 +271,8 @@ def fetch_internetdb(body: FetchInternetDb, request: Request, db: Session = DB) 
         raise HTTPException(status_code=422, detail={"message": "InternetDB has no data for these addresses",
                                                      "warnings": warnings[:20], "queried": len(ips)})
     k, recs, w, _ = parse_exposure(json.dumps(docs), "internetdb")
-    i = _store(db, request, k, recs, warnings + w, "json", body.name or f"InternetDB ({len(ips)} IPs)", None, "fetch")
+    i = _store(db, request, k, recs, warnings + w, "json", body.name or f"InternetDB ({len(ips)} IPs)", None, "fetch",
+               queried=[v.strip() for v in body.ips] or ips)
     record(request, "exposure.fetch.internetdb", i.id, {"queried": len(ips), "found": len(recs)})
     return {**import_out(i), "queried": len(ips)}
 

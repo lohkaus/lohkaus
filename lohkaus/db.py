@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from sqlalchemy import DateTime, String, create_engine, event, inspect, text
+from sqlalchemy import JSON, DateTime, String, create_engine, event, inspect, text
 from sqlalchemy.engine import Dialect, Engine
 from sqlalchemy.types import TypeEngine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -53,6 +53,7 @@ ADDED_COLUMNS: list[tuple[str, str, TypeEngine]] = [
     ("endpoints", "zone", String(64)),
     ("recommendations", "approved_by", String(200)),
     ("recommendations", "approved_at", DateTime(timezone=True)),
+    ("exposure_imports", "queried", JSON()),
 ]
 
 

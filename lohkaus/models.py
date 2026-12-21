@@ -490,6 +490,8 @@ class ExposureImport(Base):
     record_count: Mapped[int] = mapped_column(Integer, default=0)
     records: Mapped[list[Any]] = mapped_column(JSON, default=list)
     warnings: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    # Fetches: the IPs / CIDRs asked from the service (records only hold the addresses that had data)
+    queried: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
