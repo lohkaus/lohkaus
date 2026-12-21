@@ -10,7 +10,7 @@ Standard library only (Python 3.9+), so the package (or the single-file
 server on its own.
 """
 
-__version__ = "0.9.2"
+__version__ = "0.9.3"
 
 # Copy of lohkaus.schemas.CANONICAL_FIELDS (kept here so the exporter has no
 # dependency on the server package). Order = CSV column order.
