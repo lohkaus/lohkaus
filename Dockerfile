@@ -27,8 +27,14 @@ RUN pip install ".[ai-all,postgres,mssql,auth]"
 # Standalone syslog exporter (stdlib only), handy for `docker run ... python -m syslog_exporter`
 COPY exporters ./exporters
 
-RUN useradd --system --uid 10001 --home /data lohkaus && mkdir -p /data && chown lohkaus /data
-USER lohkaus
+# Runs as a non-root user and needs no Linux capabilities (port 8000 is unprivileged), so
+# `--cap-drop ALL --security-opt no-new-privileges` works. USER is numeric so Kubernetes
+# runAsNonRoot can verify it. /data is group 0 writable so an arbitrary UID with GID 0
+# (OpenShift, `--user 12345:0`) can still write the SQLite database there.
+RUN useradd --system --uid 10001 --gid 0 --home-dir /data --no-create-home --shell /usr/sbin/nologin lohkaus \
+ && mkdir -p /data && chown 10001:0 /data && chmod 0770 /data
+USER 10001:0
+ENV HOME=/data
 WORKDIR /data
 
 ENV LOHKAUS_DATABASE_URL=sqlite:////data/lohkaus.db

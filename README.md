@@ -255,7 +255,9 @@ python3 -m syslog_exporter ... --source fw-dc1 --api-key nfv_...      # sent as 
 
 Released images are published to `ghcr.io/lohkaus/lohkaus` (tags `latest`, `0.9`, `0.9.1`, for linux/amd64 and linux/arm64). Each [GitHub release](https://github.com/lohkaus/lohkaus/releases) ships a `docker-compose.yml` pinned to its image, the Swarm stack and the syslog exporter `.pyz`. To publish a release, push a `vX.Y.Z` tag (see `.github/workflows/release.yml`).
 
-The image includes the SQLite, PostgreSQL and SQL Server (ODBC Driver 18) drivers, both AI providers and OIDC support. Every `LOHKAUS_*`, `ANTHROPIC_*` and `OPENAI_*` setting can also be read from a file by setting `<NAME>_FILE`, for example from Docker secrets: `LOHKAUS_DATABASE_URL_FILE=/run/secrets/lohkaus_db_url`.
+The image includes the SQLite, PostgreSQL and SQL Server (ODBC Driver 18) drivers, both AI providers and OIDC support. Every `LOHKAUS_*`, `ANTHROPIC_*` and `OPENAI_*` setting can also be read from a file by setting `<NAME>_FILE`, for example from Docker secrets: `LOHKAUS_DATABASE_URL_FILE=/run/secrets/lohkaus_db_url`. The file wins over a plain `<NAME>` value (the image itself sets `LOHKAUS_DATABASE_URL` to SQLite in `/data`), and a file that cannot be read stops startup instead of falling back to SQLite.
+
+The container runs as non-root UID 10001 (GID 0) and needs no Linux capabilities, so `--cap-drop ALL --security-opt no-new-privileges` (or `cap_drop: [ALL]` in Compose and Swarm) works. Any UID with GID 0 can write the SQLite database in `/data`, for example `--user 12345:0` or OpenShift.
 
 ### Local: docker compose (app + SQL Server 2022)
 

@@ -45,6 +45,10 @@ services:
         mode: ingress
     networks:
       - lohkaus
+    # Non-root (UID 10001) with no Linux capabilities. Honoured by `docker stack deploy`
+    # on Docker Engine 20.10 and later.
+    cap_drop:
+      - ALL
     deploy:
       replicas: ${LOHKAUS_REPLICAS:-2}
       update_config:

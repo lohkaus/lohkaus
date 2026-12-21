@@ -59,6 +59,10 @@ services:
       LOHKAUS_AI_BASE_URL: ${LOHKAUS_AI_BASE_URL:-}
       LOHKAUS_AI_API_KEY: ${LOHKAUS_AI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
 
 volumes:
