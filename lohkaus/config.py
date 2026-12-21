@@ -10,19 +10,20 @@ _FILE_PREFIXES = ("LOHKAUS_", "ANTHROPIC_", "OPENAI_")
 
 def load_file_env(environ: dict | None = None) -> None:
     """Docker/Swarm secrets: for every ``<NAME>_FILE`` variable (LOHKAUS_*, ANTHROPIC_*, OPENAI_*)
-    whose ``<NAME>`` is unset, read the value from that file, e.g.
-    ``LOHKAUS_DATABASE_URL_FILE=/run/secrets/lohkaus_db_url``."""
+    read ``<NAME>`` from that file, e.g. ``LOHKAUS_DATABASE_URL_FILE=/run/secrets/lohkaus_db_url``.
+    The file wins over a plain ``<NAME>`` value, so a default baked into an image or set higher up
+    cannot silently shadow the secret. An empty ``<NAME>_FILE`` is ignored."""
     env = os.environ if environ is None else environ
     for key in list(env):
         if not key.endswith("_FILE") or not key.startswith(_FILE_PREFIXES):
             continue
         name = key[: -len("_FILE")]
-        if env.get(name):
+        if not env[key].strip():
             continue
         try:
-            with open(env[key], encoding="utf-8") as fh:
+            with open(env[key].strip(), encoding="utf-8") as fh:
                 env[name] = fh.read().strip()
-        except OSError as exc:  # pragma: no cover - surfaced at startup
+        except OSError as exc:  # surfaced at startup instead of falling back to SQLite
             raise RuntimeError(f"{key}: cannot read {env[key]!r}: {exc}") from exc
 
 

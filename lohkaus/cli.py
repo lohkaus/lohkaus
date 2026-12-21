@@ -21,6 +21,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
     if args.db:
         os.environ["LOHKAUS_DATABASE_URL"] = args.db
+        os.environ.pop("LOHKAUS_DATABASE_URL_FILE", None)  # --db wins over a mounted secret
     uvicorn.run("lohkaus.main:create_app", factory=True, host=args.host, port=args.port, reload=args.reload,
                 server_header=False, proxy_headers=True)
     return 0
