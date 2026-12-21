@@ -70,8 +70,10 @@ export async function initAuth() {
   renderUserBox();
   applyRoleClasses();
   renderReadOnlyBanner();
-  window.addEventListener('auth:required', () => showSignIn('Your session has expired. Please sign in again.'));
-  if (session.mode === 'oidc' && !session.authenticated) {
+  window.addEventListener('auth:required', () => showSignIn(session.authenticated
+    ? 'Your session has expired. Please sign in again.' : 'Sign in to make changes.'));
+  // Not signed in: sign-in screen, unless the server gives anonymous visitors a role (LOHKAUS_OIDC_ANONYMOUS_ROLE).
+  if (session.mode === 'oidc' && !session.authenticated && !session.role) {
     showSignIn();
     return false;
   }

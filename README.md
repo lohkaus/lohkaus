@@ -111,7 +111,7 @@ python3 -m syslog_exporter '/var/log/firewalls/*.log' --state /var/lib/lohkaus/e
 | `LOHKAUS_DATABASE_URL` | `sqlite:///./lohkaus.db` | SQLAlchemy URL: SQLite, PostgreSQL (`postgresql+psycopg://user:pw@host/lohkaus`) or SQL Server (`mssql+pyodbc://user:pw@host:1433/lohkaus?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes`). See [Databases](#databases) |
 | `LOHKAUS_API_KEY` | empty | Legacy shared key. `none` auth mode: if set, all write requests need the header `X-API-Key`. Accepted as an admin-equivalent key in every mode. See [Authentication](#authentication) |
 | `LOHKAUS_CORS_ORIGINS` | empty | Comma-separated browser origins allowed to call the API cross-origin. Empty = same-origin only |
-| `LOHKAUS_AUTH_MODE` | `none` | `none` (reads open) or `oidc` (OIDC login, roles viewer / analyst / admin, reads need auth) |
+| `LOHKAUS_AUTH_MODE` | `none` | `none` (reads open) or `oidc` (OIDC login, roles viewer / analyst / admin, reads need auth unless `LOHKAUS_OIDC_ANONYMOUS_ROLE=viewer`) |
 | `LOHKAUS_OIDC_ISSUER` | | oidc: issuer URL (discovery via `/.well-known/openid-configuration`) |
 | `LOHKAUS_OIDC_CLIENT_ID` / `LOHKAUS_OIDC_CLIENT_SECRET` | | oidc: client; the secret is optional for public (PKCE-only) clients |
 | `LOHKAUS_OIDC_SCOPES` | `openid profile email` | oidc: requested scopes |
@@ -119,6 +119,7 @@ python3 -m syslog_exporter '/var/log/firewalls/*.log' --state /var/lib/lohkaus/e
 | `LOHKAUS_OIDC_ROLES_CLAIM` | `roles` | oidc: claim with roles / groups; dotted for nested claims (`realm_access.roles`), or `groups` |
 | `LOHKAUS_OIDC_ROLE_MAP` | empty (claim values `admin`/`analyst`/`viewer` as-is) | oidc: `admin:LohkausAdmins,analyst:LohkausAnalysts\|Ops,viewer:*` |
 | `LOHKAUS_OIDC_DEFAULT_ROLE` | empty (= 403) | oidc: role for users matching no mapping |
+| `LOHKAUS_OIDC_ANONYMOUS_ROLE` | empty (= sign-in required) | oidc: role for visitors who have not signed in. `viewer` = anyone can read without signing in; signing in is only needed to change things (`analyst` is also accepted) |
 | `LOHKAUS_SESSION_SECRET` | | oidc: **required**, random string used to sign session cookies |
 | `LOHKAUS_SESSION_MAX_AGE` | `28800` | oidc: session lifetime in seconds |
 | `LOHKAUS_PUBLIC_URL` | request URL | External base URL; redirect URI = `<url>/auth/callback`; https makes cookies `Secure` |
@@ -252,7 +253,7 @@ python3 -m syslog_exporter ... --source fw-dc1 --api-key nfv_...      # sent as 
 
 ## Docker
 
-Released images are published to `ghcr.io/lohkaus/lohkaus` (tags `latest`, `0.9`, `0.9.0`, for linux/amd64 and linux/arm64). Each [GitHub release](https://github.com/lohkaus/lohkaus/releases) ships a `docker-compose.yml` pinned to its image, the Swarm stack and the syslog exporter `.pyz`. To publish a release, push a `vX.Y.Z` tag (see `.github/workflows/release.yml`).
+Released images are published to `ghcr.io/lohkaus/lohkaus` (tags `latest`, `0.9`, `0.9.1`, for linux/amd64 and linux/arm64). Each [GitHub release](https://github.com/lohkaus/lohkaus/releases) ships a `docker-compose.yml` pinned to its image, the Swarm stack and the syslog exporter `.pyz`. To publish a release, push a `vX.Y.Z` tag (see `.github/workflows/release.yml`).
 
 The image includes the SQLite, PostgreSQL and SQL Server (ODBC Driver 18) drivers, both AI providers and OIDC support. Every `LOHKAUS_*`, `ANTHROPIC_*` and `OPENAI_*` setting can also be read from a file by setting `<NAME>_FILE`, for example from Docker secrets: `LOHKAUS_DATABASE_URL_FILE=/run/secrets/lohkaus_db_url`.
 
@@ -276,7 +277,7 @@ SQL Server needs about 2 GB of RAM. To run only the app on SQLite instead, use `
 printf '%s' 'mssql+pyodbc://lohkaus:PASSWORD@sql01.example.com:1433/lohkaus?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes' \
   | docker secret create lohkaus_db_url -
 openssl rand -hex 32 | docker secret create lohkaus_session_secret -
-LOHKAUS_IMAGE=ghcr.io/lohkaus/lohkaus:0.9.0 docker stack deploy -c deploy/swarm/stack.yml lohkaus
+LOHKAUS_IMAGE=ghcr.io/lohkaus/lohkaus:0.9.1 docker stack deploy -c deploy/swarm/stack.yml lohkaus
 ```
 
 The database must already exist. The SQL login needs `db_ddladmin`, because tables are created and upgraded on startup, plus `db_datareader` and `db_datawriter`. Sessions and OIDC login state live in signed cookies, so any replica can serve any request. Put a TLS-terminating proxy in front and set `LOHKAUS_PUBLIC_URL` when you use OIDC.

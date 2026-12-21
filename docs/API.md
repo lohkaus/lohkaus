@@ -491,6 +491,8 @@ Errors: `401` (no / invalid credentials; `WWW-Authenticate: Bearer`), `403` (aut
 ### Roles
 Roles come from the claim `LOHKAUS_OIDC_ROLES_CLAIM` (default `roles`; dotted path for nested claims, e.g. `realm_access.roles`; list or space/comma separated string) mapped by `LOHKAUS_OIDC_ROLE_MAP` (`admin:LohkausAdmins,analyst:LohkausAnalysts|Ops,viewer:*`; highest matching role wins; `*` matches everyone; empty map = claim values `admin` / `analyst` / `viewer` used as-is). No match -> `LOHKAUS_OIDC_DEFAULT_ROLE` (empty = no role -> 403).
 
+Anonymous read access: with `LOHKAUS_OIDC_ANONYMOUS_ROLE=viewer` a request without credentials gets the `viewer` role (`kind: "anonymous"`, `authenticated: false` in `/api/v1/auth/me`) instead of `401`, so the UI opens without a sign-in screen and only changes need one (a change without credentials gets `401`). Empty (default) = every request needs credentials.
+
 ### Role matrix
 
 | Request | viewer | analyst | admin |

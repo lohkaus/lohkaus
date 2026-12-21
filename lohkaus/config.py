@@ -100,6 +100,9 @@ class Settings:
     oidc_role_map: str = field(default_factory=lambda: _env("LOHKAUS_OIDC_ROLE_MAP"))
     # Role for users matching no mapping. Empty = none (403).
     oidc_default_role: str = field(default_factory=lambda: _env("LOHKAUS_OIDC_DEFAULT_ROLE").lower())
+    # Role for visitors who have not signed in: empty (default) = sign-in required for everything,
+    # "viewer" = anyone can read without signing in; signing in is then only needed for changes.
+    oidc_anonymous_role: str = field(default_factory=lambda: _env("LOHKAUS_OIDC_ANONYMOUS_ROLE").lower())
     session_secret: str = field(default_factory=lambda: _env("LOHKAUS_SESSION_SECRET"), repr=False)
     session_max_age: int = field(default_factory=lambda: int(_float_env("LOHKAUS_SESSION_MAX_AGE", 8 * 3600)))
     # External base URL, e.g. https://lohkaus.example.com (redirect URI = <public_url>/auth/callback).

@@ -1,6 +1,6 @@
 @{
     RootModule           = 'Lohkaus.psm1'
-    ModuleVersion        = '0.9.0'
+    ModuleVersion        = '0.9.1'
     GUID                 = '3cc82bd7-93eb-4536-b8e6-72b8189f1acf'
     Author               = 'Lohkaus contributors'
     Description          = 'Import and export data (flows, server inventory, firewall rulesets, load balancer configs, internet exposure data, firewall rules, migration plans, rule analysis findings) and manage the internet egress allowlist (ranges, FQDN rules, categories) through the Lohkaus REST API.'
