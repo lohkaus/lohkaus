@@ -203,6 +203,7 @@ class Store:
         return {**a, "endpoint_count": sum(1 for e in self.endpoints if e["application_id"] == a["id"])}
 
     def ep_out(self, e):
+        from lohkaus.analysis.regions import RegionMatcher
         from lohkaus.analysis import labels as label_model
         a = self.app_by_id(e["application_id"]) if e["application_id"] else None
         out = {**e, "application": a["name"] if a else None, "effective_zone": self.effective(e, "zone"),
@@ -210,6 +211,7 @@ class Store:
         out["labels"] = label_model.effective({"app": out["application"], "environment": out["effective_environment"],
                                                "zone": out["effective_zone"], "server_type": e.get("server_type"),
                                                "tags": e.get("tags")}, a.get("tags") if a else None)
+        out["region"] = RegionMatcher(self.regions).region_of(e["ip"])
         return out
 
     def next_id(self, kind, items):
@@ -1539,8 +1541,12 @@ def _add_region_routes(app: FastAPI, st: Store, V: str) -> None:
     regions: list[dict[str, Any]] = [{**r, "id": i + 1, "ranges": [{**x, "id": 10 * (i + 1) + j} for j, x in enumerate(r["ranges"])],
                                       "created_by": "sample", "created_at": NOW.isoformat()} for i, r in enumerate(MOCK_REGIONS)]
 
+    st.regions = regions  # the endpoint list shows each endpoint's region
+
     def graph():
-        return st.graph(level="endpoint", action="allow")
+        g = st.graph(level="endpoint", action="allow")
+        seen = {n["id"] for n in g["nodes"]}
+        return {**g, "nodes": g["nodes"] + [st.node_for(e["ip"], "endpoint") for e in st.endpoints if f"ip:{e['ip']}" not in seen]}
 
     def _region(rid):
         r = next((x for x in regions if x["id"] == rid), None)

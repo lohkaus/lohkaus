@@ -175,3 +175,55 @@ def test_regions_api_with_sample(client, session):
     assert client.get(f"/api/v1/plans/{plan['id']}/compare").status_code == 200
     assert client.post("/api/v1/regions/migration", json={"target_region": "nope", "source_region": "office"}).status_code == 422
     assert client.post("/api/v1/regions/migration", json={**body, "strategy": "recommendation"}).status_code == 422
+
+
+def _dc_and_azure(client):
+    for name, kind, cidr in (("dc", "on-prem", "10.10.0.0/16"), ("azure", "public-cloud", "10.120.0.0/24")):
+        r = client.post("/api/v1/regions", json={"name": name, "kind": kind, "ranges": [{"cidr": cidr}]})
+        assert r.status_code == 201, r.text
+
+
+def _import_servers(client, text):
+    r = client.post("/api/v1/servers/import", files={"file": ("servers.csv", text.encode())})
+    assert r.status_code == 200 and not r.json()["failed"], r.text
+
+
+def test_imported_servers_without_flows_count(client):
+    _dc_and_azure(client)
+    _import_servers(client, "name,ip,application\nweb01,10.10.1.1,shop\nweb02,10.10.1.2,shop\n,10.10.1.3,\n"
+                            "az01,10.120.0.5,\nlost,192.168.7.7,\n")
+    o = client.get("/api/v1/regions/overview").json()
+    rows = {r["name"]: r for r in o["regions"]}
+    assert rows["dc"]["endpoints"] == 3 and rows["dc"]["applications"] == 1 and rows["dc"]["ranges"][0]["endpoints"] == 3
+    assert rows["azure"]["endpoints"] == 1
+    assert o["summary"]["endpoints"] == 5 and o["summary"]["unmapped_endpoints"] == 1 and o["matrix"] == []
+    m = client.post("/api/v1/regions/migration", json={"target_region": "azure", "source_region": "dc"}).json()
+    assert {x["ip"] for x in m["moves"]} == {"10.10.1.1", "10.10.1.2", "10.10.1.3"}
+    assert m["subnets"][0]["cidr"] == "10.120.0.16/28"  # around the idle server already in the target
+    assert any("3 moving server(s) have no allowed traffic" in w for w in m["warnings"])
+    # the general flow graph still only shows endpoints with flows
+    assert client.get("/api/v1/graph", params={"level": "endpoint"}).json()["nodes"] == []
+
+
+def test_denied_traffic_alone_does_not_make_a_server(client):
+    _dc_and_azure(client)
+    _import_servers(client, "name,ip\nweb01,10.10.1.1\n")
+    flows = [{"src_ip": "10.10.1.50", "dst_ip": ip, "dst_port": 22, "action": "deny", "connections": 1}
+             for ip in ("10.10.1.1", "10.10.1.60", "10.10.1.61")]
+    flows.append({"src_ip": "10.10.1.70", "dst_ip": "10.10.1.71", "dst_port": 443, "action": "allow", "connections": 4})
+    r = client.post("/api/v1/flows/import", json={"flows": flows})
+    assert r.status_code < 300, r.text
+    rows = {r["name"]: r for r in client.get("/api/v1/regions/overview").json()["regions"]}
+    assert rows["dc"]["endpoints"] == 3  # web01 (imported) + the two with allowed traffic
+    assert rows["dc"]["connections_within"] == 4
+
+
+def test_endpoints_show_region(client):
+    _dc_and_azure(client)
+    _import_servers(client, "name,ip,tags\nweb01,10.10.1.1,role=web\nlost,192.168.7.7,role=web\n")
+    want = {"10.10.1.1": "dc", "192.168.7.7": None}
+    for params in ({}, {"label": "role=web"}):
+        items = client.get("/api/v1/endpoints", params=params).json()["items"]
+        assert {e["ip"]: e["region"] for e in items} == want
+    ep = next(e for e in items if e["region"])
+    assert client.patch(f"/api/v1/endpoints/{ep['id']}", json={"zone": "dmz"}).json()["region"] == "dc"

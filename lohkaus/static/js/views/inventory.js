@@ -180,7 +180,7 @@ async function loadEndpoints(body, apps) {
     if (!items.length) { setHTML(box, emptyState('No endpoints', epFilter.q || epFilter.unmapped || epFilter.application || epFilter.environment || epFilter.zone ? 'Nothing matches the filters.' : 'Endpoints appear when flows or a server list are imported.')); return; }
     // value set on the endpoint itself vs inherited from its application
     const eff = (own, effective) => (own ? html`${own}` : effective ? html`<span class="faint" title="inherited from the application">${effective}</span>` : html`<span class="faint">–</span>`);
-    setHTML(box, html`<div class="table-wrap"><table class="tbl" id="ep-tbl"><thead><tr><th>IP</th><th>Hostname</th><th>Type</th><th>Environment</th><th>Zone</th><th>Application</th><th>Labels</th><th>Current subnet</th><th></th></tr></thead>
+    setHTML(box, html`<div class="table-wrap"><table class="tbl" id="ep-tbl"><thead><tr><th>IP</th><th>Hostname</th><th>Type</th><th>Environment</th><th>Zone</th><th>Application</th><th>Labels</th><th>Region</th><th>Current subnet</th><th></th></tr></thead>
       <tbody>${items.map((ep) => html`<tr>
         <td class="mono nowrap" title="last seen ${fmtDate(ep.last_seen)}">${ep.ip}${ep.external ? html` <span class="badge">external</span>` : ''}</td>
         <td class="nowrap">${ep.hostname || ''}</td>
@@ -189,6 +189,7 @@ async function loadEndpoints(body, apps) {
         <td class="ep-zone">${ep.zone || ep.effective_zone ? html`<span class="badge accent">${eff(ep.zone, ep.effective_zone)}</span>` : html`<span class="faint">–</span>`}</td>
         <td><select data-ep="${ep.id}" style="max-width:200px">${appOptions(apps, ep.application_id, '— unmapped —')}</select></td>
         <td><div class="chips">${customLabels(ep.labels).slice(0, 4).map(([k, v]) => html`<span class="badge" title="${k}=${v}">${k}=${v}</span>`)}</div></td>
+        <td class="ep-region nowrap">${ep.region || html`<span class="faint" title="The address is in no region's ranges">–</span>`}</td>
         <td class="mono small">${ep.current_subnet || ''}</td>
         <td class="right"><button class="btn small" data-ep-edit="${ep.id}">Edit</button></td></tr>`)}</tbody></table></div>
       <div class="pager"><span>${fmtNum(epFilter.offset + 1)}–${fmtNum(epFilter.offset + items.length)} of ${fmtNum(total)}</span><span class="spacer"></span>
