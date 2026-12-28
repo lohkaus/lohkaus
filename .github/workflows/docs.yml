@@ -17,6 +17,8 @@ on:
     paths:
       - README.md
       - docs/**
+      - powershell/README.md
+      - exporters/README.md
       - mkdocs.yml
       - scripts/build_docs.py
       - .github/workflows/docs.yml

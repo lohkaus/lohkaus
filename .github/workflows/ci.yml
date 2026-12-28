@@ -1,9 +1,18 @@
 name: CI
 
+# Skipped when a change only touches documentation; docs.yml builds the site for those.
 on:
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - docs/**
+      - mkdocs.yml
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - docs/**
+      - mkdocs.yml
 
 permissions:
   contents: read
