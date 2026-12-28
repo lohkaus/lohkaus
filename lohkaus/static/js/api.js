@@ -39,6 +39,7 @@ function describeError(status, body) {
     if (Array.isArray(d)) {
       return d.map((x) => (x && x.msg ? `${(x.loc || []).filter((l) => l !== 'body').join('.')}: ${x.msg}` : JSON.stringify(x))).join('\n');
     }
+    if (d && typeof d.message === 'string') return [d.message, ...(d.warnings || []).slice(0, 3)].join('\n');
     if (d) return JSON.stringify(d);
   }
   if (typeof body === 'string' && body.trim()) return body.slice(0, 300);

@@ -55,7 +55,7 @@ const importFields = () => html`
     <div class="dropzone" id="ra-drop" tabindex="0" role="button" aria-label="Choose or drop a configuration file">
       <div class="big">⇪</div>
       <div><b>Drop a firewall configuration export</b> or click to choose</div>
-      <div class="hint">Palo Alto PAN-OS (set commands or XML) · FortiGate · Cisco ASA · iptables-save · nft list ruleset · NVIDIA Onyx / Cumulus ACLs · VMware NSX (Policy API JSON) · Azure Firewall (policy / ARM JSON) — max 20 MB</div>
+      <div class="hint">Palo Alto PAN-OS (set commands or XML) · FortiGate · Cisco ASA · iptables-save · nft list ruleset · NVIDIA Onyx / Cumulus ACLs · VMware NSX (Policy API JSON: infra tree, or security-policies with each policy's rules) · Azure Firewall (policy / ARM JSON) — max 20 MB</div>
       <div class="file" id="ra-fname"></div>
       <input type="file" id="ra-file" hidden>
     </div>
