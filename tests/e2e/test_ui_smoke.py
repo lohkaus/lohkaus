@@ -342,6 +342,30 @@ def test_flow_map_filters(page):
     no_errors(page)
 
 
+def test_flow_map_zone_dropdown(page):
+    goto(page, "map")
+    page.wait_for_function("() => { const c = document.querySelector('#cy')._cy; return c && c.nodes().length > 5; }")
+    total = page.evaluate("() => document.querySelector('#cy')._cy.nodes().length")
+    assert "All zones" in page.inner_text("#zone-dd-btn")
+    page.click("#zone-dd-btn")
+    page.fill("#zone-input", "pc")
+    assert page.locator("#zone-list label:visible").count() == 1
+    page.check("#zone-list input[value=pci]")
+    # going straight to the other dropdown applies the zones; the reload keeps ticks made there meanwhile
+    page.route("**/api/v1/graph?*", lambda r: (page.wait_for_timeout(500), r.continue_()))
+    page.click("#app-dd-btn")
+    page.check("#app-list input[value=orders]")
+    page.wait_for_function(f"() => document.querySelector('#cy')._cy.nodes().length < {total}")
+    page.unroute("**/api/v1/graph?*")
+    assert "1 zone " in page.inner_text("#zone-dd-btn")
+    assert page.is_checked("#app-list input[value=orders]")
+    page.keyboard.press("Escape")
+    page.click("#f-zones .chip[data-value=pci]")  # the chip removes the zone
+    page.wait_for_function(f"() => document.querySelector('#cy')._cy.nodes().length === {total}")
+    assert "All zones" in page.inner_text("#zone-dd-btn")
+    no_errors(page)
+
+
 def test_admin_tokens_and_audit(page):
     goto(page, "admin")
     page.wait_for_selector("#tok-table tbody tr")
