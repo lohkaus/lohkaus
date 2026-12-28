@@ -2,7 +2,7 @@
 // cloud regions, traffic between regions, and region migrations that refactor subnets on the way.
 // API: /api/v1/regions (see analysis/regions.py).
 import { api, getApplications } from '../api.js';
-import { html, setHTML, fmtNum, fmtBytes, loading, emptyState, toast, toastError, openModal, confirmDialog, formData, download } from '../util.js';
+import { debounce, html, setHTML, fmtNum, fmtBytes, loading, emptyState, toast, toastError, openModal, confirmDialog, formData, download } from '../util.js';
 
 const TABS = [['overview', 'Regions'], ['migration', 'Migration']];
 const KINDS = [['on-prem', 'On-premises data centre'], ['private-cloud', 'Private cloud'], ['public-cloud', 'Public cloud']];
@@ -74,7 +74,7 @@ function renderOverview(body) {
   setHTML(body, html`<div class="tiles">
       ${tile('Regions', fmtNum(s.regions), 'Data centres and cloud regions defined by an admin')}
       ${tile('Endpoints', fmtNum(s.endpoints), 'Internal servers in the inventory, with or without flows')}
-      ${tile('Outside every range', fmtNum(s.unmapped_endpoints), 'Internal endpoints whose address is in no region range', s.unmapped_endpoints ? 'warn' : '')}
+      ${tile('Outside every range', fmtNum(s.unmapped_endpoints), 'Internal endpoints whose address is in no region range', s.unmapped_endpoints ? 'warn' : '', s.unmapped_endpoints ? html`<button class="btn small" type="button" data-outside>Show servers</button>` : '')}
       ${tile('Cross-region', fmtNum(s.cross_region_connections), `${fmtBytes(s.cross_region_bytes)} between regions (internet counts as no region)`, '', s.connections ? `${Math.round(100 * s.cross_region_connections / s.connections)}% of connections` : '')}
     </div>
     ${o.warnings.map((w) => html`<div class="callout warn small" style="margin-bottom:12px">${w}</div>`)}
@@ -85,6 +85,7 @@ function renderOverview(body) {
       ${o.regions.length ? html`<div class="rg-cards" id="rg-cards">${rows.map((r) => regionCard(r))}</div>`
         : emptyState('No regions yet', 'Add your data centres and cloud regions with their address ranges, e.g. helsinki-dc 10.10.0.0/16 and azure-swedencentral 10.100.0.0/16.')}
     </div>
+    ${s.unmapped_endpoints ? html`<div class="card flush" id="rg-outside" style="margin-bottom:16px;scroll-margin-top:12px"></div>` : ''}
     <div class="card flush" style="margin-bottom:16px">
       <div class="card-head" style="padding:12px 14px 0"><h2>Traffic between regions</h2></div>
       ${o.matrix.length ? html`<div class="table-wrap"><table class="tbl" id="rg-matrix"><thead><tr><th>From</th><th>To</th><th class="right">Connections</th><th class="right">Bytes</th><th class="right">Server pairs</th><th>Top services</th></tr></thead>
@@ -94,6 +95,8 @@ function renderOverview(body) {
     ${o.spanning_applications.length ? html`<div class="card flush"><div class="card-head" style="padding:12px 14px 0"><h2>Applications in more than one region</h2></div>
       <div class="table-wrap"><table class="tbl"><thead><tr><th>Application</th><th>Endpoints per region</th></tr></thead>
       <tbody>${o.spanning_applications.slice(0, ROWS).map((a) => html`<tr><td><b>${a.application}</b></td><td class="small">${a.regions.map((r) => `${r.region}: ${r.endpoints}`).join(' · ')}</td></tr>`)}</tbody></table></div></div>` : ''}`);
+  if (s.unmapped_endpoints) renderOutside(body.querySelector('#rg-outside'), o.unmapped);
+  body.querySelectorAll('[data-outside]').forEach((b) => (b.onclick = () => body.querySelector('#rg-outside').scrollIntoView({ behavior: 'smooth' })));
   const nb = body.querySelector('#rg-new');
   if (nb) nb.onclick = () => regionForm(null);
   const cards = body.querySelector('#rg-cards');
@@ -107,6 +110,34 @@ function renderOverview(body) {
       try { await api.del(`/regions/${r.id}`); toast('Region deleted', 'success'); st.overview = null; renderTab(); } catch (err) { toastError(err); }
     }
   };
+}
+
+// The servers whose address is in no region range, and the networks they sit in (= the ranges that are missing).
+function renderOutside(box, u) {
+  let network = '';
+  setHTML(box, html`<div class="card-head" style="padding:12px 14px 0"><h2>Servers outside every range</h2><span class="spacer"></span>
+      <input type="search" id="rg-out-q" placeholder="IP, name, application…" aria-label="Filter servers outside every range" style="width:220px"></div>
+    <p class="muted small" style="padding:0 14px;margin:4px 0 8px">Add the missing networks to a region's address ranges to map these servers. Pick a network to see only its servers.</p>
+    <div class="chips" id="rg-out-nets" style="padding:0 14px 10px;max-height:120px;overflow:auto"></div>
+    <div class="table-wrap" style="max-height:420px"><table class="tbl" id="rg-out-table"><thead><tr><th>IP</th><th>Name</th><th>Application</th><th>Environment</th><th>Current subnet</th></tr></thead><tbody></tbody></table></div>
+    <p class="faint small" id="rg-out-count" style="padding:0 14px"></p>`);
+  const q = box.querySelector('#rg-out-q');
+  const draw = () => {
+    const text = q.value.trim().toLowerCase();
+    const hits = u.servers.filter((x) => (!network || x.network === network)
+      && (!text || [x.ip, x.label, x.application, x.environment, x.subnet].join(' ').toLowerCase().includes(text)));
+    setHTML(box.querySelector('#rg-out-nets'), html`${u.networks.map((n) => html`<button type="button" class="btn small ${n.cidr === network ? 'primary' : ''}" aria-pressed="${n.cidr === network}" data-net="${n.cidr}">${n.cidr} · ${fmtNum(n.endpoints)}</button>`)}`);
+    setHTML(box.querySelector('#rg-out-table tbody'), html`${hits.slice(0, ROWS).map((x) => html`<tr><td class="mono nowrap">${x.ip}</td><td>${x.label !== x.ip ? x.label : ''}</td><td>${x.application || ''}</td><td>${x.environment || ''}</td><td class="mono small">${x.subnet || ''}</td></tr>`)}`);
+    box.querySelector('#rg-out-count').textContent = `${hits.length > ROWS ? `First ${ROWS} of ${fmtNum(hits.length)}` : fmtNum(hits.length)} servers${u.servers.length < u.endpoints ? ` (searching the first ${fmtNum(u.servers.length)} of ${fmtNum(u.endpoints)})` : ''}`;
+  };
+  q.oninput = debounce(draw, 200);
+  box.querySelector('#rg-out-nets').onclick = (e) => {
+    const b = e.target.closest('[data-net]');
+    if (!b) return;
+    network = network === b.dataset.net ? '' : b.dataset.net;
+    draw();
+  };
+  draw();
 }
 
 function regionCard(r) {
@@ -123,6 +154,7 @@ function regionCard(r) {
     <div class="small"><span title="Connections that stay inside the region">⟲ ${fmtNum(r.connections_within)}</span> · <span title="Connections to other regions">→ ${fmtNum(r.connections_out)}</span> · <span title="Connections from other regions">← ${fmtNum(r.connections_in)}</span></div>
     ${r.ranges ? html`<div class="rg-ranges">${r.ranges.map((x) => html`<div class="small"><code>${x.cidr}</code> <span class="faint">${x.description || ''}${x.endpoints ? ` · ${x.endpoints}` : ''}</span></div>`)}</div>`
       : html`<div class="rg-ranges small faint">Addresses outside every range (including the internet)${r.top_subnets && r.top_subnets.length ? html`: ${r.top_subnets.slice(0, 4).map((t) => t.subnet).join(', ')}` : ''}</div>`}
+    ${!r.kind && r.endpoints ? html`<div class="rg-actions"><button class="btn small" type="button" data-outside>Show servers</button></div>` : ''}
     ${reg ? html`<div class="rg-actions"><button class="btn small" type="button" data-migrate="${reg.name}" title="Plan a migration into this region">Migrate here</button>
       <button class="btn small admin-only" type="button" data-edit="${reg.id}">Edit</button> <button class="btn small danger" type="button" data-del="${reg.id}">Delete</button></div>` : ''}
   </div>`;

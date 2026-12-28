@@ -49,6 +49,7 @@ FIRST_HOST_OFFSET = {"public-cloud": 4}
 DEFAULT_FIRST_HOST_OFFSET = 2
 MAX_ROWS = 500
 MAX_SERVICES = 5
+MAX_SERVERS = 10000
 MOVE_FIELDS = ("ip", "label", "application", "zone", "environment", "current_region", "current_subnet",
                "target_region", "target_subnet", "target_cidr", "new_ip")
 
@@ -71,6 +72,11 @@ def _ip(value: Any) -> ipaddress._BaseAddress | None:
         return ipaddress.ip_address(str(value))
     except ValueError:
         return None
+
+
+def _neighbourhood(addr: ipaddress._BaseAddress) -> str:
+    """The /24 (IPv6: /64) around an address: what to look at when no region range covers it."""
+    return str(ipaddress.ip_network((addr, 24 if addr.version == 4 else 64), strict=False))
 
 
 # --------------------------------------------------------------------------- matching
@@ -145,6 +151,7 @@ def overview(regions: list[dict[str, Any]], graph: dict[str, Any]) -> dict[str, 
     subnet_regions: dict[str, Counter] = defaultdict(Counter)
     app_regions: dict[str, Counter] = defaultdict(Counter)
     unmapped_subnets: Counter = Counter()
+    unmapped_servers: list[tuple[ipaddress._BaseAddress, dict[str, Any]]] = []
     for nid, n in nodes.items():
         ip = _node_ip(n)
         reg = matcher.region_of(ip) if ip else None
@@ -155,6 +162,9 @@ def overview(regions: list[dict[str, Any]], graph: dict[str, Any]) -> dict[str, 
             s["external_endpoints"] += 1
         else:
             s["endpoints"] += 1
+            addr = _ip(ip) if reg is None else None
+            if addr is not None:
+                unmapped_servers.append((addr, n))
             if n.get("application"):
                 s["applications"].add(n["application"])
                 app_regions[n["application"]][name] += 1
@@ -207,6 +217,12 @@ def overview(regions: list[dict[str, Any]], graph: dict[str, Any]) -> dict[str, 
     unmapped = region_row(None, UNMAPPED) if UNMAPPED in stats else None
     if unmapped is not None:
         unmapped["top_subnets"] = [{"subnet": sn, "endpoints": c} for sn, c in unmapped_subnets.most_common(20)]
+        unmapped_servers.sort(key=lambda x: (x[0].version, int(x[0])))
+        networks = Counter(_neighbourhood(a) for a, _ in unmapped_servers)
+        unmapped["networks"] = [{"cidr": net, "endpoints": c} for net, c in networks.most_common(MAX_ROWS)]
+        unmapped["servers"] = [{"ip": str(a), "label": n.get("label"), "application": n.get("application"),
+                                "environment": n.get("environment"), "subnet": n.get("subnet"),
+                                "network": _neighbourhood(a)} for a, n in unmapped_servers[:MAX_SERVERS]]
     matrix = sorted(({**{k: v for k, v in p.items() if k != "services"}, "services": _services(p["services"])}
                      for p in pairs.values()), key=lambda p: (-p["connections"], p["source"], p["target"]))
     spanning_subnets = sorted(({"subnet": sn, "regions": [{"region": k, "endpoints": v} for k, v in c.most_common()]}
