@@ -102,7 +102,7 @@ export async function render(el) {
             <div class="dropzone" id="srv-drop" tabindex="0" role="button" aria-label="Choose or drop a server list">
               <div class="big">⇪</div>
               <div><b>Drop a server list here</b> or click to choose</div>
-              <div class="hint">.csv · .json · .ndjson — headers are matched case-insensitively (hostname, ip_address, role, env, security_zone…)</div>
+              <div class="hint">.csv (comma or semicolon separated) · .json · .ndjson — headers are matched case-insensitively (hostname, ip_address, role, env, security_zone…)</div>
               <div class="file" id="srv-fname"></div>
               <input type="file" id="srv-file" accept=".csv,.json,.ndjson,.jsonl,.txt,text/csv,application/json" hidden>
             </div>
