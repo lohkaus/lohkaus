@@ -50,19 +50,12 @@ export async function render(el) {
     <div class="map-toolbar map-filters" id="map-filters">
       <div class="field">Environment <div class="chips" id="f-envs"></div>
         <label class="check small" title="Also show traffic to and from other environments (untick: both ends in the selected environments)"><input type="checkbox" id="f-env-peers" ${state.envPeers ? 'checked' : ''}> + other envs</label></div>
-      <div class="field">Zone <div class="chips" id="f-zones"></div>
-        <label class="check small" title="Also show traffic to and from other zones (untick: both ends in the selected zones)"><input type="checkbox" id="f-zone-peers" ${state.zonePeers ? 'checked' : ''}> + other zones</label></div>
+      <div class="field">Zones
+        <div class="dd-picker">${dropdown('zone', 'zones')}
+        <span class="chips" id="f-zones"></span>
+        <label class="check small" title="Also show traffic to and from other zones (untick: both ends in the selected zones)"><input type="checkbox" id="f-zone-peers" ${state.zonePeers ? 'checked' : ''}> + other zones</label></div></div>
       <div class="field">Applications
-        <div class="app-picker">
-          <div class="dropdown" id="app-dd">
-            <button type="button" class="btn small dd-toggle" id="app-dd-btn" aria-haspopup="listbox" aria-expanded="false">All applications ▾</button>
-            <div class="dd-menu hidden" id="app-dd-menu" role="listbox" aria-multiselectable="true">
-              <input type="search" id="app-input" placeholder="Search applications…" aria-label="Search applications">
-              <div class="dd-actions"><button type="button" class="btn small ghost" id="app-dd-all">Select shown</button><button type="button" class="btn small ghost" id="app-dd-none">Clear</button></div>
-              <div class="dd-list" id="app-list"></div>
-              <div class="dd-foot"><button type="button" class="btn small primary" id="app-dd-apply">Apply</button></div>
-            </div>
-          </div>
+        <div class="dd-picker">${dropdown('app', 'applications')}
         <span class="chips" id="f-apps"></span>
         <label class="check small" title="Also show the applications they talk to"><input type="checkbox" id="f-neighbors" ${state.neighbors ? 'checked' : ''}> + neighbours</label>
         <button class="btn small ghost" id="f-clear" type="button">Clear filters</button></div></div>
@@ -133,30 +126,8 @@ export async function render(el) {
   el.querySelector('#fit').onclick = () => cy && cy.animate({ fit: { padding: 40 }, duration: 250 });
   el.querySelector('#relayout').onclick = () => cy && runLayout(cy, { randomize: true });
   el.querySelector('#png').onclick = () => cy && exportPng(cy, `flowmap-${state.level}.png`);
-  // multi-select dropdown: tick applications, then Apply (or close the menu) to reload
-  const appIn = el.querySelector('#app-input');
-  const menu = el.querySelector('#app-dd-menu');
-  const ddBtn = el.querySelector('#app-dd-btn');
-  let pending = null;
-  const checked = () => Array.from(menu.querySelectorAll('#app-list input:checked')).map((x) => x.value);
-  const applyApps = () => {
-    if (pending === null) return;
-    pending = null;
-    menu.classList.add('hidden'); ddBtn.setAttribute('aria-expanded', 'false');
-    const sel = checked();
-    if (sel.join('\u0000') !== state.apps.join('\u0000')) { state.apps = sel; save(); load(el); }
-  };
-  ddBtn.onclick = () => {
-    if (!menu.classList.contains('hidden')) { applyApps(); return; }
-    pending = true; menu.classList.remove('hidden'); ddBtn.setAttribute('aria-expanded', 'true');
-    appIn.value = ''; filterAppList(el); appIn.focus();
-  };
-  appIn.addEventListener('input', () => filterAppList(el));
-  appIn.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') applyApps(); if (ev.key === 'Escape') { pending = null; menu.classList.add('hidden'); renderFilters(el); } });
-  el.querySelector('#app-dd-all').onclick = () => menu.querySelectorAll('#app-list label:not(.hidden) input').forEach((x) => { x.checked = true; });
-  el.querySelector('#app-dd-none').onclick = () => menu.querySelectorAll('#app-list input').forEach((x) => { x.checked = false; });
-  el.querySelector('#app-dd-apply').onclick = applyApps;
-  const outside = (ev) => { if (pending !== null && !el.querySelector('#app-dd')?.contains(ev.target)) applyApps(); };
+  const dropdowns = [bindDropdown(el, 'zone', 'zones'), bindDropdown(el, 'app', 'apps')];
+  const outside = (ev) => dropdowns.forEach((close) => close(ev));
   document.addEventListener('mousedown', outside);
   el.querySelector('#f-env-peers').addEventListener('change', (ev) => { state.envPeers = ev.target.checked; save(); if (state.envs.length) load(el); });
   el.querySelector('#f-zone-peers').addEventListener('change', (ev) => { state.zonePeers = ev.target.checked; save(); if (state.zones.length) load(el); });
@@ -239,9 +210,66 @@ function trimSmallEdges(g) {
   return out;
 }
 
-function filterAppList(el) {
-  const q = el.querySelector('#app-input').value.trim().toLowerCase();
-  el.querySelectorAll('#app-list label').forEach((l) => l.classList.toggle('hidden', !!q && !l.dataset.name.includes(q)));
+/** Multi-select dropdown with search; `id` prefixes the element ids, `noun` is the plural shown to the user. */
+function dropdown(id, noun) {
+  return html`<div class="dropdown" id="${id}-dd">
+            <button type="button" class="btn small dd-toggle" id="${id}-dd-btn" aria-haspopup="listbox" aria-expanded="false">All ${noun} ▾</button>
+            <div class="dd-menu hidden" id="${id}-dd-menu" role="listbox" aria-multiselectable="true">
+              <input type="search" id="${id}-input" placeholder="Search ${noun}…" aria-label="Search ${noun}">
+              <div class="dd-actions"><button type="button" class="btn small ghost" id="${id}-dd-all">Select shown</button><button type="button" class="btn small ghost" id="${id}-dd-none">Clear</button></div>
+              <div class="dd-list" id="${id}-list"></div>
+              <div class="dd-foot"><button type="button" class="btn small primary" id="${id}-dd-apply">Apply</button></div>
+            </div>
+          </div>`;
+}
+
+/** Tick values, then Apply (or close the menu) to store them in state[key] and reload. Returns the outside-click handler. */
+function bindDropdown(el, id, key) {
+  const menu = el.querySelector(`#${id}-dd-menu`);
+  const btn = el.querySelector(`#${id}-dd-btn`);
+  const input = el.querySelector(`#${id}-input`);
+  const boxes = (sel = 'input') => Array.from(menu.querySelectorAll(`#${id}-list ${sel}`));
+  const isOpen = () => !menu.classList.contains('hidden');
+  const close = () => { menu.classList.add('hidden'); btn.setAttribute('aria-expanded', 'false'); };
+  const apply = () => {
+    if (!isOpen()) return;
+    close();
+    if (!boxes().length) return; // list not loaded yet: keep the saved selection
+    const sel = boxes('input:checked').map((x) => x.value);
+    if (sel.join('\u0000') !== state[key].join('\u0000')) { state[key] = sel; save(); load(el); }
+  };
+  btn.onclick = () => {
+    if (isOpen()) { apply(); return; }
+    menu.classList.remove('hidden'); btn.setAttribute('aria-expanded', 'true');
+    input.value = ''; filterList(el, id); input.focus();
+  };
+  input.addEventListener('input', () => filterList(el, id));
+  input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') apply(); });
+  menu.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { close(); renderFilters(el); btn.focus(); } });
+  el.querySelector(`#${id}-dd-all`).onclick = () => boxes('label:not(.hidden) input').forEach((x) => { x.checked = true; });
+  el.querySelector(`#${id}-dd-none`).onclick = () => boxes().forEach((x) => { x.checked = false; });
+  el.querySelector(`#${id}-dd-apply`).onclick = apply;
+  return (ev) => { if (!el.querySelector(`#${id}-dd`)?.contains(ev.target)) apply(); };
+}
+
+function filterList(el, id) {
+  const q = el.querySelector(`#${id}-input`).value.trim().toLowerCase();
+  el.querySelectorAll(`#${id}-list label`).forEach((l) => l.classList.toggle('hidden', !!q && !l.dataset.name.includes(q)));
+}
+
+/** Button text, removable chips and checkbox list of one dropdown. */
+function renderDropdown(el, id, key, noun, available) {
+  const selected = state[key];
+  setHTML(el.querySelector(`#f-${key}`), html`${selected.map((v) => html`<button type="button" class="chip active" data-filter="${key}" data-value="${v}" title="Remove">${v} ✕</button>`)}`);
+  el.querySelector(`#${id}-dd-btn`).textContent = selected.length ? `${selected.length} ${noun}${selected.length > 1 ? 's' : ''} ▾` : `All ${noun}s ▾`;
+  const list = el.querySelector(`#${id}-list`);
+  // a reload that finishes while the menu is open must not reset ticks that are not applied yet
+  if (!el.querySelector(`#${id}-dd-menu`).classList.contains('hidden') && list.querySelector('input')) return;
+  const names = Array.from(new Set([...(available || []).map((x) => x.name), ...selected])).sort((a, b) => a.localeCompare(b));
+  setHTML(list, names.length
+    ? html`${names.map((v) => html`<label class="dd-item" data-name="${v.toLowerCase()}"><input type="checkbox" value="${v}" ${selected.includes(v) ? 'checked' : ''}> ${v}</label>`)}`
+    : html`<div class="faint small" style="padding:6px">No ${noun}s known</div>`);
+  filterList(el, id);
 }
 
 function syncSegs(el) {
@@ -257,19 +285,10 @@ function chip(filter, value, label, active) {
 function renderFilters(el) {
   const av = graph?.available || {};
   const envs = (av.environments || []).map((x) => x.name);
-  const zones = (av.zones || []).map((x) => x.name);
   for (const v of state.envs) if (!envs.includes(v)) envs.push(v);
-  for (const v of state.zones) if (!zones.includes(v)) zones.push(v);
   setHTML(el.querySelector('#f-envs'), envs.length ? html`${envs.map((v) => chip('envs', v, v, state.envs.includes(v)))}` : html`<span class="faint small">none known</span>`);
-  setHTML(el.querySelector('#f-zones'), zones.length ? html`${zones.map((v) => chip('zones', v, v, state.zones.includes(v)))}` : html`<span class="faint small">none known</span>`);
-  setHTML(el.querySelector('#f-apps'), html`${state.apps.map((v) => html`<button type="button" class="chip active" data-filter="apps" data-value="${v}" title="Remove">${v} ✕</button>`)}`);
-  const apps = (av.applications || []).map((a) => a.name);
-  for (const v of state.apps) if (!apps.includes(v)) apps.push(v);
-  apps.sort((a, b) => a.localeCompare(b));
-  setHTML(el.querySelector('#app-list'), apps.length
-    ? html`${apps.map((v) => html`<label class="dd-item" data-name="${v.toLowerCase()}"><input type="checkbox" value="${v}" ${state.apps.includes(v) ? 'checked' : ''}> ${v}</label>`)}`
-    : html`<div class="faint small" style="padding:6px">No applications known</div>`);
-  el.querySelector('#app-dd-btn').textContent = state.apps.length ? `${state.apps.length} application${state.apps.length > 1 ? 's' : ''} ▾` : 'All applications ▾';
+  renderDropdown(el, 'zone', 'zones', 'zone', av.zones);
+  renderDropdown(el, 'app', 'apps', 'application', av.applications);
   el.querySelector('#drill-back').classList.toggle('hidden', !drill);
 }
 
