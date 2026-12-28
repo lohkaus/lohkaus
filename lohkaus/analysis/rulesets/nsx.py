@@ -4,8 +4,11 @@ Accepted input (one JSON document, a JSON array, or several JSON documents conca
 
 * the hierarchical ``GET /policy/api/v1/infra?filter=Type-Domain|Group|Service|SecurityPolicy|Rule``
   (``children`` / ``Child*`` wrappers are walked);
-* ``GET .../domains/default/security-policies/<id>`` (policies with embedded ``rules``),
-  ``GET .../groups`` and ``GET /policy/api/v1/infra/services`` list responses (``results``).
+* ``GET .../domains/default/security-policies`` (list response, ``results``). NSX leaves the rules
+  out of this list, so add ``GET .../security-policies/<id>`` (policy with embedded ``rules``) or
+  ``GET .../security-policies/<id>/rules`` of each policy. The same policy or rule seen in several
+  documents is merged, and rules from a ``/rules`` list are joined to their policy by path;
+* ``GET .../groups`` and ``GET /policy/api/v1/infra/services`` list responses.
 
 Objects are recognised by ``resource_type``: ``Group`` (``IPAddressExpression``,
 ``PathExpression`` / ``NestedExpression`` to other groups; tag / VM-name ``Condition``,
@@ -126,8 +129,30 @@ class _Collector:
     def __init__(self):
         self.groups: dict[str, dict] = {}
         self.services: dict[str, dict] = {}
-        self.policies: list[tuple[dict, list[dict]]] = []
+        self.policies: dict[str, tuple[dict, list[dict]]] = {}  # by path
         self.loose_rules: list[dict] = []
+
+    def policy(self, path: str, obj: dict) -> list[dict]:
+        """Rules of the policy at ``path``; the fields of ``obj`` are merged into the known ones."""
+        known, rules = self.policies.setdefault(path, ({}, []))
+        known.update(obj)
+        return rules
+
+    def join_rules(self) -> None:
+        """Attach rules of ``/rules`` list responses to their policy and drop repeated rules."""
+        loose, self.loose_rules = self.loose_rules, []
+        for r in loose:
+            parent = r.get("parent_path") or str(r.get("path") or "").rpartition("/rules/")[0]
+            if not parent:
+                self.loose_rules.append(r)
+                continue
+            stub = {} if parent in self.policies else {
+                "id": _tail(parent),
+                "resource_type": "GatewayPolicy" if "/gateway-policies/" in parent else "SecurityPolicy"}
+            self.policy(parent, stub).append(r)
+        for _, rules in self.policies.values():
+            unique = {r.get("id") or r.get("path") or f"#{i}": r for i, r in enumerate(rules)}
+            rules[:] = unique.values()
 
     def visit(self, o, policy_rules: list[dict] | None = None, domain: str = "default") -> None:
         if isinstance(o, list):
@@ -148,8 +173,10 @@ class _Collector:
             self.services[path] = o
             return
         if rt in ("SecurityPolicy", "GatewayPolicy"):
-            rules: list[dict] = []
-            self.policies.append((o, rules))
+            kind = "gateway-policies" if rt == "GatewayPolicy" else "security-policies"
+            path = o.get("path") or (f"/infra/domains/{domain}/{kind}/{o['id']}" if o.get("id")
+                                     else f"#{len(self.policies)}")
+            rules = self.policy(path, o)
             for k, v in o.items():
                 if k in ("rules", "children"):
                     self.visit(v, rules, domain)
@@ -166,6 +193,7 @@ def parse(text: str, device: str | None = None, docs=None) -> ParsedRuleset:
     docs = docs if docs is not None else load_documents(text)
     c = _Collector()
     c.visit(docs)
+    c.join_rules()
     warnings: list[str] = []
     t = ObjectTable(predefined_services={}, any_names=(ANY,), case_insensitive_services=True)
     display: dict[str, str] = {}
@@ -257,16 +285,19 @@ def parse(text: str, device: str | None = None, docs=None) -> ParsedRuleset:
 
     # ---- policies and rules
     entries: list[tuple[tuple, dict, dict | None]] = []
-    for pol, rules in c.policies:
+    without_rules: list[str] = []
+    for n, (pol, rules) in enumerate(c.policies.values()):
+        if not rules and pol.get("rule_count") != 0:
+            without_rules.append(str(pol.get("display_name") or pol.get("id") or "?"))
         gw = pol.get("resource_type") == "GatewayPolicy"
         cats = GW_CATEGORIES if gw else DFW_CATEGORIES
         cat = str(pol.get("category") or "application").lower().replace(" ", "")
         rank = cats.index(cat) if cat in cats else len(cats)
         for r in rules:
-            entries.append(((1 if gw else 0, rank, pol.get("sequence_number") or 0, r.get("sequence_number") or 0),
-                            r, pol))
+            entries.append(((1 if gw else 0, rank, pol.get("sequence_number") or 0, n,
+                             r.get("sequence_number") or 0), r, pol))
     for r in c.loose_rules:
-        entries.append(((0, len(DFW_CATEGORIES), 0, r.get("sequence_number") or 0), r, None))
+        entries.append(((0, len(DFW_CATEGORIES), 0, 0, r.get("sequence_number") or 0), r, None))
     entries.sort(key=lambda e: e[0])
 
     out: list[Rule] = []
@@ -321,6 +352,16 @@ def parse(text: str, device: str | None = None, docs=None) -> ParsedRuleset:
         for n in r.unresolved:
             warnings.append(f"rule {name}: {n!r} could not be resolved to addresses (treated as any)")
         out.append(r)
+    # Most useful hints first: the API error and the UI show the start of the list.
+    if any(g.startswith("/") and "/groups/" in g and g not in c.groups
+           for _, rd, _ in entries for k in ("source_groups", "destination_groups") for g in map(str, rd.get(k) or [])):
+        warnings.insert(0, "some groups used by the rules are not in the input: add the response of "
+                           "GET /policy/api/v1/infra/domains/default/groups to resolve them to addresses")
+    if without_rules:
+        shown = ", ".join(without_rules[:5]) + (", ..." if len(without_rules) > 5 else "")
+        warnings.insert(0, f"{len(without_rules)} policies have no rules in the input ({shown}): the security-policies "
+                           "list response leaves rules out, add the response of GET "
+                           "/policy/api/v1/infra/domains/default/security-policies/<policy-id> for each policy")
     if not out:
         warnings.append("no NSX firewall rules found (expected SecurityPolicy / Rule objects)")
     counts = t.counts()

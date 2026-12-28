@@ -455,6 +455,58 @@ def test_nsx_concatenated_documents_and_gateway():
     assert labels(p.rules[2]) == ["tcp/22"]
 
 
+NSX_POLICIES = "/infra/domains/default/security-policies"
+
+
+def _nsx_policy(pid, seq, **extra):
+    return {"resource_type": "SecurityPolicy", "id": pid, "display_name": pid.upper(), "path": f"{NSX_POLICIES}/{pid}",
+            "parent_path": "/infra/domains/default", "category": "Application", "sequence_number": seq, **extra}
+
+
+def _nsx_rule(pid, rid, seq, **extra):
+    return {"resource_type": "Rule", "id": rid, "path": f"{NSX_POLICIES}/{pid}/rules/{rid}",
+            "parent_path": f"{NSX_POLICIES}/{pid}", "sequence_number": seq, "source_groups": ["10.0.0.0/24"],
+            "destination_groups": ["ANY"], "services": ["ANY"], "action": "ALLOW", **extra}
+
+
+def _nsx_list(*items):
+    return json.dumps({"results": list(items), "result_count": len(items), "sort_by": "display_name"})
+
+
+def test_nsx_security_policies_list_with_policy_details():
+    listing = _nsx_list(_nsx_policy("b", 20), _nsx_policy("a", 10), _nsx_policy("empty", 30, rule_count=0))
+    a = json.dumps(_nsx_policy("a", 10, rules=[_nsx_rule("a", "a2", 20), _nsx_rule("a", "a1", 10)]))
+    b_rules = _nsx_list(_nsx_rule("b", "b1", 5))  # .../security-policies/b/rules
+    p = parse_ruleset(listing + "\n" + a + "\n" + b_rules)
+    assert p.vendor == "nsx" and [r.name for r in p.rules] == ["a1", "a2", "b1"]
+    assert [r.comment for r in p.rules] == ["policy A", "policy A", "policy B"]
+    assert p.meta["objects"]["policies"] == 3 and p.warnings == []
+    # the order of the documents does not matter and repeated rules count once
+    again = parse_ruleset(b_rules + a + listing + a)
+    assert [(r.name, r.comment) for r in again.rules] == [(r.name, r.comment) for r in p.rules]
+
+
+def test_nsx_security_policies_list_with_embedded_rules():
+    p = parse_ruleset(_nsx_list(_nsx_policy("a", 0, rules=[_nsx_rule("a", "x", 1), _nsx_rule("a", "y", 3)]),
+                                _nsx_policy("b", 0, rules=[_nsx_rule("b", "x", 2)])))
+    # same rule id in two policies is fine; policies with equal sequence numbers are not interleaved
+    assert [(r.name, r.comment) for r in p.rules] == [("x", "policy A"), ("y", "policy A"), ("x", "policy B")]
+
+
+def test_nsx_rules_list_only_and_missing_groups():
+    rule = _nsx_rule("a", "a1", 1, source_groups=["/infra/domains/default/groups/g1"])
+    p = parse_ruleset(_nsx_list(rule))
+    assert p.rules[0].comment == "policy a" and p.rules[0].src_unresolved == ["g1"]
+    assert "/domains/default/groups" in p.warnings[0]
+
+
+def test_nsx_security_policies_list_without_rules(client):
+    listing = _nsx_list(_nsx_policy("a", 10), _nsx_policy("b", 20))
+    r = client.post(f"{API}/import", content=listing)
+    assert r.status_code == 422
+    assert "2 policies have no rules in the input (A, B)" in r.json()["detail"]["warnings"][0]
+
+
 # --------------------------------------------------------------------------- Azure Firewall
 def test_azure_firewall_policy_arm():
     p = parse_ruleset(fixture("azure_firewall_policy.json"))
