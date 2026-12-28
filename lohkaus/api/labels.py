@@ -1,5 +1,5 @@
 """Labels: key/value metadata on endpoints (built-in ``app`` / ``env`` / ``zone`` / ``type`` plus custom keys
-stored in endpoint tags), suggestions from naming conventions and traffic, and CMDB / ServiceNow import.
+stored in endpoint tags), suggestions from naming conventions and traffic, and CMDB import (ServiceNow or any other).
 
 See ``analysis/labels.py``.
 """
@@ -19,6 +19,8 @@ from ..audit import record
 from ..models import Application, Endpoint, Flow
 from ..services.formats import FormatError, detect_format, parse_records
 from ..services.graph import load_endpoint_index
+from ..services.ingest import normalise_ip
+from ..services.mapping import apply_mappings
 from .common import DB
 
 router = APIRouter(prefix="/api/v1/labels", tags=["labels"])
@@ -169,11 +171,13 @@ def apply_suggestions(body: ApplyBody, request: Request, db: Session = DB) -> di
 async def import_labels(
     request: Request,
     format: Literal["csv", "ndjson", "json"] | None = Query(None),
+    create_missing: bool = Query(False, description="create an endpoint for every IP address not in the inventory yet"),
     db: Session = DB,
 ) -> dict[str, Any]:
-    """Import labels from a CMDB / ServiceNow export (multipart ``file`` or raw body; CSV, JSON array, NDJSON or a
-    ServiceNow Table API answer ``{"result": [...]}``). Rows match endpoints by IP address, else by host name;
-    every other column becomes a label (``u_`` prefixes and ``sys_*`` columns are handled)."""
+    """Import labels from the export of any CMDB (multipart ``file`` or raw body; CSV separated by commas or
+    semicolons, JSON array, NDJSON or a ServiceNow Table API answer ``{"result": [...]}``). Rows match endpoints by
+    IP address, else by host name; every other column becomes a label (``u_`` prefixes and ``sys_*`` columns are
+    handled). Rows that match nothing are skipped unless ``create_missing`` is set; creating needs an IP address."""
     filename = None
     if request.headers.get("content-type", "").startswith("multipart/form-data"):
         form = await request.form()
@@ -195,6 +199,22 @@ async def import_labels(
     rows, errors = core.cmdb_rows(raw)
     eps = list(db.scalars(select(Endpoint).options(selectinload(Endpoint.application))))
     by_ip = {e.ip: e for e in eps}
+    new_ips: set[str] = set()
+    for row in rows:
+        ips = []
+        for raw_ip in row["ips"]:
+            try:
+                ips.append(normalise_ip(raw_ip))
+            except ValueError:
+                errors.append(f"{row['hostname'] or 'row'}: invalid IP address {raw_ip!r}")
+        row["ips"] = ips
+        for ip in ips if create_missing else []:
+            if ip not in by_ip:
+                ep = by_ip[ip] = Endpoint(ip=ip, hostname=(row["hostname"] or "")[:255] or None, external=False, tags={})
+                db.add(ep)
+                eps.append(ep)
+                new_ips.add(ip)
+    db.flush()  # ids for the new endpoints
     by_name: dict[str, list[Endpoint]] = defaultdict(list)
     for e in eps:
         if e.hostname:
@@ -211,15 +231,19 @@ async def import_labels(
             h = row["hostname"].lower()
             targets = by_name.get(h) or by_name.get(h.split(".")[0]) or []
         if not targets:
-            unmatched.append(row["hostname"] or ", ".join(row["ips"]))
+            unmatched.append(row["hostname"] or ", ".join(row["ips"]) or "(no valid IP address)")
             continue
         for ep in {id(t): t for t in targets}.values():
-            matched.add(ep.id)
-            if apply_labels(db, ep, row["labels"], [], apps):
-                updated += 1
+            changed = apply_labels(db, ep, row["labels"], [], apps)
+            if ep.ip not in new_ips:
+                matched.add(ep.id)
+                updated += changed
         keys.update(row["labels"].keys())
+    if new_ips:
+        db.flush()
+        apply_mappings(db, ips=new_ips)  # CIDR mappings fill what the file does not say
     db.commit()
-    result = {"rows": len(rows), "matched": len(matched), "updated": updated, "unmatched": len(unmatched),
+    result = {"rows": len(rows), "created": len(new_ips), "matched": len(matched), "updated": updated, "unmatched": len(unmatched),
               "unmatched_examples": unmatched[:20], "errors": errors[:50], "keys": dict(keys.most_common())}
     record(request, "labels.import", fmt, {k: v for k, v in result.items() if isinstance(v, int)})
     return result

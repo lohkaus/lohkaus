@@ -79,11 +79,12 @@ function appForm(app, zones) {
   openModal(app ? `Edit ${app.name}` : 'New application', html`<div class="form-grid">
     <label class="field">Name *<input type="text" name="name" required value="${a.name || ''}"></label>
     <label class="field">Zone<input type="text" name="zone" list="zone-list" value="${a.zone || ''}" placeholder="dmz, app, data, pci…"></label>
-    <label class="field">Environment<input type="text" name="environment" list="env-list" value="${a.environment || ''}"></label>
+    <label class="field">Environment<input type="text" name="environment" list="env-list" value="${a.environment || ''}" placeholder="optional"></label>
     <label class="field">Owner<input type="text" name="owner" value="${a.owner || ''}"></label>
     <label class="field">Criticality<select name="criticality">${CRITICALITY.map((c) => html`<option value="${c}" ${c === (a.criticality || '') ? 'selected' : ''}>${c || '—'}</option>`)}</select></label>
     <label class="field">Tags<input type="text" name="tags" value="${tagList(a.tags).join(', ')}" placeholder="pci, team=shop"></label>
     <label class="field span-2">Description<input type="text" name="description" value="${a.description || ''}"></label>
+    <p class="span-2 hint">Only the name is required. Zone and environment are defaults for servers that don't have their own, so leave Environment empty if the application runs in several.</p>
     <datalist id="zone-list">${zones.map((z) => html`<option value="${z}">`)}</datalist>
     <datalist id="env-list"><option value="production"><option value="staging"><option value="test"><option value="development"></datalist></div>`, {
     onSubmit: async (form) => {
@@ -375,8 +376,10 @@ async function renderLabels(body) {
       </div>
       <div class="card">
         <h2>Import from CMDB</h2>
-        <p class="small muted">CSV, JSON or NDJSON export (ServiceNow <code>cmdb_ci_server</code> lists and Table API answers work as is). Rows match endpoints by IP, else by host name; every other column becomes a label.</p>
+        <p class="small muted">Works with an export from any CMDB: CSV (comma or semicolon separated), JSON or NDJSON with a header such as <code>name</code>, <code>ip_address</code>, <code>application</code>, <code>environment</code>. ServiceNow <code>cmdb_ci_server</code> lists and Table API answers work as is.</p>
+        <p class="small muted">Rows match servers already in Lohkaus by IP address, else by host name; every other column becomes a label. Rows that match no server are skipped as “unmatched” unless you create the missing servers.</p>
         <form id="lbl-import"><input type="file" name="file" accept=".csv,.json,.ndjson,.jsonl,text/csv,application/json" required>
+          <label class="check" style="margin-top:10px"><input type="checkbox" name="create_missing"> Create missing servers (needs an IP address)</label>
           <div class="form-actions"><button class="btn" type="submit">Import</button></div></form>
         <div id="lbl-import-result" class="small"></div>
       </div>
@@ -417,11 +420,15 @@ async function renderLabels(body) {
     const file = e.target.elements.file.files[0];
     if (!file) { toast('Choose a file', 'error'); return; }
     try {
-      const r = await api.upload('/labels/import', file);
-      toast(`Labels imported: ${fmtNum(r.matched)} endpoints matched`, 'success');
+      const create = e.target.elements.create_missing.checked;
+      const r = await api.upload('/labels/import', file, { create_missing: create });
+      toast(`CMDB imported: ${fmtNum(r.created)} servers created, ${fmtNum(r.matched)} matched, ${fmtNum(r.unmatched)} unmatched`, r.created || r.matched ? 'success' : 'info');
+      invalidate('apps');
       renderLabels(body).then(() => {
         const box = body.querySelector('#lbl-import-result');
-        if (box) setHTML(box, html`<p>${fmtNum(r.rows)} rows · ${fmtNum(r.matched)} matched · ${fmtNum(r.updated)} updated · ${fmtNum(r.unmatched)} unmatched</p>${r.errors && r.errors.length ? html`<ul>${r.errors.slice(0, 5).map((x) => html`<li>${x}</li>`)}</ul>` : ''}`);
+        if (box) setHTML(box, html`<p>${fmtNum(r.rows)} rows · ${fmtNum(r.created)} created · ${fmtNum(r.matched)} matched · ${fmtNum(r.updated)} updated · ${fmtNum(r.unmatched)} unmatched</p>
+          ${r.unmatched ? html`<p>Unmatched rows were skipped: no server in Lohkaus has their IP address or host name. ${create ? 'They could not be created because they have no valid IP address.' : 'To add them, choose the file again and tick “Create missing servers”.'}</p>
+            <p class="muted">${r.unmatched_examples.slice(0, 5).join(', ')}${r.unmatched > 5 ? ' …' : ''}</p>` : ''}${r.errors && r.errors.length ? html`<ul>${r.errors.slice(0, 5).map((x) => html`<li>${x}</li>`)}</ul>` : ''}`);
       });
     } catch (err) { toastError(err); }
   };

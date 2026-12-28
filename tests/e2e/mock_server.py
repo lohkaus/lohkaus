@@ -1009,6 +1009,7 @@ def _add_label_routes(app: FastAPI, st: Store, V: str) -> None:
     from collections import Counter
 
     from lohkaus.analysis import labels as core
+    from lohkaus.services.formats import parse_csv
 
     def index():
         out = {}
@@ -1074,18 +1075,24 @@ def _add_label_routes(app: FastAPI, st: Store, V: str) -> None:
         return {"matched": n, "updated": n, "missing": []}
 
     @app.post(V + "/labels/import")
-    async def labels_import(request: Request):
+    async def labels_import(request: Request, create_missing: bool = False):
         form = await request.form()
         data = await form["file"].read()
-        rows, errors = core.cmdb_rows(list(csv.DictReader(io.StringIO(data.decode()))))
-        matched = 0
+        rows, errors = core.cmdb_rows(list(parse_csv(data)))
+        matched, unmatched, created = 0, [], 0
         for row in rows:
+            hit = False
             for e in st.endpoints:
                 if e["ip"] in row["ips"] or (row["hostname"] and e["hostname"] == row["hostname"]):
                     write(e, row["labels"])
                     matched += 1
-        return {"rows": len(rows), "matched": matched, "updated": matched, "unmatched": len(rows) - matched,
-                "unmatched_examples": [], "errors": errors, "keys": {}}
+                    hit = True
+            if not hit and create_missing and row["ips"]:
+                created += 1
+            elif not hit:
+                unmatched.append(row["hostname"])
+        return {"rows": len(rows), "created": created, "matched": matched, "updated": matched,
+                "unmatched": len(unmatched), "unmatched_examples": unmatched, "errors": errors, "keys": {}}
 
 
 def _add_core_routes(app: FastAPI, st: Store, V: str) -> None:
