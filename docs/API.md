@@ -388,7 +388,8 @@ function Get-NsxList($path) { $c = ''; do { $r = Get-Nsx "${path}?page_size=1000
 $d = 'domains/default'
 $list = @(Get-NsxList "$d/security-policies")
 $rules = ($list | ConvertFrom-Json).results.id | ForEach-Object { Get-Nsx "$d/security-policies/$_" }
-$list + $rules + @(Get-NsxList "$d/groups") + @(Get-NsxList 'services') | Set-Content nsx-export.json -Encoding utf8
+$all = @($list; $rules; Get-NsxList "$d/groups"; Get-NsxList 'services') | Where-Object { $_ }  # JSON texts, failed calls dropped
+"[$($all -join ",`n")]" | Set-Content nsx-export.json -Encoding utf8  # one JSON array
 ```
 
 Import `nsx-export.json` as usual. If the account can't read the groups or services either, those calls print an error and the rest of the file is still usable.
