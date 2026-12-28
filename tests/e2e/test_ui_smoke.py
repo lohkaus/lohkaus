@@ -63,6 +63,13 @@ def test_summary_front_page(page):
     no_errors(page)
 
 
+def test_version_in_sidebar(page):
+    goto(page, "")
+    page.wait_for_selector("#app-version:not([hidden])")
+    assert page.inner_text("#app-version") == "v0.1.0-mock"
+    no_errors(page)
+
+
 def test_overview(page):
     goto(page, "overview")
     page.wait_for_selector("#ov-tiles .tile")

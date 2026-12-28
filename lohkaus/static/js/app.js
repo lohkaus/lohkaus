@@ -1,6 +1,6 @@
 // Entry point: hash router, theme + API key handling.
 import { $, $$, html, setHTML, toast, toastError, openModal } from './util.js';
-import { getApiKey, setApiKey, featureOn } from './api.js';
+import { api, getApiKey, setApiKey, featureOn } from './api.js';
 import * as summary from './views/summary.js';
 import * as overview from './views/overview.js';
 import * as flowmap from './views/flowmap.js';
@@ -70,6 +70,17 @@ function effectiveTheme() {
   return document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 }
 
+/* Server version at the bottom of the sidebar; stays hidden if it can't be read. */
+async function showVersion() {
+  try {
+    const { version } = await api.get('/health');
+    if (!version) return;
+    const el = $('#app-version');
+    el.textContent = `v${version}`;
+    el.hidden = false;
+  } catch (e) { console.warn('version not available', e); }
+}
+
 function init() {
   applyTheme(localStorage.getItem('lohkaus.theme'));
   $('#theme-toggle').onclick = () => {
@@ -87,6 +98,7 @@ function init() {
   };
   if (typeof window.cytoscape !== 'function') toast('Graph library failed to load (static/vendor/cytoscape.min.js)', 'error');
   window.addEventListener('hashchange', route);
+  showVersion();
   initAuth().then((ok) => { if (ok) route(); });
 }
 
