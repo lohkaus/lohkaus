@@ -197,6 +197,8 @@ def test_imported_servers_without_flows_count(client):
     assert rows["dc"]["endpoints"] == 3 and rows["dc"]["applications"] == 1 and rows["dc"]["ranges"][0]["endpoints"] == 3
     assert rows["azure"]["endpoints"] == 1
     assert o["summary"]["endpoints"] == 5 and o["summary"]["unmapped_endpoints"] == 1 and o["matrix"] == []
+    assert o["unmapped"]["servers"] == [{"ip": "192.168.7.7", "label": "lost", "application": None, "environment": None,
+                                         "subnet": None, "network": "192.168.7.0/24"}]
     m = client.post("/api/v1/regions/migration", json={"target_region": "azure", "source_region": "dc"}).json()
     assert {x["ip"] for x in m["moves"]} == {"10.10.1.1", "10.10.1.2", "10.10.1.3"}
     assert m["subnets"][0]["cidr"] == "10.120.0.16/28"  # around the idle server already in the target
@@ -227,3 +229,13 @@ def test_endpoints_show_region(client):
         assert {e["ip"]: e["region"] for e in items} == want
     ep = next(e for e in items if e["region"])
     assert client.patch(f"/api/v1/endpoints/{ep['id']}", json={"zone": "dmz"}).json()["region"] == "dc"
+
+
+def test_overview_lists_servers_outside_every_range():
+    ips = ["192.168.10.9", "192.168.2.30", "192.168.2.4", "fd00::5"]
+    graph = {"nodes": [*GRAPH["nodes"], *(node(ip, None, None, ntype="unmapped") for ip in ips)], "edges": []}
+    u = core.overview(REGIONS, graph)["unmapped"]
+    assert [s["ip"] for s in u["servers"]] == ["192.168.2.4", "192.168.2.30", "192.168.10.9", "fd00::5"]  # no 8.8.8.8
+    assert len(u["servers"]) == u["endpoints"]
+    assert u["networks"][0] == {"cidr": "192.168.2.0/24", "endpoints": 2}
+    assert {n["cidr"] for n in u["networks"]} == {"192.168.2.0/24", "192.168.10.0/24", "fd00::/64"}
