@@ -219,6 +219,7 @@ def test_inventory_endpoint_attributes(page):
     page.wait_for_selector("#ep-tbl tbody tr")
     head = page.inner_text("#ep-tbl thead")
     assert "Type" in head and "Environment" in head and "Zone" in head
+    assert "Region" in head and "helsinki-dc" in page.locator("#ep-tbl tbody td.ep-region").all_inner_texts()
     page.select_option("#ep-env", "test")
     page.wait_for_function("() => (document.querySelector('#ep-tbl')?.innerText || '').includes('orders-test')")
     assert all("test" in t for t in page.locator("#ep-tbl tbody td.ep-env").all_inner_texts())

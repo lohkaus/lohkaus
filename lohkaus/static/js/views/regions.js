@@ -73,7 +73,7 @@ function renderOverview(body) {
   const rows = [...o.regions, ...(o.unmapped ? [o.unmapped] : [])];
   setHTML(body, html`<div class="tiles">
       ${tile('Regions', fmtNum(s.regions), 'Data centres and cloud regions defined by an admin')}
-      ${tile('Endpoints', fmtNum(s.endpoints), 'Internal endpoints in the flow data')}
+      ${tile('Endpoints', fmtNum(s.endpoints), 'Internal servers in the inventory, with or without flows')}
       ${tile('Outside every range', fmtNum(s.unmapped_endpoints), 'Internal endpoints whose address is in no region range', s.unmapped_endpoints ? 'warn' : '')}
       ${tile('Cross-region', fmtNum(s.cross_region_connections), `${fmtBytes(s.cross_region_bytes)} between regions (internet counts as no region)`, '', s.connections ? `${Math.round(100 * s.cross_region_connections / s.connections)}% of connections` : '')}
     </div>
@@ -89,7 +89,7 @@ function renderOverview(body) {
       <div class="card-head" style="padding:12px 14px 0"><h2>Traffic between regions</h2></div>
       ${o.matrix.length ? html`<div class="table-wrap"><table class="tbl" id="rg-matrix"><thead><tr><th>From</th><th>To</th><th class="right">Connections</th><th class="right">Bytes</th><th class="right">Server pairs</th><th>Top services</th></tr></thead>
         <tbody>${o.matrix.map((p) => html`<tr><td><b>${p.source}</b></td><td><b>${p.target}</b></td><td class="right">${fmtNum(p.connections)}</td><td class="right">${fmtBytes(p.bytes)}</td><td class="right">${fmtNum(p.edges)}</td><td class="small muted">${svc(p.services)}</td></tr>`)}</tbody></table></div>`
-        : html`<div style="padding:0 14px 14px">${emptyState('No traffic between regions', 'Every connection stays inside one region.')}</div>`}
+        : html`<div style="padding:0 14px 14px">${s.connections ? emptyState('No traffic between regions', 'Every connection stays inside one region.') : emptyState('No allowed traffic yet', 'Import flows to see the traffic between regions.')}</div>`}
     </div>
     ${o.spanning_applications.length ? html`<div class="card flush"><div class="card-head" style="padding:12px 14px 0"><h2>Applications in more than one region</h2></div>
       <div class="table-wrap"><table class="tbl"><thead><tr><th>Application</th><th>Endpoints per region</th></tr></thead>

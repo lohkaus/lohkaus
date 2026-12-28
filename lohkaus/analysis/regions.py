@@ -132,7 +132,8 @@ def _region_meta(r: dict[str, Any]) -> dict[str, Any]:
 def overview(regions: list[dict[str, Any]], graph: dict[str, Any]) -> dict[str, Any]:
     """Endpoints, applications and subnets per region, and the traffic between regions.
 
-    ``graph`` is an endpoint-level flow graph (``GET /api/v1/graph?level=endpoint``).
+    ``graph`` is an endpoint-level flow graph (``GET /api/v1/graph?level=endpoint``) that also holds the
+    inventory's servers without flows as nodes without edges.
     """
     matcher = RegionMatcher(regions)
     nodes = {str(n["id"]): n for n in graph.get("nodes", []) if n.get("type") != "group"}
@@ -315,10 +316,10 @@ def migrate(
     unknown_ips = sorted(ips - set(index))
     warnings: list[str] = []
     if unknown_ips:
-        warnings.append(f"{len(unknown_ips)} server(s) not in the flow data: {', '.join(unknown_ips[:5])}")
+        warnings.append(f"{len(unknown_ips)} server(s) not in the inventory: {', '.join(unknown_ips[:5])}")
     known_apps = {ep["application"] for ep in index.values() if ep.get("application")}
     if apps - known_apps:
-        warnings.append(f"application(s) not in the flow data: {', '.join(sorted(apps - known_apps)[:5])}")
+        warnings.append(f"application(s) without known servers: {', '.join(sorted(apps - known_apps)[:5])}")
 
     selected: list[str] = []
     already = 0
@@ -337,6 +338,10 @@ def migrate(
     if not selected:
         raise RegionError("nothing to migrate: the selection has no endpoints outside the target region")
     moved = set(selected)
+    with_traffic = {str(e[k]) for e in graph.get("edges", []) for k in ("source", "target")}
+    idle = sum(1 for ip in selected if index[ip]["node"] not in with_traffic)
+    if idle:
+        warnings.append(f"{idle} moving server(s) have no allowed traffic in the flow data; their dependencies are unknown")
 
     # ---- group the moved endpoints into target subnets
     rec_lay = recommendation_layout(index, recommendation) if opts["strategy"] == "recommendation" else None
@@ -381,6 +386,7 @@ def migrate(
         a = _ip(_node_ip(n)) if n.get("type") != "group" else None
         if a is not None and str(a) not in moved and any(a.version == r.version and a in r for r in ranges):
             taken.append(ipaddress.ip_network(a))
+    taken = [n for v in (4, 6) for n in ipaddress.collapse_addresses(t for t in taken if t.version == v)]
     order = sorted(groups, key=lambda nm: (-len(groups[nm]["members"]), nm))
     cidrs: dict[str, ipaddress._BaseNetwork | None] = {}
     for name in order:

@@ -40,6 +40,7 @@ def build_graph(
     neighbors: bool = True,
     group_by: str | None = None,
     facets: bool = True,
+    include_idle: bool = False,
 ) -> dict:
     """Build the flow graph.
 
@@ -48,7 +49,11 @@ def build_graph(
     ``applications``) are applied per flow on the endpoints' effective values; ``group_by`` in
     {"zone", "environment", "subnet"} aggregates nodes into group nodes (``application`` == level
     application). ``facets`` adds ``available`` (environments / zones / applications in the unfiltered data).
+    ``include_idle`` (endpoint level, no filters) also adds the inventory's endpoints without matching flows
+    as nodes without edges, see :func:`_known_server`.
     """
+    if include_idle and level != "endpoint":
+        raise ValueError("include_idle needs level='endpoint'")
     if level not in LEVELS:
         raise ValueError(f"level must be one of {LEVELS}")
     if action not in ACTIONS:
@@ -175,6 +180,13 @@ def build_graph(
 
     out = finalize_graph(level, nodes, member_edges, min_connections=min_connections,
                          group_by=group_by if group_by in GROUP_KINDS else None)
+    if include_idle:
+        present = {n["id"] for n in out["nodes"]}
+        in_flows = set(db.scalars(select(Flow.src_ip).union(select(Flow.dst_ip))))
+        idle = [ensure_node(f"ip:{ip}") for ip, ep in endpoints.items()
+                if f"ip:{ip}" not in present and _known_server(ep, ip in in_flows)
+                and (include_external or not is_external(ip))]
+        out["nodes"] = sorted(out["nodes"] + idle, key=lambda n: (n["type"], n["id"]))
     out["group_by"] = group_by
     out["filters"] = flt.describe()
     if facet_acc is not None:
@@ -424,9 +436,20 @@ def load_endpoint_index(db: Session) -> tuple[dict[str, dict[str, Any]], dict[st
             "environment": env or (app["environment"] if app else None),
             "core_service": str(tags["core_service"]) if tags.get("core_service") else None,
             "tags": tags,
+            "described": bool(hostname or stype or env or zone or tags),
         }
         endpoints[ip]["labels"] = label_model.effective(endpoints[ip], app["tags"] if app else None)
     return endpoints, {a["name"]: a for a in apps.values()}
+
+
+def _known_server(ep: dict[str, Any], in_flows: bool) -> bool:
+    """A server from the inventory, not just an address in someone's denied traffic.
+
+    Imported servers are in no flow at all or carry their own attributes (name, type, environment,
+    zone, tags). Bare addresses that only appear in flows (e.g. the targets of a blocked port scan) do not
+    count; an application alone does not either, because CIDR mappings assign one to every address.
+    """
+    return not in_flows or ep["described"]
 
 
 def _dominant(values: list[str | None]) -> tuple[str | None, list[str]]:

@@ -146,7 +146,12 @@ def create_region(body: RegionCreate, request: Request, db: Session = DB) -> dic
 def _graph(db: Session) -> dict[str, Any]:
     from ..services.graph import build_graph
 
-    return build_graph(db, level="endpoint", action="allow", include_external=True, facets=False)
+    return build_graph(db, level="endpoint", action="allow", include_external=True, facets=False,
+                       include_idle=True)
+
+
+def region_matcher(db: Session) -> core.RegionMatcher:
+    return core.RegionMatcher(regions_dicts(db))
 
 
 def regions_dicts(db: Session) -> list[dict[str, Any]]:

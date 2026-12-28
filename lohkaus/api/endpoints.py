@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 from ..analysis import labels
 from ..models import Application, Endpoint
 from .common import DB, endpoint_out, not_found, resolve_application
+from .regions import region_matcher
 
 router = APIRouter(prefix="/api/v1/endpoints", tags=["endpoints"])
 
@@ -55,6 +56,7 @@ def list_endpoints(
     db: Session = DB,
 ) -> dict:
     """List endpoints. ``environment`` / ``zone`` match the *effective* value (endpoint's, else its app's)."""
+    regions = region_matcher(db)
     conds = []
     if environment:
         app_env = select(Application.environment).where(Application.id == Endpoint.application_id).scalar_subquery()
@@ -83,14 +85,14 @@ def list_endpoints(
         everything = db.scalars(
             select(Endpoint).options(selectinload(Endpoint.application)).where(*conds).order_by(Endpoint.ip)
         ).all()
-        hits = [o for o in (endpoint_out(e) for e in everything) if labels.matches(o["labels"], selector)]
+        hits = [o for o in (endpoint_out(e, region=regions.region_of(e.ip)) for e in everything) if labels.matches(o["labels"], selector)]
         return {"total": len(hits), "items": hits[offset: offset + limit]}
     total = db.scalar(select(func.count()).select_from(Endpoint).where(*conds)) or 0
     rows = db.scalars(
         select(Endpoint).options(selectinload(Endpoint.application)).where(*conds)
         .order_by(Endpoint.ip).limit(limit).offset(offset)
     ).all()
-    return {"total": total, "items": [endpoint_out(e) for e in rows]}
+    return {"total": total, "items": [endpoint_out(e, region=regions.region_of(e.ip)) for e in rows]}
 
 
 @router.patch("/{endpoint_id}")
@@ -117,7 +119,7 @@ def update_endpoint(endpoint_id: int, body: EndpointPatch, db: Session = DB) -> 
     db.commit()
     db.refresh(ep)
     db.refresh(ep, ["application"])
-    return endpoint_out(ep)
+    return endpoint_out(ep, region=region_matcher(db).region_of(ep.ip))
 
 
 @router.post("/bulk-assign")
