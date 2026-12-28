@@ -66,8 +66,14 @@ def _to_text(data: bytes | str) -> str:
     return data.lstrip("\ufeff")
 
 
+def csv_delimiter(text: str) -> str:
+    """``,`` or ``;`` (Excel in many European locales): the one that splits the header row into more columns."""
+    return max(",;", key=lambda d: len(next(csv.reader(io.StringIO(text), delimiter=d), [])))
+
+
 def parse_csv(data: bytes | str) -> Iterator[dict[str, Any]]:
-    reader = csv.DictReader(io.StringIO(_to_text(data)))
+    text = _to_text(data)
+    reader = csv.DictReader(io.StringIO(text), delimiter=csv_delimiter(text))
     if reader.fieldnames is None:
         return
     reader.fieldnames = [(f or "").strip().lower() for f in reader.fieldnames]

@@ -117,3 +117,40 @@ def test_labels_api_set_suggest_apply_import_and_filter(client):
     r = client.put(f"{API}/labels", json={"ips": ["10.0.0.1"], "remove": ["location", "env"]})
     ep = client.get(f"{API}/endpoints", params={"q": "10.0.0.1"}).json()["items"][0]
     assert "location" not in ep["labels"] and ep["environment"] is None
+
+
+def test_cmdb_import_creates_missing_servers(client):
+    _seed(client)
+    assert client.post(f"{API}/mappings", json={"cidr": "10.8.0.0/24", "is_subnet": True}).status_code in (200, 201)
+    cmdb = ("Name;IP Address;Application;Environment;Location\r\n"
+            "shop-01;10.0.0.9;shop;prod;hel\r\n"
+            "crm-01;10.8.0.1, 10.8.0.2;crm;test;tku\r\n"
+            "crm-02;;crm;prod;tku\r\n"
+            "crm-03;10.8.0.300;crm;prod;tku\r\n").encode("utf-8-sig")
+    post = {"content": cmdb, "headers": {"content-type": "text/csv"}}
+
+    r = client.post(f"{API}/labels/import", **post).json()
+    assert (r["rows"], r["created"], r["matched"], r["unmatched"]) == (4, 0, 1, 3)
+    assert client.get(f"{API}/endpoints", params={"q": "10.8.0."}).json()["total"] == 0
+
+    r = client.post(f"{API}/labels/import", params={"create_missing": "true"}, **post).json()
+    assert (r["created"], r["matched"], r["updated"], r["unmatched"]) == (2, 1, 0, 2)
+    assert r["unmatched_examples"] == ["crm-02", "crm-03"]
+    assert r["errors"] == ["crm-03: invalid IP address '10.8.0.300'"]
+    items = client.get(f"{API}/endpoints", params={"q": "10.8.0."}).json()["items"]
+    assert sorted(e["ip"] for e in items) == ["10.8.0.1", "10.8.0.2"]
+    for e in items:
+        assert (e["hostname"], e["application"], e["environment"], e["labels"]["location"], e["current_subnet"],
+                e["external"]) == ("crm-01", "crm", "test", "tku", "10.8.0.0/24", False)
+
+    r = client.post(f"{API}/labels/import", params={"create_missing": "true"}, **post).json()
+    assert (r["created"], r["matched"], r["updated"]) == (0, 3, 0)
+
+
+def test_cmdb_import_same_short_name_does_not_hide_a_new_server(client):
+    _seed(client)
+    r = client.post(f"{API}/labels/import", params={"create_missing": "true"}, headers={"content-type": "text/csv"},
+                    content="name,ip,location\nshop-01.test.corp,10.8.0.5,tku\n").json()
+    assert (r["created"], r["matched"]) == (1, 0)
+    ep = client.get(f"{API}/endpoints", params={"q": "10.0.0.9"}).json()["items"][0]
+    assert "location" not in ep["labels"]

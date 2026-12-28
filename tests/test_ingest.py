@@ -164,6 +164,16 @@ def test_formats_roundtrip_and_detection():
     assert parsed == [{"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2"}]
 
 
+@pytest.mark.parametrize("text", [
+    "name;ip;note\na;10.0.0.1;x, y\n",
+    '"name";"ip";"note"\n"a";"10.0.0.1";"x, y"\n',
+    'name,ip,note\na,10.0.0.1,"x, y"\n',
+    '"name","ip","note"\na,10.0.0.1,"x, y"\n',
+])
+def test_csv_comma_or_semicolon(text):
+    assert list(parse_records(text, "csv")) == [{"name": "a", "ip": "10.0.0.1", "note": "x, y"}]
+
+
 def test_large_batch_spanning_multiple_flushes(session):
     recs = generate_records(count=3000, seed=7)
     res = ingest_records(session, recs, source="s", batch_size=500)
