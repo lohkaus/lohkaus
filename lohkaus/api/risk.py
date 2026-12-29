@@ -18,7 +18,7 @@ from ..audit import record
 from ..auth import current_principal
 from ..models import Recommendation, VulnScan
 from ..services.formats import iso
-from ..services.graph import build_graph
+from ..services.graph import build_graph, load_endpoint_index, load_infra
 from .common import DB, not_found
 
 router = APIRouter(prefix="/api/v1/risk", tags=["risk"])
@@ -39,6 +39,17 @@ def _findings(db: Session) -> list[dict[str, Any]]:
     return out
 
 
+INFRA = Query("", description="hide = leave out crossings to or from infrastructure servers")
+
+
+def _without_infra(db: Session, crossings: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Crossings between other hosts than infrastructure servers (as the flow map hides them) + what was hidden."""
+    infra = load_infra(db, load_endpoint_index(db)[0])
+    kept = [c for c in crossings if c["src"] not in infra and c["dst"] not in infra]
+    servers = {ip for c in crossings for ip in (c["src"], c["dst"]) if ip in infra}
+    return kept, {"hidden_servers": len(servers), "hidden_crossings": len(crossings) - len(kept)}
+
+
 def _scan_out(s: VulnScan) -> dict[str, Any]:
     return {"id": s.id, "name": s.name, "format": s.format, "filename": s.filename, "finding_count": s.finding_count,
             "host_count": s.host_count, "warnings": (s.warnings or [])[:20], "created_by": s.created_by,
@@ -46,12 +57,17 @@ def _scan_out(s: VulnScan) -> dict[str, Any]:
 
 
 @router.get("")
-def risk_overview(source: str | None = None, limit: int = Query(500, ge=1, le=core.MAX_ROWS), db: Session = DB):
-    """Risky crossings and host scores, highest first, with a summary."""
+def risk_overview(source: str | None = None, limit: int = Query(500, ge=1, le=core.MAX_ROWS),
+                  infra: Literal["", "show", "hide"] = INFRA, db: Session = DB):
+    """Risky crossings and host scores, highest first, with a summary. ``infra=hide`` filters the crossings and
+    their summary counts; host scores always use all traffic."""
     graph = _graph(db, source)
     vulns = core.vuln_summary(_findings(db))
     crossings = core.risky_crossings(graph, vulns)
     hosts = core.host_scores(graph, vulns, crossings)
+    hidden = {"hidden_servers": 0, "hidden_crossings": 0}
+    if infra == "hide":
+        crossings, hidden = _without_infra(db, crossings)
     by_service: dict[str, dict[str, int]] = {}
     for c in crossings:
         s = by_service.setdefault(c["service"], {"flows": 0, "connections": 0})
@@ -69,6 +85,7 @@ def risk_overview(source: str | None = None, limit: int = Query(500, ge=1, le=co
             "vulnerable_hosts": len(vulns),
             "by_service": by_service,
         },
+        "infra": hidden,
         "crossings": crossings[:limit],
         "hosts": hosts[:limit],
         "ports": [{"protocol": p, "port": port, "service": n, "weight": w} for (p, port), (n, w) in core.RISKY_PORTS.items()],
@@ -76,9 +93,12 @@ def risk_overview(source: str | None = None, limit: int = Query(500, ge=1, le=co
 
 
 @router.get("/crossings.csv")
-def risky_crossings_csv(source: str | None = None, db: Session = DB) -> Response:
+def risky_crossings_csv(source: str | None = None, infra: Literal["", "show", "hide"] = INFRA,
+                        db: Session = DB) -> Response:
     graph = _graph(db, source)
     rows = core.risky_crossings(graph, core.vuln_summary(_findings(db)))
+    if infra == "hide":
+        rows, _ = _without_infra(db, rows)
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=CROSSING_FIELDS, extrasaction="ignore", lineterminator="\n")
     w.writeheader()

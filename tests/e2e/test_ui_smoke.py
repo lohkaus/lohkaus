@@ -788,6 +788,15 @@ def test_risk(page, tmp_path):
     page.wait_for_selector("#rk-cross tbody tr")
     assert "SSH" in page.inner_text("#rk-cross")
     assert page.locator("#rk-tiles .tile").count() == 5
+    # infra servers are shown until they are filtered out
+    rows = page.locator("#rk-cross tbody tr").count()
+    assert "jumphost" in page.inner_text("#rk-cross")
+    page.check("#rk-infra")
+    page.wait_for_selector("#rk-infra-hidden")
+    assert page.locator("#rk-cross tbody tr").count() < rows and "jumphost" not in page.inner_text("#rk-body")
+    page.uncheck("#rk-infra")
+    page.wait_for_selector("#rk-infra-hidden", state="detached")
+    page.wait_for_selector("#rk-cross >> text=jumphost")
     page.click("#rk-tabs [data-tab=hosts]")
     page.wait_for_selector("#rk-hosts tbody tr")
     page.click("#rk-tabs [data-tab=vulns]")
