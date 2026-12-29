@@ -239,10 +239,16 @@ class Store:
             node["zones"] = zones
         return node
 
-    def graph(self, level="application", action="all", min_connections=0, source="", include_external=True, crossing=""):
+    def infra(self) -> dict[str, str]:
+        from lohkaus.analysis.core_services import infra_ips
+
+        eps = {e["ip"]: {**e, "core_service": (e.get("tags") or {}).get("core_service")} for e in self.endpoints}
+        return infra_ips(eps, self.graph(level="endpoint", action="allow", include_external=False))
+
+    def graph(self, level="application", action="all", min_connections=0, source="", include_external=True, crossing="", flows=None):
         nodes: dict[str, dict] = {}
         edges: dict[tuple, dict] = {}
-        for f in self.flows:
+        for f in self.flows if flows is None else flows:
             if action != "all" and f["action"] != action:
                 continue
             if source and f["source"] != source:
@@ -286,8 +292,21 @@ class Store:
         return {"level": level, "nodes": [n for n in nodes.values() if n["id"] in used], "edges": out_edges}
 
     def graph_v2(self, level="application", action="all", min_connections=0, source="", include_external=True, crossing="",
-                 environment="", zone="", applications="", neighbors=True, group_by=""):
-        g = self.graph(level, action, min_connections, source, include_external, crossing)
+                 environment="", zone="", applications="", neighbors=True, group_by="", infra=""):
+        roles = self.infra() if infra else {}
+        hidden = {ip for ip in roles if (self.app_of_ip(ip) or {}).get("name") not in applications.split(",")} if infra == "hide" else set()
+        flows = self.flows
+        kept = [f for f in flows if f["src_ip"] not in hidden and f["dst_ip"] not in hidden]
+        g = self.graph(level, action, min_connections, source, include_external, crossing, flows=kept)
+        for n in g["nodes"]:
+            ips = [n["ip"]] if n["ip"] else [e["ip"] for e in self.endpoints if (self.app_of_ip(e["ip"]) or {}).get("name") == n["application"]]
+            n["ips"] = ips
+            mine = [roles[ip] for ip in ips if ip in roles]
+            if mine and 2 * len(mine) >= len(ips):
+                n["infra"] = mine[0]
+        seen = {ip for f in flows for ip in (f["src_ip"], f["dst_ip"]) if ip in roles}
+        summary = {"mode": infra, "servers": len(seen), "hidden_servers": len(seen & hidden),
+                   "hidden_connections": sum(f["connections"] for f in flows) - sum(f["connections"] for f in kept)}
         all_nodes = list(g["nodes"])
         facets = {}
         for key in ("environment", "zone"):
@@ -345,7 +364,8 @@ class Store:
                     if k in groups:
                         groups[k]["connections"] += m["connections"]
             nodes, edges = out_nodes, list(agg.values())
-        return {"level": level, "nodes": nodes, "edges": edges, "group_by": group_by or None, "available": facets}
+        return {"level": level, "nodes": nodes, "edges": edges, "group_by": group_by or None, "available": facets,
+                **({"infra": summary} if infra else {})}
 
     def crossings(self, type="any", action="allow", source=""):
         kinds = ["zone", "environment"] if type == "any" else [type]
@@ -600,8 +620,9 @@ def create_app() -> FastAPI:
 
     @app.get(V + "/graph")
     def graph(level: str = "application", action: str = "all", min_connections: int = 0, source: str = "", include_external: bool = True,
-              crossing: str = "", environment: str = "", zone: str = "", applications: str = "", neighbors: bool = True, group_by: str = ""):
-        return st.graph_v2(level, action, min_connections, source, include_external, crossing, environment, zone, applications, neighbors, group_by)
+              crossing: str = "", environment: str = "", zone: str = "", applications: str = "", neighbors: bool = True, group_by: str = "",
+              infra: str = ""):
+        return st.graph_v2(level, action, min_connections, source, include_external, crossing, environment, zone, applications, neighbors, group_by, infra)
 
     @app.get(V + "/crossings")
     def crossings(type: str = "any", action: str = "allow", source: str = ""):

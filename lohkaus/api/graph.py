@@ -33,6 +33,9 @@ def graph(
     group_by: Literal["", "none", "zone", "environment", "subnet", "application"] = Query(
         "", description="aggregate nodes into zone / environment / subnet groups"
     ),
+    infra: Literal["", "show", "hide"] = Query(
+        "", description="hide = leave out infrastructure servers, show = keep and flag them, empty = no detection"
+    ),
     db: Session = DB,
 ) -> dict:
     try:
@@ -40,7 +43,7 @@ def graph(
                            include_external=include_external, crossing=crossing or None,
                            environment=environment, env_mode=env_mode, zone=zone, zone_mode=zone_mode,
                            applications=applications, app_mode=app_mode, neighbors=neighbors,
-                           group_by=group_by or None)
+                           group_by=group_by or None, infra=infra or None)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -51,7 +54,8 @@ def crossings(
     action: Literal["allow", "deny", "unknown", "all"] = Query("allow"),
     source: str | None = None,
     limit: int = Query(200, ge=1, le=10000),
+    infra: Literal["", "show", "hide"] = Query("", description="hide = leave out infrastructure servers"),
     db: Session = DB,
 ) -> dict:
     """Traffic crossing zone / environment borders, aggregated per (src, dst) pair."""
-    return crossing_summary(db, type=type, action=action, source=source, limit=limit)
+    return crossing_summary(db, type=type, action=action, source=source, limit=limit, infra=infra or None)

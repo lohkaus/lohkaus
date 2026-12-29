@@ -127,7 +127,7 @@ Graph nodes carry `labels` (endpoint: its labels; application: the labels all it
 - `POST /api/v1/mappings/apply?overwrite=false` -> `{"updated": n}`
 
 ### Graph (for visualization)
-- `GET /api/v1/graph?level=application|endpoint&action=allow|deny|all&min_connections=0&source=&include_external=true&crossing=&environment=&env_mode=either&zone=&zone_mode=either&applications=&app_mode=either&neighbors=true&group_by=`
+- `GET /api/v1/graph?level=application|endpoint&action=allow|deny|all&min_connections=0&source=&include_external=true&crossing=&environment=&env_mode=either&zone=&zone_mode=either&applications=&app_mode=either&neighbors=true&group_by=&infra=`
   ```json
   {
     "level": "application",
@@ -152,6 +152,8 @@ Graph nodes carry `labels` (endpoint: its labels; application: the labels all it
   - `zone=dmz,app` with `zone_mode=either|both` — same semantics.
   - `applications=web,api` with `app_mode=either|both` and `neighbors=true|false`. Default (`either`, `neighbors=true`): the selected applications plus their direct peers (flows with a selected app on either side). `neighbors=false` (or `app_mode=both`): only traffic among the selected applications.
 
+  **Infrastructure servers** `infra=hide|show` (empty, the default, = no detection; the UI sends `hide`). Infra servers are the applied [core services](#core-services) (detected or confirmed) and endpoints with server type `infra`, except those marked `core_service=none`. `hide` leaves out every flow to or from them, unless their application is named in `applications`; `show` keeps them. Both set `infra` (the role) on infra nodes (an application when at least half of its endpoints are infra) and add `"infra": {"mode": "hide", "servers": 10, "hidden_servers": 10, "hidden_connections": 884}`.
+
   **Aggregation** `group_by=zone|environment|subnet|application` (empty / `none` = off; `application` is the same as `level=application`, no group nodes). The member granularity is `level` (applications or endpoints). Members with a value for the key are collapsed into group nodes; members without a value (unmapped / external / unknown) stay individual nodes with their own edges to the groups:
   ```json
   {"id": "grp:zone:web", "label": "web", "type": "group", "group_by": "zone",
@@ -174,7 +176,7 @@ Graph nodes carry `labels` (endpoint: its labels; application: the labels all it
   (`endpoints` = endpoints with that effective value; `connections` = connections of flows touching it, sorted by name.) Invalid `group_by` / modes return 422.
 
 ### Border crossings
-- `GET /api/v1/crossings?type=zone|environment|any&action=allow|deny|unknown|all&source=&limit=200` (defaults `any`, `allow`)
+- `GET /api/v1/crossings?type=zone|environment|any&action=allow|deny|unknown|all&source=&limit=200&infra=` (defaults `any`, `allow`; `infra=hide` leaves out infrastructure servers, also from the totals)
   Traffic between different zones / environments, aggregated per (src, dst) pair, computed per flow on the endpoints' **effective** values (flows with an unknown side are counted in `unknown_connections`, never as crossings):
   ```json
   {"type": "any", "action": "allow", "total_connections": 24,
@@ -189,7 +191,7 @@ Graph nodes carry `labels` (endpoint: its labels; application: the labels all it
 Shared infrastructure that most systems talk to: DNS, Active Directory / LDAP / Kerberos, NTP, DHCP, logging / SIEM, monitoring, backup, patching / configuration management, web proxy, mail relay and jump hosts (`analysis/core_services.py`).
 - `GET /api/v1/core-services?level=endpoint|application&min_clients=3&min_share=0.1&source=` -> `{level, items, roles}`. A node is detected for a role when at least `max(min_clients, ceil(min_share * internal hosts))` distinct internal client hosts reach it on one of the role's fan-in ports (e.g. `udp/53`, `tcp/389`, `udp/123`, `udp/514`), or it reaches that many hosts on the role's fan-out ports (jump hosts on `tcp/22`, `tcp/3389`, `tcp/5985`; monitoring on `tcp/10050`, `tcp/9100`, `udp/161`; backup agents). Other services with a fan-in of at least 25% of the hosts are listed as `shared` suggestions and never applied automatically.
   Item: `{node, label, application, ips, endpoint_count, zone, environment, role, role_label, direction (in | out), services, clients, share, source (detected | confirmed | generic), override, applied}`. `roles`: `[{role, label, in: ["udp/53"], out: [...]}]`.
-- `PUT /api/v1/core-services` `{"ips": [...], "role": "dns"}` sets the endpoint label `core_service`: a role confirms (applied even when not detected), `"none"` rejects a detection, `null` clears the mark. -> `{updated, matched, missing, role}`. At application level an application carries the mark when at least half of its endpoints do.
+- `PUT /api/v1/core-services` `{"ips": [...], "role": "dns"}` sets the endpoint label `core_service`: a role confirms (applied even when not detected), `"none"` rejects a detection, `null` clears the mark. -> `{updated, matched, missing, role}`. At application level an application carries the mark when at least half of its endpoints do. The role `infra` (other infrastructure) has no well-known ports: it is never detected, only marked by hand. In a server list, use the tag `core_service=<role>` or the server type `infra`.
 
 ### Segmentation policies
 - `GET|POST /api/v1/policies`, `GET|PATCH|DELETE /api/v1/policies/{id}`; Policy = `{id, name, kind, params, enabled, description}`. Kinds and params are documented on `models.SegmentationPolicy`. POST validates `kind` and `params`.
