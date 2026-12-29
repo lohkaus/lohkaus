@@ -244,10 +244,11 @@ async function renderMappings(body) {
   setHTML(body, html`<div class="grid side">
     <div class="card">
       <h2>New mapping</h2>
-      <p class="small muted">Map a CIDR to an application (and/or declare it a current subnet or external range). Higher priority wins on overlap.</p>
+      <p class="small muted">Map a CIDR to an application or environment (and/or declare it a current subnet or external range). Higher priority wins on overlap. To add many subnets, use <a href="#/regions">Regions → Import subnets</a>.</p>
       <form id="map-form"><div class="form-grid">
         <label class="field span-2">CIDR *<input type="text" name="cidr" required placeholder="10.20.0.0/24"></label>
         <label class="field span-2">Application<select name="application_id">${appOptions(apps, '')}</select></label>
+        <label class="field">Environment<input type="text" name="environment" maxlength="64" placeholder="prod, test, dev…"></label>
         <label class="field">Priority<input type="number" name="priority" value="0"></label>
         <div style="display:flex;flex-direction:column;gap:6px;justify-content:flex-end">
           <label class="check"><input type="checkbox" name="is_subnet"> Is a current subnet</label>
@@ -259,8 +260,8 @@ async function renderMappings(body) {
       <div class="card-head" style="padding:12px 16px"><h2>${fmtNum(maps.length)} mappings</h2><span class="spacer"></span>
         <label class="check small"><input type="checkbox" id="overwrite"> overwrite existing assignments</label>
         <button class="btn primary" id="apply" ${maps.length ? '' : 'disabled'}>Apply mappings</button></div>
-      ${maps.length ? html`<div class="table-wrap"><table class="tbl"><thead><tr><th>CIDR</th><th>Application</th><th>Flags</th><th class="num">Priority</th><th>Description</th><th></th></tr></thead>
-        <tbody>${maps.map((m) => html`<tr><td class="mono">${m.cidr}</td><td>${m.application || html`<span class="faint">–</span>`}</td>
+      ${maps.length ? html`<div class="table-wrap"><table class="tbl"><thead><tr><th>CIDR</th><th>Application</th><th>Environment</th><th>Flags</th><th class="num">Priority</th><th>Description</th><th></th></tr></thead>
+        <tbody>${maps.map((m) => html`<tr><td class="mono">${m.cidr}</td><td>${m.application || html`<span class="faint">–</span>`}</td><td>${m.environment || ''}</td>
           <td><div class="chips">${m.is_subnet ? html`<span class="badge accent">subnet</span>` : ''}${m.external ? html`<span class="badge">external</span>` : ''}</div></td>
           <td class="num">${m.priority ?? 0}</td><td class="small">${m.description || ''}</td>
           <td class="right"><button class="btn small danger" data-del="${m.id}">Delete</button></td></tr>`)}</tbody></table></div>`
@@ -269,7 +270,7 @@ async function renderMappings(body) {
   body.querySelector('#map-form').onsubmit = async (e) => {
     e.preventDefault();
     const d = formData(e.target);
-    const payload = { ...d, application_id: d.application_id ? Number(d.application_id) : null, priority: d.priority ?? 0, description: d.description || null };
+    const payload = { ...d, application_id: d.application_id ? Number(d.application_id) : null, priority: d.priority ?? 0, environment: d.environment || null, description: d.description || null };
     try { await api.post('/mappings', payload); toast('Mapping added', 'success'); renderMappings(body); } catch (err) { toastError(err); }
   };
   body.querySelector('#apply').onclick = async () => {

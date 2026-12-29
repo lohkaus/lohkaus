@@ -51,6 +51,7 @@ ADDED_COLUMNS: list[tuple[str, str, TypeEngine]] = [
     ("endpoints", "server_type", String(64)),
     ("endpoints", "environment", String(64)),
     ("endpoints", "zone", String(64)),
+    ("cidr_mappings", "environment", String(64)),
     ("recommendations", "approved_by", String(200)),
     ("recommendations", "approved_at", DateTime(timezone=True)),
     ("exposure_imports", "queried", JSON()),

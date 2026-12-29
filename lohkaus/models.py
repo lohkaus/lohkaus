@@ -118,6 +118,8 @@ class CidrMapping(Base):
     )
     # When true, matching endpoints get current_subnet = cidr.
     is_subnet: Mapped[bool] = mapped_column(Boolean, default=False)
+    # prod, test, dev...: matching endpoints without an environment of their own get this one.
+    environment: Mapped[str | None] = mapped_column(String(64), nullable=True)
     external: Mapped[bool] = mapped_column(Boolean, default=False)
     priority: Mapped[int] = mapped_column(Integer, default=0)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)

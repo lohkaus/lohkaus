@@ -58,6 +58,7 @@ def endpoint_out(ep: Endpoint, app_name: str | None = None, region: str | None =
 def mapping_out(m: CidrMapping) -> dict[str, Any]:
     return {"id": m.id, "cidr": m.cidr, "application_id": m.application_id,
             "application": m.application.name if m.application else None, "is_subnet": bool(m.is_subnet),
+            "environment": m.environment,
             "external": bool(m.external), "priority": m.priority or 0, "description": m.description}
 
 
