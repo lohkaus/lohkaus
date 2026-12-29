@@ -83,35 +83,53 @@ def _neighbourhood(addr: ipaddress._BaseAddress) -> str:
 
 
 class RegionMatcher:
-    """Address -> region name, most specific range first."""
+    """Address -> region name, most specific range first (one lookup per prefix length in use)."""
 
     def __init__(self, regions: Iterable[dict[str, Any]]):
-        nets: list[tuple[ipaddress._BaseNetwork, str]] = []
-        for r in regions:
+        # version -> prefix length -> network address -> (network, region name)
+        tables: dict[int, dict[int, dict[int, tuple[ipaddress._BaseNetwork, str]]]] = {4: {}, 6: {}}
+        for r in sorted(regions, key=lambda x: str(x["name"])):
             for rg in r.get("ranges") or []:
                 n = _net(rg.get("cidr") if isinstance(rg, dict) else rg)
                 if n is not None:
-                    nets.append((n, str(r["name"])))
-        nets.sort(key=lambda x: (-x[0].prefixlen, x[1]))
-        self.nets = nets
-        self._cache: dict[str, str | None] = {}
+                    tables[n.version].setdefault(n.prefixlen, {}).setdefault(int(n.network_address), (n, str(r["name"])))
+        self._tables = {v: sorted(t.items(), reverse=True) for v, t in tables.items()}
+        self._cache: dict[str, tuple[ipaddress._BaseNetwork, str] | None] = {}
+
+    def _find(self, addr: ipaddress._BaseAddress, max_prefix: int) -> tuple[ipaddress._BaseNetwork, str] | None:
+        value, bits = int(addr), addr.max_prefixlen
+        for prefix, table in self._tables[addr.version]:
+            if prefix <= max_prefix:
+                hit = table.get(value >> (bits - prefix) << (bits - prefix))
+                if hit is not None:
+                    return hit
+        return None
+
+    def _lookup(self, ip: Any) -> tuple[ipaddress._BaseNetwork, str] | None:
+        key = str(ip)
+        if key not in self._cache:
+            addr = _ip(key)
+            self._cache[key] = self._find(addr, addr.max_prefixlen) if addr is not None else None
+        return self._cache[key]
 
     def region_of(self, ip: Any) -> str | None:
-        key = str(ip)
-        if key in self._cache:
-            return self._cache[key]
-        addr = _ip(key)
-        hit = None
-        if addr is not None:
-            hit = next((name for n, name in self.nets if n.version == addr.version and addr in n), None)
-        self._cache[key] = hit
-        return hit
+        hit = self._lookup(ip)
+        return hit[1] if hit else None
 
     def range_of(self, ip: Any) -> str | None:
-        addr = _ip(ip)
-        if addr is None:
-            return None
-        return next((str(n) for n, _ in self.nets if n.version == addr.version and addr in n), None)
+        hit = self._lookup(ip)
+        return str(hit[0]) if hit else None
+
+    def region_of_subnet(self, cidr: Any) -> str | None:
+        """The region of the most specific range that contains the whole subnet."""
+        n = _net(cidr)
+        hit = self._find(n.network_address, n.prefixlen) if n is not None else None
+        return hit[1] if hit else None
+
+
+def _net_order(cidr: str) -> tuple:
+    n = _net(cidr)
+    return (n.version, int(n.network_address), n.prefixlen, "") if n is not None else (9, 0, 0, cidr)
 
 
 def _node_ip(n: dict[str, Any]) -> str | None:
@@ -135,11 +153,14 @@ def _region_meta(r: dict[str, Any]) -> dict[str, Any]:
 # --------------------------------------------------------------------------- overview
 
 
-def overview(regions: list[dict[str, Any]], graph: dict[str, Any]) -> dict[str, Any]:
+def overview(regions: list[dict[str, Any]], graph: dict[str, Any],
+             subnets: Iterable[dict[str, Any]] = ()) -> dict[str, Any]:
     """Endpoints, applications and subnets per region, and the traffic between regions.
 
     ``graph`` is an endpoint-level flow graph (``GET /api/v1/graph?level=endpoint``) that also holds the
-    inventory's servers without flows as nodes without edges.
+    inventory's servers without flows as nodes without edges. ``subnets`` are the known subnets
+    (``{"cidr", "environment", "description"}``, imported or mapped by hand): they are listed next to the
+    subnets the servers are in, also when they hold no servers.
     """
     matcher = RegionMatcher(regions)
     nodes = {str(n["id"]): n for n in graph.get("nodes", []) if n.get("type") != "group"}
@@ -150,6 +171,7 @@ def overview(regions: list[dict[str, Any]], graph: dict[str, Any]) -> dict[str, 
     range_counts: Counter = Counter()
     subnet_regions: dict[str, Counter] = defaultdict(Counter)
     app_regions: dict[str, Counter] = defaultdict(Counter)
+    subnet_envs: dict[tuple[str, str], Counter] = defaultdict(Counter)
     unmapped_subnets: Counter = Counter()
     unmapped_servers: list[tuple[ipaddress._BaseAddress, dict[str, Any]]] = []
     for nid, n in nodes.items():
@@ -171,12 +193,32 @@ def overview(regions: list[dict[str, Any]], graph: dict[str, Any]) -> dict[str, 
             if n.get("subnet"):
                 s["subnets"].add(n["subnet"])
                 subnet_regions[n["subnet"]][name] += 1
+                if n.get("environment"):
+                    subnet_envs[(name, n["subnet"])][n["environment"]] += 1
                 if reg is None:
                     unmapped_subnets[n["subnet"]] += 1
         if reg is not None:
             rng = matcher.range_of(ip)
             if rng:
                 range_counts[(reg, rng)] += 1
+
+    known: dict[str, dict[str, Any]] = {}
+    for sn in subnets:
+        cur = known.setdefault(str(sn["cidr"]), {})
+        cur.update({k: sn[k] for k in ("environment", "description") if sn.get(k) and not cur.get(k)})
+    for cidr in known:
+        stats[matcher.region_of_subnet(cidr) or UNMAPPED]["subnets"].add(cidr)
+    subnet_rows = []
+    for name, s in stats.items():
+        for cidr in s["subnets"]:
+            envs = subnet_envs.get((name, cidr)) or Counter()
+            own = known.get(cidr) or {}
+            subnet_rows.append({
+                "cidr": cidr, "region": None if name == UNMAPPED else name, "mapped": cidr in known,
+                "environment": own.get("environment"), "description": own.get("description"),
+                "server_environments": [{"environment": k, "endpoints": v} for k, v in envs.most_common()],
+                "endpoints": subnet_regions[cidr][name] if cidr in subnet_regions else 0})
+    subnet_rows.sort(key=lambda x: _net_order(x["cidr"]))
 
     pairs: dict[tuple[str, str], dict[str, Any]] = {}
     total = cross = cross_bytes = 0
@@ -235,6 +277,7 @@ def overview(regions: list[dict[str, Any]], graph: dict[str, Any]) -> dict[str, 
     return {
         "regions": rows,
         "unmapped": unmapped,
+        "subnets": subnet_rows,
         "matrix": matrix[:MAX_ROWS],
         "spanning_subnets": spanning_subnets[:MAX_ROWS],
         "spanning_applications": spanning_apps[:MAX_ROWS],

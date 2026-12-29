@@ -1,4 +1,4 @@
-"""CIDR mappings: address range -> application / current subnet / external."""
+"""CIDR mappings: address range -> application / current subnet / environment / external."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ class MappingIn(BaseModel):
     application_id: int | None = None
     application: str | None = None  # name; created if it does not exist
     is_subnet: bool = False
+    environment: str | None = Field(None, max_length=64)
     external: bool = False
     priority: int = 0
     description: str | None = None
@@ -38,6 +39,7 @@ def create_mapping(body: MappingIn, db: Session = DB) -> dict:
         raise HTTPException(status_code=422, detail=f"invalid cidr {body.cidr!r}") from exc
     app = resolve_application(db, body.application_id, body.application, create=True)
     m = CidrMapping(cidr=cidr, application_id=app.id if app else None, is_subnet=body.is_subnet,
+                    environment=(body.environment or "").strip() or None,
                     external=body.external, priority=body.priority, description=body.description)
     db.add(m)
     db.commit()

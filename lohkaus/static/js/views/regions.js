@@ -16,7 +16,7 @@ const UNMAPPED = '(no region)';
 const ROWS = 300;
 
 let root = null;
-const st = { tab: 'overview', regions: [], overview: null, mig: null, form: { target_region: '', source_region: '', applications: [], ips: '', strategy: 'keep', recommendation_id: '', headroom: 0.5, min_prefix: 28, name: '' } };
+const st = { tab: 'overview', regions: [], overview: null, imported: null, mig: null, form: { target_region: '', source_region: '', applications: [], ips: '', strategy: 'keep', recommendation_id: '', headroom: 0.5, min_prefix: 28, name: '' } };
 
 export function update(args) {
   if (!root) return false;
@@ -38,6 +38,7 @@ export async function render(el, args) {
   };
   el.querySelector('#rg-refresh').onclick = () => { st.overview = null; renderTab(); };
   st.overview = null;
+  st.imported = null;
   await renderTab();
   return () => { root = null; };
 }
@@ -80,11 +81,14 @@ function renderOverview(body) {
     ${o.warnings.map((w) => html`<div class="callout warn small" style="margin-bottom:12px">${w}</div>`)}
     <div class="card" style="margin-bottom:16px">
       <div class="card-head"><h2>Regions and address ranges</h2><span class="spacer"></span>
+        <button class="btn admin-only" type="button" id="rg-import">Import subnets</button>
         <button class="btn primary admin-only" type="button" id="rg-new">+ New region</button></div>
       <p class="muted small" style="margin-top:0">Map private (RFC 1918) or public address ranges to the place they run. The most specific range wins, so a /24 carved out of a data centre's /16 can belong to a cloud region. Only admins can change regions.</p>
-      ${o.regions.length ? html`<div class="rg-cards" id="rg-cards">${rows.map((r) => regionCard(r))}</div>`
-        : emptyState('No regions yet', 'Add your data centres and cloud regions with their address ranges, e.g. helsinki-dc 10.10.0.0/16 and azure-swedencentral 10.100.0.0/16.')}
+      <div id="rg-import-result">${st.imported ? importResult(st.imported) : ''}</div>
+      ${o.regions.length || o.subnets.some((x) => x.mapped) ? html`<div class="rg-cards" id="rg-cards">${rows.map((r) => regionCard(r))}</div>`
+        : emptyState('No regions yet', 'Add your data centres and cloud regions with their address ranges, e.g. helsinki-dc 10.10.0.0/16 and azure-swedencentral 10.100.0.0/16, or import a subnet list with a region column.')}
     </div>
+    ${o.subnets.length ? html`<div class="card flush" id="rg-subnets" style="margin-bottom:16px"></div>` : ''}
     ${s.unmapped_endpoints ? html`<div class="card flush" id="rg-outside" style="margin-bottom:16px;scroll-margin-top:12px"></div>` : ''}
     <div class="card flush" style="margin-bottom:16px">
       <div class="card-head" style="padding:12px 14px 0"><h2>Traffic between regions</h2></div>
@@ -95,10 +99,13 @@ function renderOverview(body) {
     ${o.spanning_applications.length ? html`<div class="card flush"><div class="card-head" style="padding:12px 14px 0"><h2>Applications in more than one region</h2></div>
       <div class="table-wrap"><table class="tbl"><thead><tr><th>Application</th><th>Endpoints per region</th></tr></thead>
       <tbody>${o.spanning_applications.slice(0, ROWS).map((a) => html`<tr><td><b>${a.application}</b></td><td class="small">${a.regions.map((r) => `${r.region}: ${r.endpoints}`).join(' · ')}</td></tr>`)}</tbody></table></div></div>` : ''}`);
+  if (o.subnets.length) renderSubnets(body.querySelector('#rg-subnets'), o.subnets);
   if (s.unmapped_endpoints) renderOutside(body.querySelector('#rg-outside'), o.unmapped);
   body.querySelectorAll('[data-outside]').forEach((b) => (b.onclick = () => body.querySelector('#rg-outside').scrollIntoView({ behavior: 'smooth' })));
   const nb = body.querySelector('#rg-new');
   if (nb) nb.onclick = () => regionForm(null);
+  const ib = body.querySelector('#rg-import');
+  if (ib) ib.onclick = importForm;
   const cards = body.querySelector('#rg-cards');
   if (cards) cards.onclick = async (e) => {
     const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]'), mig = e.target.closest('[data-migrate]');
@@ -110,6 +117,70 @@ function renderOverview(body) {
       try { await api.del(`/regions/${r.id}`); toast('Region deleted', 'success'); st.overview = null; renderTab(); } catch (err) { toastError(err); }
     }
   };
+}
+
+// A subnet's environment: the imported one, else what most of its servers say.
+const subnetEnv = (x) => x.environment || (x.server_environments[0] || {}).environment || '';
+
+function envChips(region) {
+  const n = new Map();
+  for (const x of st.overview.subnets) if (x.region === region && subnetEnv(x)) n.set(subnetEnv(x), (n.get(subnetEnv(x)) || 0) + 1);
+  return n.size ? html`<div class="chips rg-envs">${[...n].sort((a, b) => b[1] - a[1]).map(([e, c]) => html`<span class="badge" title="${fmtNum(c)} subnet(s) in ${e}">${e} · ${fmtNum(c)}</span>`)}</div>` : '';
+}
+
+function envCell(x) {
+  const others = x.server_environments.filter((e) => e.environment !== x.environment);
+  if (!x.environment) return subnetEnv(x) ? html`<span class="faint" title="From the servers in the subnet; the subnet has no environment of its own">${others.map((e) => e.environment).join(', ')}</span>` : html`<span class="faint">–</span>`;
+  return html`<span class="badge accent">${x.environment}</span>${others.length ? html` <span class="small muted" title="These servers have an environment of their own">servers: ${others.map((e) => `${e.environment} ${e.endpoints}`).join(', ')}</span>` : ''}`;
+}
+
+function renderSubnets(box, subnets) {
+  setHTML(box, html`<div class="card-head" style="padding:12px 14px 0"><h2>Subnets and environments</h2><span class="spacer"></span>
+      <input type="search" id="rg-sn-q" placeholder="Subnet, region, environment…" aria-label="Filter subnets" style="width:220px"></div>
+    <div class="table-wrap" style="max-height:420px"><table class="tbl" id="rg-sn-table"><thead><tr><th>Subnet</th><th>Region</th><th>Environment</th><th>Description</th><th class="right">Endpoints</th></tr></thead><tbody></tbody></table></div>
+    <p class="faint small" id="rg-sn-count" style="padding:0 14px"></p>`);
+  const q = box.querySelector('#rg-sn-q');
+  const draw = () => {
+    const text = q.value.trim().toLowerCase();
+    const hits = subnets.filter((x) => !text || [x.cidr, x.region || UNMAPPED, x.environment, x.description, ...x.server_environments.map((e) => e.environment)].join(' ').toLowerCase().includes(text));
+    setHTML(box.querySelector('#rg-sn-table tbody'), html`${hits.slice(0, ROWS).map((x) => html`<tr><td class="mono nowrap">${x.cidr}</td><td>${x.region ? html`<b>${x.region}</b>` : html`<span class="faint">${UNMAPPED}</span>`}</td><td>${envCell(x)}</td><td class="small">${x.description || ''}</td><td class="right">${fmtNum(x.endpoints)}</td></tr>`)}`);
+    box.querySelector('#rg-sn-count').textContent = `${hits.length > ROWS ? `First ${ROWS} of ${fmtNum(hits.length)}` : fmtNum(hits.length)} subnets`;
+  };
+  q.oninput = debounce(draw, 200);
+  draw();
+}
+
+function importForm() {
+  openModal('Import subnets', html`
+    <label class="field">Subnet list (CSV, JSON or NDJSON)<input type="file" name="file" accept=".csv,.json,.ndjson,.jsonl,text/csv,application/json" required></label>
+    <pre class="small" style="margin:12px 0">subnet,environment,region,description
+10.10.1.0/24,prod,helsinki-dc,Web servers
+10.10.2.0/24,test,helsinki-dc,Test servers
+10.120.0.0/22,dev,azure-swedencentral,AKS spoke</pre>
+    <p class="muted small">Only <code>subnet</code> is required. Without a region, a subnet belongs to the region whose address range contains it. With one, the subnet is added to that region's ranges if needed, and a missing region is created. Importing the same subnet again updates it.</p>
+    <p class="muted small">Servers in a subnet get its environment, now and when they are imported later, unless they already have one of their own.</p>
+    <label class="check"><input type="checkbox" name="overwrite"> Also replace the subnet and environment these servers already have</label>`, {
+    submitLabel: 'Import',
+    onSubmit: async (form) => {
+      const file = form.elements.file.files[0];
+      if (!file) { toast('Choose a file', 'error'); return false; }
+      const r = await api.upload('/regions/subnets/import', file, { overwrite: form.elements.overwrite.checked });
+      const ok = r.created + r.updated;
+      toast(`${fmtNum(ok)} subnets imported${r.failed ? `, ${fmtNum(r.failed)} rows failed` : ''}`, ok ? 'success' : 'error');
+      st.imported = r;
+      st.overview = null;
+      st.mig = null;
+      renderTab();
+      return true;
+    },
+  });
+}
+
+function importResult(r) {
+  return html`<div class="callout small ${r.failed || r.outside_regions ? 'warn' : ''}" style="margin-bottom:12px">
+    ${fmtNum(r.created)} subnets added · ${fmtNum(r.updated)} updated · ${fmtNum(r.servers_updated)} servers updated${r.regions_created.length ? ` · regions created: ${r.regions_created.join(', ')}` : ''}${r.failed ? ` · ${fmtNum(r.failed)} rows failed` : ''}
+    ${r.outside_regions ? html`<p>${fmtNum(r.outside_regions)} subnets are in no region: ${r.outside_examples.join(', ')}${r.outside_regions > r.outside_examples.length ? ' …' : ''}. Add their networks to a region, or import again with a region column.</p>` : ''}
+    ${r.errors.length ? html`<ul>${r.errors.slice(0, 10).map((x) => html`<li>${x}</li>`)}</ul>` : ''}</div>`;
 }
 
 // The servers whose address is in no region range, and the networks they sit in (= the ranges that are missing).
@@ -152,6 +223,7 @@ function regionCard(r) {
       <div><span class="num">${fmtNum(r.subnets)}</span><span class="faint small">subnets</span></div>
     </div>
     <div class="small"><span title="Connections that stay inside the region">⟲ ${fmtNum(r.connections_within)}</span> · <span title="Connections to other regions">→ ${fmtNum(r.connections_out)}</span> · <span title="Connections from other regions">← ${fmtNum(r.connections_in)}</span></div>
+    ${envChips(r.kind ? r.name : null)}
     ${r.ranges ? html`<div class="rg-ranges">${r.ranges.map((x) => html`<div class="small"><code>${x.cidr}</code> <span class="faint">${x.description || ''}${x.endpoints ? ` · ${x.endpoints}` : ''}</span></div>`)}</div>`
       : html`<div class="rg-ranges small faint">Addresses outside every range (including the internet)${r.top_subnets && r.top_subnets.length ? html`: ${r.top_subnets.slice(0, 4).map((t) => t.subnet).join(', ')}` : ''}</div>`}
     ${!r.kind && r.endpoints ? html`<div class="rg-actions"><button class="btn small" type="button" data-outside>Show servers</button></div>` : ''}

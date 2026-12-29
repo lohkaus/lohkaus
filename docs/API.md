@@ -123,7 +123,7 @@ Graph nodes carry `labels` (endpoint: its labels; application: the labels all it
 `consumers` / `providers` can also be `{"scope": "any" | "external" | "internal"}`. Rules of re-subnet plans have no selectors and fall back to the subnet CIDR.
 
 ### CIDR mappings
-- `GET|POST /api/v1/mappings`, `DELETE /api/v1/mappings/{id}`; Mapping = `{id, cidr, application_id, application, is_subnet, external, priority, description}`
+- `GET|POST /api/v1/mappings`, `DELETE /api/v1/mappings/{id}`; Mapping = `{id, cidr, application_id, application, is_subnet, environment, external, priority, description}`. Matching endpoints without an environment of their own get the `environment` of the most specific mapping that has one. Many subnets at once: [subnet import](#subnet-import).
 - `POST /api/v1/mappings/apply?overwrite=false` -> `{"updated": n}`
 
 ### Graph (for visualization)
@@ -320,7 +320,28 @@ Region fields: `{"id", "name", "kind": "on-prem" | "private-cloud" | "public-clo
 - `GET /api/v1/regions` -> `[region]`; `GET /api/v1/regions/{id}`
 - `POST /api/v1/regions` (admin) `{"name", "kind", "provider", "location", "description", "ranges": [{"cidr": "10.120.0.0/16", "description": "spokes"}]}` -> 201. 409 when the name exists (case-insensitive) or a range already belongs to another region; 422 for invalid CIDRs or a range listed twice.
 - `PATCH /api/v1/regions/{id}` (admin) - any subset; `ranges` replaces the whole list. `DELETE /api/v1/regions/{id}` (admin).
-- `GET /api/v1/regions/overview` -> `{"regions": [{"name", "kind", "provider", "location", "endpoints", "external_endpoints", "applications", "subnets", "connections_within", "connections_out", "connections_in", "bytes_within", "bytes_out", "bytes_in", "ranges": [{"cidr", "description", "endpoints"}]}], "unmapped": {...same counters, "top_subnets", "networks": [{"cidr", "endpoints"}], "servers": [{"ip", "label", "application", "environment", "subnet", "network"}]} | null, "matrix": [{"source", "target", "connections", "bytes", "edges", "services"}], "spanning_subnets": [{"subnet", "regions": [{"region", "endpoints"}]}], "spanning_applications": [{"application", "regions"}], "summary": {"regions", "endpoints", "unmapped_endpoints", "connections", "cross_region_connections", "cross_region_bytes"}, "warnings"}` (allowed flows, endpoint level). Counts every server in the inventory, also without flows; only bare addresses seen solely in traffic that was not allowed (no name, type, environment, zone or tags, e.g. targets of a blocked scan) are left out. The migration planner uses the same servers. `unmapped.servers` lists the servers outside every range (by address, at most 10000) and `unmapped.networks` the /24 (IPv6: /64) networks they are in, most servers first.
+- `GET /api/v1/regions/overview` -> `{"regions": [{"name", "kind", "provider", "location", "endpoints", "external_endpoints", "applications", "subnets", "connections_within", "connections_out", "connections_in", "bytes_within", "bytes_out", "bytes_in", "ranges": [{"cidr", "description", "endpoints"}]}], "unmapped": {...same counters, "top_subnets", "networks": [{"cidr", "endpoints"}], "servers": [{"ip", "label", "application", "environment", "subnet", "network"}]} | null, "matrix": [{"source", "target", "connections", "bytes", "edges", "services"}], "subnets": [{"cidr", "region", "mapped", "environment", "description", "server_environments": [{"environment", "endpoints"}], "endpoints"}], "spanning_subnets": [{"subnet", "regions": [{"region", "endpoints"}]}], "spanning_applications": [{"application", "regions"}], "summary": {"regions", "endpoints", "unmapped_endpoints", "connections", "cross_region_connections", "cross_region_bytes"}, "warnings"}` (allowed flows, endpoint level). Counts every server in the inventory, also without flows; only bare addresses seen solely in traffic that was not allowed (no name, type, environment, zone or tags, e.g. targets of a blocked scan) are left out. The migration planner uses the same servers. `unmapped.servers` lists the servers outside every range (by address, at most 10000) and `unmapped.networks` the /24 (IPv6: /64) networks they are in, most servers first.
+
+#### Subnet import
+- `POST /api/v1/regions/subnets/import[?format=csv|json|ndjson][&overwrite=true]` (admin; multipart `file` or raw body): subnets with their environment and region. UI: "Regions → Import subnets".
+
+  ```csv
+  subnet,environment,region,description
+  10.10.1.0/24,prod,helsinki-dc,Web servers
+  10.120.0.0/22,dev,azure-swedencentral,AKS spoke
+  ```
+
+  | Column | Aliases | Notes |
+  |---|---|---|
+  | `subnet` | cidr, prefix, network, address_prefix, address_range, network_address | **required**; CIDR, or an address with a `netmask` / `prefix_length` column |
+  | `environment` | env, stage, lifecycle | e.g. prod, test, dev |
+  | `region` | site, datacenter, dc, location | optional; default: the region whose most specific range contains the subnet |
+  | `description` | name, subnet_name, comment, notes, vlan_name | |
+
+  Every row becomes a [CIDR mapping](#cidr-mappings) with `is_subnet`, upserted by CIDR; empty values keep what is stored. A row that names a region adds the subnet to that region's ranges unless the region already contains it, and creates the region (as `on-prem`) if it is missing; a subnet that is itself a range of another region fails. Servers in the subnets get the subnet and its environment, also when they are imported later. Their own values win unless `overwrite=true`, which only touches servers in the file's subnets. Applications are not changed.
+  -> `{received, created, updated, failed, errors, regions_created, ranges_added, servers_updated, outside_regions, outside_examples}` (`outside_regions` = imported subnets in no region)
+
+The overview's `subnets` lists the imported or mapped subnets (`mapped: true`, also when empty) and the current subnets of the servers, with the region they are in (null = none). `environment` is the subnet's own; `server_environments` counts the servers' effective environments.
 
 #### Region migration (subnets refactored on the way)
 Moves a selection of endpoints into a target region and gives them **new subnets carved from the target region's ranges**, around every subnet and address already using those ranges, instead of copying the old addressing.

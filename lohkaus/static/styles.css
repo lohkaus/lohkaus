@@ -517,7 +517,7 @@ body.read-only #apikey-btn { display: none; }
 .rg-stats { display: flex; gap: 16px; }
 .rg-stats > div { display: flex; flex-direction: column; }
 .rg-stats .num { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.rg-ranges { border-top: 1px solid var(--border); padding-top: 6px; display: flex; flex-direction: column; gap: 2px; }
+.rg-ranges { border-top: 1px solid var(--border); padding-top: 6px; max-height: 160px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
 .rg-actions { margin-top: auto; display: flex; gap: 6px; flex-wrap: wrap; }
 .badge.rg-on-prem { background: color-mix(in srgb, var(--series-1) 15%, var(--surface)); color: color-mix(in srgb, var(--series-1) 80%, var(--text)); }
 .badge.rg-private-cloud { background: color-mix(in srgb, var(--series-7) 15%, var(--surface)); color: color-mix(in srgb, var(--series-7) 80%, var(--text)); }

@@ -10,21 +10,23 @@ from __future__ import annotations
 import ipaddress
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from ..analysis import regions as core
+from ..audit import record
 from ..auth import current_principal
-from ..models import Recommendation, Region, RegionRange, SubnetPlan
-from ..services.formats import iso
+from ..models import CidrMapping, Recommendation, Region, RegionRange, SubnetPlan
+from ..services.formats import FormatError, detect_format, iso, parse_records
+from ..services.subnets import import_subnets
 from .common import DB, not_found
 
 router = APIRouter(prefix="/api/v1/regions", tags=["regions"])
 
-MAX_RANGES = 500
+MAX_RANGES = 5000
 
 
 def _actor(request: Request) -> str | None:
@@ -161,7 +163,39 @@ def regions_dicts(db: Session) -> list[dict[str, Any]]:
 @router.get("/overview")
 def regions_overview(db: Session = DB) -> dict[str, Any]:
     """Endpoints, applications and subnets per region and the traffic between regions."""
-    return core.overview(regions_dicts(db), _graph(db))
+    subnets = db.execute(select(CidrMapping.cidr, CidrMapping.environment, CidrMapping.description)
+                         .where(CidrMapping.is_subnet.is_(True)).order_by(CidrMapping.id))
+    return core.overview(regions_dicts(db), _graph(db), [dict(s._mapping) for s in subnets])
+
+
+@router.post("/subnets/import")
+async def import_region_subnets(
+    request: Request,
+    format: Literal["csv", "ndjson", "json"] | None = Query(None),
+    overwrite: bool = Query(False, description="also replace the subnet and environment servers already have"),
+    db: Session = DB,
+) -> dict[str, Any]:
+    """Import subnets with their environment and region (multipart ``file`` or raw body; CSV, JSON or NDJSON)."""
+    filename = None
+    if request.headers.get("content-type", "").startswith("multipart/form-data"):
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or isinstance(upload, str):
+            raise HTTPException(422, "multipart field 'file' is required")
+        filename, data = upload.filename, await upload.read()
+    else:
+        data = await request.body()
+    if not data.strip():
+        raise HTTPException(422, "empty payload")
+    try:
+        rows = list(parse_records(data, format or detect_format(filename, data)))
+    except FormatError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    out = import_subnets(db, rows, overwrite=overwrite, actor=_actor(request))
+    db.commit()
+    record(request, "regions.subnets_import", filename,
+           {k: v for k, v in out.items() if k not in ("errors", "outside_examples")})
+    return out
 
 
 def _migrate(db: Session, body: MigrationRequest) -> dict[str, Any]:

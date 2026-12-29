@@ -239,3 +239,68 @@ def test_overview_lists_servers_outside_every_range():
     assert len(u["servers"]) == u["endpoints"]
     assert u["networks"][0] == {"cidr": "192.168.2.0/24", "endpoints": 2}
     assert {n["cidr"] for n in u["networks"]} == {"192.168.2.0/24", "192.168.10.0/24", "fd00::/64"}
+
+
+# --------------------------------------------------------------------------- subnet import
+def _import_subnets(client, text, **params):
+    r = client.post("/api/v1/regions/subnets/import", params=params, files={"file": ("subnets.csv", text.encode())})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _endpoints(client):
+    return {e["ip"]: e for e in client.get("/api/v1/endpoints").json()["items"]}
+
+
+def test_subnet_import_shows_environments_per_region(client):
+    _dc_and_azure(client)
+    _import_servers(client, "ip,environment\n10.10.1.1,\n10.10.1.2,test\n")
+    r = _import_subnets(client, "Subnet;Env;Region;Name\n10.10.1.0/24;prod;;Web\n10.10.2.0/24;test;DC;\n"
+                                "10.50.0.0/16;dev;new-site;Site\n10.50.1.0/24;dev;new-site;\n10.99.0.0/24;prod;;\n")
+    assert (r["created"], r["failed"], r["servers_updated"]) == (5, 0, 2)
+    # 10.10.x is inside dc already, 10.50.1.0/24 inside the range the same file adds
+    assert r["regions_created"] == ["new-site"] and r["ranges_added"] == 1
+    assert r["outside_regions"] == 1 and r["outside_examples"] == ["10.99.0.0/24"]
+    o = client.get("/api/v1/regions/overview").json()
+    subnets = {s["cidr"]: s for s in o["subnets"]}
+    assert {c: (s["region"], s["environment"]) for c, s in subnets.items()} == {
+        "10.10.1.0/24": ("dc", "prod"), "10.10.2.0/24": ("dc", "test"), "10.50.0.0/16": ("new-site", "dev"),
+        "10.50.1.0/24": ("new-site", "dev"), "10.99.0.0/24": (None, "prod")}
+    web = subnets["10.10.1.0/24"]
+    assert web["endpoints"] == 2 and web["description"] == "Web"
+    assert {e["environment"]: e["endpoints"] for e in web["server_environments"]} == {"prod": 1, "test": 1}
+    assert {x["name"]: x["subnets"] for x in o["regions"]} == {"dc": 2, "azure": 0, "new-site": 2}
+    assert o["unmapped"]["subnets"] == 1 and o["summary"]["unmapped_endpoints"] == 0
+    eps = _endpoints(client)
+    assert eps["10.10.1.1"]["environment"] == "prod" and eps["10.10.1.2"]["environment"] == "test"
+    # servers imported later get the environment too
+    _import_servers(client, "ip\n10.10.2.9\n")
+    assert _endpoints(client)["10.10.2.9"]["environment"] == "test"
+
+
+def test_subnet_import_again_updates_and_overwrites_only_its_subnets(client):
+    _import_servers(client, "ip,environment\n10.10.1.1,old\n10.10.2.1,old\n")
+    _import_subnets(client, "subnet,environment,description\n10.10.1.0/24,prod,Web\n10.10.2.0/24,test,\n")
+    r = _import_subnets(client, "subnet,environment\n10.10.1.0/24,staging\n", overwrite="true")
+    assert (r["created"], r["updated"], r["servers_updated"]) == (0, 1, 1)
+    eps = _endpoints(client)
+    assert eps["10.10.1.1"]["environment"] == "staging" and eps["10.10.2.1"]["environment"] == "old"
+    m = {x["cidr"]: x for x in client.get("/api/v1/mappings").json()}
+    assert len(m) == 2 and m["10.10.1.0/24"]["environment"] == "staging" and m["10.10.1.0/24"]["description"] == "Web"
+
+
+def test_subnet_import_rejects_bad_rows_and_keeps_the_rest(client):
+    _dc_and_azure(client)
+    r = _import_subnets(client, "network,netmask,region\n10.10.3.0,255.255.255.0,\n10.10.4.0,,\nbad,24,\n,,dc\n"
+                                "10.10.0.0,16,azure\n")
+    assert r["created"] == 1 and r["failed"] == 4 and len(r["errors"]) == 4
+    assert "no prefix length" in r["errors"][0] and "'dc'" in r["errors"][3]
+    assert [x["cidr"] for x in client.get("/api/v1/mappings").json()] == ["10.10.3.0/24"]
+    assert client.post("/api/v1/regions/subnets/import", content=b"").status_code == 422
+    assert required_role("POST", "/api/v1/regions/subnets/import") == "admin"
+
+
+def test_matcher_region_of_subnet_needs_the_whole_subnet():
+    m = core.RegionMatcher(REGIONS)
+    assert m.region_of_subnet("10.1.9.0/25") == "dc-mgmt" and m.region_of_subnet("10.1.9.0/24") == "dc"
+    assert m.region_of_subnet("10.0.0.0/8") is None and m.region_of_subnet("x") is None
