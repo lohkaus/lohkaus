@@ -616,6 +616,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#subnets-from-nsx" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Subnets from NSX
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#region-migration-subnets-refactored-on-the-way" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1215,6 +1226,17 @@
     <span class="md-ellipsis">
       
         Subnet import
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#subnets-from-nsx" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Subnets from NSX
       
     </span>
   </a>
@@ -1924,7 +1946,66 @@ Each layout <code>L</code>: <code>metrics</code> (<code>total_connections</code>
 </table>
 <p>Every row becomes a <a href="#cidr-mappings">CIDR mapping</a> with <code>is_subnet</code>, upserted by CIDR; empty values keep what is stored. A row that names a region adds the subnet to that region's ranges unless the region already contains it, and creates the region (as <code>on-prem</code>) if it is missing; a subnet that is itself a range of another region fails. Servers in the subnets get the subnet and its environment, also when they are imported later. Their own values win unless <code>overwrite=true</code>, which only touches servers in the file's subnets. Applications are not changed.
   -&gt; <code>{received, created, updated, failed, errors, regions_created, ranges_added, servers_updated, outside_regions, outside_examples}</code> (<code>outside_regions</code> = imported subnets in no region)</p>
+<p>To export the subnets of an NSX Manager in this format, see <a href="#subnets-from-nsx">Subnets from NSX</a>.</p>
 <p>The overview's <code>subnets</code> lists the imported or mapped subnets (<code>mapped: true</code>, also when empty) and the current subnets of the servers, with the region they are in (null = none). <code>environment</code> is the subnet's own; <code>server_environments</code> counts the servers' effective environments.</p>
+<h4 id="subnets-from-nsx">Subnets from NSX<a class="headerlink" href="#subnets-from-nsx" title="Permanent link">&para;</a></h4>
+<p>These scripts write <code>nsx-subnets.csv</code> for the <a href="#subnet-import">subnet import</a> from an NSX Manager (Policy API). The account must be able to read <code>/policy/api/v1/infra/segments</code> and, for segments created under a Tier-1 gateway, <code>/policy/api/v1/infra/tier-1s</code>; it doesn't need the whole <code>/infra</code> tree.</p>
+<p>PowerShell (Windows PowerShell 5.1 or PowerShell 7):</p>
+<div class="highlight"><pre><span></span><code><span class="nv">$nsx</span> <span class="p">=</span> <span class="s1">'https://nsx.example.com'</span><span class="p">;</span> <span class="nv">$cred</span> <span class="p">=</span> <span class="nb">Get-Credential</span>
+<span class="nv">$region</span> <span class="p">=</span> <span class="s1">''</span>                         <span class="c"># optional: region for every subnet, e.g. 'helsinki-dc'</span>
+<span class="nv">$envScopes</span> <span class="p">=</span> <span class="s1">'env'</span><span class="p">,</span> <span class="s1">'environment'</span>    <span class="c"># NSX tag scopes that hold the environment</span>
+<span class="no">[Net.ServicePointManager]</span><span class="p">::</span><span class="n">SecurityProtocol</span> <span class="p">=</span> <span class="s1">'Tls12'</span>  <span class="c"># 5.1 may default to older versions</span>
+<span class="nv">$login</span> <span class="p">=</span> <span class="s2">"</span><span class="p">$(</span><span class="nv">$cred</span><span class="p">.</span><span class="n">UserName</span><span class="p">)</span><span class="s2">:</span><span class="p">$(</span><span class="nv">$cred</span><span class="p">.</span><span class="n">GetNetworkCredential</span><span class="p">().</span><span class="n">Password</span><span class="p">)</span><span class="s2">"</span>
+<span class="nv">$auth</span> <span class="p">=</span> <span class="p">@{</span> <span class="n">Authorization</span> <span class="p">=</span> <span class="s1">'Basic '</span> <span class="p">+</span> <span class="no">[Convert]</span><span class="p">::</span><span class="n">ToBase64String</span><span class="p">(</span><span class="no">[Text.Encoding]</span><span class="p">::</span><span class="n">UTF8</span><span class="p">.</span><span class="n">GetBytes</span><span class="p">(</span><span class="nv">$login</span><span class="p">))</span> <span class="p">}</span>
+
+<span class="k">function</span> <span class="nb">Get-NsxList</span><span class="p">(</span><span class="nv">$path</span><span class="p">)</span> <span class="p">{</span>
+    <span class="nv">$next</span> <span class="p">=</span> <span class="s1">''</span>
+    <span class="k">do</span> <span class="p">{</span>
+        <span class="nv">$res</span> <span class="p">=</span> <span class="nv">$page</span> <span class="p">=</span> <span class="nv">$null</span>
+        <span class="nv">$res</span> <span class="p">=</span> <span class="nb">Invoke-WebRequest</span> <span class="s2">"$nsx/policy/api/v1/infra/${path}?page_size=250$next"</span> <span class="n">-Headers</span> <span class="nv">$auth</span> <span class="n">-UseBasicParsing</span>
+        <span class="k">if</span> <span class="p">(</span><span class="nv">$res</span><span class="p">)</span> <span class="p">{</span> <span class="nv">$page</span> <span class="p">=</span> <span class="no">[Text.Encoding]</span><span class="p">::</span><span class="n">UTF8</span><span class="p">.</span><span class="n">GetString</span><span class="p">(</span><span class="nv">$res</span><span class="p">.</span><span class="n">RawContentStream</span><span class="p">.</span><span class="n">ToArray</span><span class="p">())</span> <span class="p">|</span> <span class="nb">ConvertFrom-Json</span> <span class="p">}</span>
+        <span class="k">if</span> <span class="p">(</span><span class="nv">$page</span><span class="p">)</span> <span class="p">{</span> <span class="nv">$page</span><span class="p">.</span><span class="n">results</span> <span class="p">}</span>
+        <span class="nv">$next</span> <span class="p">=</span> <span class="s2">"&amp;cursor=</span><span class="p">$(</span><span class="nv">$page</span><span class="p">.</span><span class="n">cursor</span><span class="p">)</span><span class="s2">"</span>
+    <span class="p">}</span> <span class="k">while</span> <span class="p">(</span><span class="nv">$page</span><span class="p">.</span><span class="n">cursor</span><span class="p">)</span>
+<span class="p">}</span>
+
+<span class="nv">$segments</span> <span class="p">=</span> <span class="p">@(</span><span class="nb">Get-NsxList</span> <span class="s1">'segments'</span><span class="p">)</span> <span class="p">+</span> <span class="p">@(</span><span class="nb">Get-NsxList</span> <span class="s1">'tier-1s'</span> <span class="p">|</span> <span class="k">ForEach</span><span class="n">-Object</span> <span class="p">{</span> <span class="nb">Get-NsxList</span> <span class="s2">"tier-1s/</span><span class="p">$(</span><span class="nv">$_</span><span class="p">.</span><span class="n">id</span><span class="p">)</span><span class="s2">/segments"</span> <span class="p">})</span> <span class="p">|</span>
+    <span class="nb">Where-Object</span> <span class="p">{</span> <span class="nv">$_</span> <span class="p">}</span>
+<span class="nv">$rows</span> <span class="p">=</span> <span class="k">foreach</span> <span class="p">(</span><span class="nv">$s</span> <span class="k">in</span> <span class="nv">$segments</span><span class="p">)</span> <span class="p">{</span>
+    <span class="nv">$tag</span> <span class="p">=</span> <span class="nv">$s</span><span class="p">.</span><span class="n">tags</span> <span class="p">|</span> <span class="nb">Where-Object</span> <span class="p">{</span> <span class="nv">$_</span><span class="p">.</span><span class="n">scope</span> <span class="n">-in</span> <span class="nv">$envScopes</span> <span class="p">}</span> <span class="p">|</span> <span class="nb">Select-Object</span> <span class="n">-First</span> <span class="n">1</span>
+    <span class="k">foreach</span> <span class="p">(</span><span class="nv">$n</span> <span class="k">in</span> <span class="nv">$s</span><span class="p">.</span><span class="n">subnets</span><span class="p">)</span> <span class="p">{</span>
+        <span class="no">[pscustomobject]</span><span class="p">@{</span>
+            <span class="n">subnet</span>      <span class="p">=</span> <span class="k">if</span> <span class="p">(</span><span class="nv">$n</span><span class="p">.</span><span class="n">network</span><span class="p">)</span> <span class="p">{</span> <span class="nv">$n</span><span class="p">.</span><span class="n">network</span> <span class="p">}</span> <span class="k">else</span> <span class="p">{</span> <span class="nv">$n</span><span class="p">.</span><span class="n">gateway_address</span> <span class="p">}</span>
+            <span class="n">environment</span> <span class="p">=</span> <span class="nv">$tag</span><span class="p">.</span><span class="n">tag</span>
+            <span class="n">region</span>      <span class="p">=</span> <span class="nv">$region</span>
+            <span class="n">description</span> <span class="p">=</span> <span class="nv">$s</span><span class="p">.</span><span class="n">display_name</span>
+        <span class="p">}</span>
+    <span class="p">}</span>
+<span class="p">}</span>
+<span class="k">if</span> <span class="p">(</span><span class="nv">$rows</span><span class="p">)</span> <span class="p">{</span> <span class="nv">$rows</span> <span class="p">|</span> <span class="nb">Export-Csv</span> <span class="n">nsx-subnets</span><span class="p">.</span><span class="n">csv</span> <span class="n">-NoTypeInformation</span> <span class="n">-Encoding</span> <span class="n">UTF8</span> <span class="p">}</span>
+<span class="s2">"</span><span class="p">$(@(</span><span class="nv">$rows</span><span class="p">).</span><span class="n">Count</span><span class="p">)</span><span class="s2"> subnets written to nsx-subnets.csv"</span>
+<span class="nv">$segments</span> <span class="p">|</span> <span class="nb">Where-Object</span> <span class="p">{</span> <span class="o">-not</span> <span class="nv">$_</span><span class="p">.</span><span class="n">subnets</span> <span class="p">}</span> <span class="p">|</span> <span class="k">ForEach</span><span class="n">-Object</span> <span class="p">{</span> <span class="s2">"No subnet in NSX: </span><span class="p">$(</span><span class="nv">$_</span><span class="p">.</span><span class="n">display_name</span><span class="p">)</span><span class="s2"> (VLAN </span><span class="p">$(</span><span class="nv">$_</span><span class="p">.</span><span class="n">vlan_ids</span> <span class="n">-join</span> <span class="s1">','</span><span class="p">)</span><span class="s2">)"</span> <span class="p">}</span>
+</code></pre></div>
+<p>Bash (<code>curl</code>, <code>jq</code>):</p>
+<div class="highlight"><pre><span></span><code><span class="nv">NSX</span><span class="o">=</span>https://nsx.example.com<span class="p">;</span><span class="w"> </span><span class="nb">read</span><span class="w"> </span>-rp<span class="w"> </span><span class="s1">'User: '</span><span class="w"> </span>U<span class="p">;</span><span class="w"> </span><span class="nb">read</span><span class="w"> </span>-rsp<span class="w"> </span><span class="s1">'Password: '</span><span class="w"> </span>P<span class="p">;</span><span class="w"> </span><span class="nb">echo</span>
+<span class="nv">REGION</span><span class="o">=</span><span class="w">   </span><span class="c1"># optional: region for every subnet, e.g. helsinki-dc</span>
+get<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span>curl<span class="w"> </span>-sSf<span class="w"> </span>-K<span class="w"> </span>-<span class="w"> </span><span class="s2">"</span><span class="nv">$NSX</span><span class="s2">/policy/api/v1/infra/</span><span class="nv">$1</span><span class="s2">"</span><span class="w"> </span><span class="o">&lt;&lt;&lt;</span><span class="s2">"user = \"</span><span class="nv">$U</span><span class="s2">:</span><span class="nv">$P</span><span class="s2">\""</span><span class="p">;</span><span class="w"> </span>echo<span class="p">;</span><span class="w"> </span><span class="o">}</span>
+list<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span><span class="nb">local</span><span class="w"> </span><span class="nv">c</span><span class="o">=</span><span class="w"> </span>r<span class="p">;</span><span class="w"> </span><span class="k">while</span><span class="w"> </span><span class="nv">r</span><span class="o">=</span><span class="k">$(</span>get<span class="w"> </span><span class="s2">"</span><span class="nv">$1</span><span class="s2">?page_size=1000</span><span class="si">${</span><span class="nv">c</span><span class="p">:+&amp;cursor=</span><span class="nv">$c</span><span class="si">}</span><span class="s2">"</span><span class="k">)</span><span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$r</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="nv">c</span><span class="o">=</span><span class="k">$(</span>jq<span class="w"> </span>-r<span class="w"> </span><span class="s1">'.cursor // empty'</span><span class="w"> </span><span class="o">&lt;&lt;&lt;</span><span class="s2">"</span><span class="nv">$r</span><span class="s2">"</span><span class="k">)</span><span class="p">;</span><span class="w"> </span><span class="o">[</span><span class="w"> </span>-n<span class="w"> </span><span class="s2">"</span><span class="nv">$c</span><span class="s2">"</span><span class="w"> </span><span class="o">]</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="k">break</span><span class="p">;</span><span class="w"> </span><span class="k">done</span><span class="p">;</span><span class="w"> </span><span class="o">}</span>
+<span class="nv">segments</span><span class="o">=</span><span class="k">$(</span>list<span class="w"> </span>segments<span class="p">;</span><span class="w"> </span><span class="k">for</span><span class="w"> </span>t<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="k">$(</span>list<span class="w"> </span>tier-1s<span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span>-r<span class="w"> </span><span class="s1">'.results[]?.id'</span><span class="k">)</span><span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>list<span class="w"> </span><span class="s2">"tier-1s/</span><span class="nv">$t</span><span class="s2">/segments"</span><span class="p">;</span><span class="w"> </span><span class="k">done)</span>
+<span class="o">{</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span>subnet,environment,region,description
+<span class="w">  </span>jq<span class="w"> </span>-r<span class="w"> </span>--arg<span class="w"> </span>region<span class="w"> </span><span class="s2">"</span><span class="nv">$REGION</span><span class="s2">"</span><span class="w"> </span><span class="s1">'.results[]? | . as $s</span>
+<span class="s1">    | (first($s.tags[]? | select((.scope // "" | ascii_downcase) | IN("env", "environment")) | .tag) // "") as $env</span>
+<span class="s1">    | .subnets[]? | [.network // .gateway_address, $env, $region, $s.display_name] | @csv'</span><span class="w"> </span><span class="o">&lt;&lt;&lt;</span><span class="s2">"</span><span class="nv">$segments</span><span class="s2">"</span>
+<span class="o">}</span><span class="w"> </span>&gt;<span class="w"> </span>nsx-subnets.csv
+<span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="k">$(($(</span>wc<span class="w"> </span>-l<span class="w"> </span>&lt;<span class="w"> </span>nsx-subnets.csv<span class="k">)</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="m">1</span><span class="k">))</span><span class="s2"> subnets written to nsx-subnets.csv"</span>
+jq<span class="w"> </span>-r<span class="w"> </span><span class="s1">'.results[]? | select(.subnets | not) | "No subnet in NSX: \(.display_name) (VLAN \(.vlan_ids // [] | join(",")))"'</span><span class="w"> </span><span class="o">&lt;&lt;&lt;</span><span class="s2">"</span><span class="nv">$segments</span><span class="s2">"</span>
+</code></pre></div>
+<ul>
+<li><strong>Environment</strong> comes from the segment's NSX tag with scope <code>env</code> or <code>environment</code>. Without such a tag the column is empty: fill it in before the import, or import as is and what is already stored stays.</li>
+<li><strong>Region</strong> can stay empty when the region's ranges already contain the subnets.</li>
+<li><strong>Segments without a subnet</strong> are listed, not exported. NSX only knows the subnet of segments that have a gateway address, so VLAN segments routed outside NSX usually have none; take those from your IPAM or router.</li>
+<li>Segments in NSX projects and VPC subnets (NSX 4.1+) are not read.</li>
+</ul>
 <h4 id="region-migration-subnets-refactored-on-the-way">Region migration (subnets refactored on the way)<a class="headerlink" href="#region-migration-subnets-refactored-on-the-way" title="Permanent link">&para;</a></h4>
 <p>Moves a selection of endpoints into a target region and gives them <strong>new subnets carved from the target region's ranges</strong>, around every subnet and address already using those ranges, instead of copying the old addressing.</p>
 <p>Request (<code>POST /api/v1/regions/migration</code>, viewer: a read-only preview):
