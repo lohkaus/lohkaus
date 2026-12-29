@@ -343,7 +343,73 @@ Region fields: `{"id", "name", "kind": "on-prem" | "private-cloud" | "public-clo
   Every row becomes a [CIDR mapping](#cidr-mappings) with `is_subnet`, upserted by CIDR; empty values keep what is stored. A row that names a region adds the subnet to that region's ranges unless the region already contains it, and creates the region (as `on-prem`) if it is missing; a subnet that is itself a range of another region fails. Servers in the subnets get the subnet and its environment, also when they are imported later. Their own values win unless `overwrite=true`, which only touches servers in the file's subnets. Applications are not changed.
   -> `{received, created, updated, failed, errors, regions_created, ranges_added, servers_updated, outside_regions, outside_examples}` (`outside_regions` = imported subnets in no region)
 
+  To export the subnets of an NSX Manager in this format, see [Subnets from NSX](#subnets-from-nsx).
+
 The overview's `subnets` lists the imported or mapped subnets (`mapped: true`, also when empty) and the current subnets of the servers, with the region they are in (null = none). `environment` is the subnet's own; `server_environments` counts the servers' effective environments.
+
+#### Subnets from NSX
+These scripts write `nsx-subnets.csv` for the [subnet import](#subnet-import) from an NSX Manager (Policy API). The account must be able to read `/policy/api/v1/infra/segments` and, for segments created under a Tier-1 gateway, `/policy/api/v1/infra/tier-1s`; it doesn't need the whole `/infra` tree.
+
+PowerShell (Windows PowerShell 5.1 or PowerShell 7):
+
+```powershell
+$nsx = 'https://nsx.example.com'; $cred = Get-Credential
+$region = ''                         # optional: region for every subnet, e.g. 'helsinki-dc'
+$envScopes = 'env', 'environment'    # NSX tag scopes that hold the environment
+[Net.ServicePointManager]::SecurityProtocol = 'Tls12'  # 5.1 may default to older versions
+$login = "$($cred.UserName):$($cred.GetNetworkCredential().Password)"
+$auth = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($login)) }
+
+function Get-NsxList($path) {
+    $next = ''
+    do {
+        $res = $page = $null
+        $res = Invoke-WebRequest "$nsx/policy/api/v1/infra/${path}?page_size=250$next" -Headers $auth -UseBasicParsing
+        if ($res) { $page = [Text.Encoding]::UTF8.GetString($res.RawContentStream.ToArray()) | ConvertFrom-Json }
+        if ($page) { $page.results }
+        $next = "&cursor=$($page.cursor)"
+    } while ($page.cursor)
+}
+
+$segments = @(Get-NsxList 'segments') + @(Get-NsxList 'tier-1s' | ForEach-Object { Get-NsxList "tier-1s/$($_.id)/segments" }) |
+    Where-Object { $_ }
+$rows = foreach ($s in $segments) {
+    $tag = $s.tags | Where-Object { $_.scope -in $envScopes } | Select-Object -First 1
+    foreach ($n in $s.subnets) {
+        [pscustomobject]@{
+            subnet      = if ($n.network) { $n.network } else { $n.gateway_address }
+            environment = $tag.tag
+            region      = $region
+            description = $s.display_name
+        }
+    }
+}
+if ($rows) { $rows | Export-Csv nsx-subnets.csv -NoTypeInformation -Encoding UTF8 }
+"$(@($rows).Count) subnets written to nsx-subnets.csv"
+$segments | Where-Object { -not $_.subnets } | ForEach-Object { "No subnet in NSX: $($_.display_name) (VLAN $($_.vlan_ids -join ','))" }
+```
+
+Bash (`curl`, `jq`):
+
+```bash
+NSX=https://nsx.example.com; read -rp 'User: ' U; read -rsp 'Password: ' P; echo
+REGION=   # optional: region for every subnet, e.g. helsinki-dc
+get() { curl -sSf -K - "$NSX/policy/api/v1/infra/$1" <<<"user = \"$U:$P\""; echo; }
+list() { local c= r; while r=$(get "$1?page_size=1000${c:+&cursor=$c}"); do echo "$r"; c=$(jq -r '.cursor // empty' <<<"$r"); [ -n "$c" ] || break; done; }
+segments=$(list segments; for t in $(list tier-1s | jq -r '.results[]?.id'); do list "tier-1s/$t/segments"; done)
+{ echo subnet,environment,region,description
+  jq -r --arg region "$REGION" '.results[]? | . as $s
+    | (first($s.tags[]? | select((.scope // "" | ascii_downcase) | IN("env", "environment")) | .tag) // "") as $env
+    | .subnets[]? | [.network // .gateway_address, $env, $region, $s.display_name] | @csv' <<<"$segments"
+} > nsx-subnets.csv
+echo "$(($(wc -l < nsx-subnets.csv) - 1)) subnets written to nsx-subnets.csv"
+jq -r '.results[]? | select(.subnets | not) | "No subnet in NSX: \(.display_name) (VLAN \(.vlan_ids // [] | join(",")))"' <<<"$segments"
+```
+
+- **Environment** comes from the segment's NSX tag with scope `env` or `environment`. Without such a tag the column is empty: fill it in before the import, or import as is and what is already stored stays.
+- **Region** can stay empty when the region's ranges already contain the subnets.
+- **Segments without a subnet** are listed, not exported. NSX only knows the subnet of segments that have a gateway address, so VLAN segments routed outside NSX usually have none; take those from your IPAM or router.
+- Segments in NSX projects and VPC subnets (NSX 4.1+) are not read.
 
 #### Region migration (subnets refactored on the way)
 Moves a selection of endpoints into a target region and gives them **new subnets carved from the target region's ranges**, around every subnet and address already using those ranges, instead of copying the old addressing.
