@@ -70,7 +70,7 @@ def import_subnets(db: Session, records: Iterable[Any], overwrite: bool = False,
     regions = {r.name.lower(): r for r in db.scalars(select(Region).options(selectinload(Region.ranges)))}
     range_owner = {x.cidr: r for r in regions.values() for x in r.ranges}
     existing: dict[str, CidrMapping] = {}
-    for m in db.scalars(select(CidrMapping).where(CidrMapping.is_subnet.is_(True)).order_by(CidrMapping.id)):
+    for m in db.scalars(select(CidrMapping).where(CidrMapping.is_subnet == True).order_by(CidrMapping.id)):  # noqa: E712 (T-SQL has no IS 1)
         existing.setdefault(m.cidr, m)
 
     received = created = updated = failed = ranges_added = 0
