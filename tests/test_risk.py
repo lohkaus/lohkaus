@@ -126,3 +126,20 @@ def test_risk_api(client):
     assert client.get(f"{API}/risk/blast-radius", params={"ip": "10.99.0.1"}).status_code == 404
     assert client.delete(f"{API}/risk/vulns/{scan_id}").status_code == 204
     assert client.delete(f"{API}/risk/vulns/{scan_id}").status_code == 404
+
+
+def test_risky_crossings_without_infra_servers(client):
+    flows = [{"src_ip": "10.1.0.1", "dst_ip": "10.2.0.1", "dst_port": 445, "connections": 5},
+             {"src_ip": "10.9.0.1", "dst_ip": "10.2.0.1", "dst_port": 3389, "connections": 7}]
+    assert client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows}).status_code in (200, 201)
+    assert client.put(f"{API}/core-services", json={"ips": ["10.9.0.1"], "role": "jump"}).json()["updated"] == 1
+    full = client.get(f"{API}/risk").json()
+    assert {c["src"] for c in full["crossings"]} == {"10.1.0.1", "10.9.0.1"} and full["infra"]["hidden_crossings"] == 0
+    body = client.get(f"{API}/risk", params={"infra": "hide"}).json()
+    assert [c["src"] for c in body["crossings"]] == ["10.1.0.1"]
+    assert body["infra"] == {"hidden_servers": 1, "hidden_crossings": 1}
+    assert body["summary"]["risky_crossings"] == 1 and body["summary"]["risky_connections"] == 5
+    assert body["hosts"] == full["hosts"]  # scores still count the infra traffic
+    assert "10.9.0.1" in client.get(f"{API}/risk/crossings.csv").text
+    assert "10.9.0.1" not in client.get(f"{API}/risk/crossings.csv", params={"infra": "hide"}).text
+    assert client.get(f"{API}/risk", params={"infra": "x"}).status_code == 422

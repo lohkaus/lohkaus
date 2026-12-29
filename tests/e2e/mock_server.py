@@ -1684,10 +1684,14 @@ def _add_risk_routes(app: FastAPI, st: Store, V: str) -> None:
         return {k: v for k, v in sc.items() if k != "findings"}
 
     @app.get(V + "/risk")
-    def risk_overview():
+    def risk_overview(infra: str = ""):
         g, v = graph(), vulns()
         cr = core.risky_crossings(g, v)
         hosts = core.host_scores(g, v, cr)
+        roles = st.infra() if infra == "hide" else {}
+        kept = [c for c in cr if c["src"] not in roles and c["dst"] not in roles]
+        hidden = {"hidden_crossings": len(cr) - len(kept), "hidden_servers": len({x for c in cr for x in (c["src"], c["dst"]) if x in roles})}
+        cr = kept
         by: dict[str, dict[str, int]] = {}
         for c in cr:
             b = by.setdefault(c["service"], {"flows": 0, "connections": 0})
@@ -1699,7 +1703,7 @@ def _add_risk_routes(app: FastAPI, st: Store, V: str) -> None:
                             "across_zones": sum(1 for c in cr if "zone" in c["crossings"]),
                             "hosts_scored": len(hosts), "hosts_high_risk": sum(1 for h in hosts if h["score"] >= 60),
                             "vulnerable_hosts": len(v), "by_service": by},
-                "crossings": cr, "hosts": hosts, "ports": []}
+                "infra": hidden, "crossings": cr, "hosts": hosts, "ports": []}
 
     @app.get(V + "/risk/crossings.csv")
     def risk_csv():
