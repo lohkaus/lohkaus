@@ -227,18 +227,21 @@ def list_flows(
         .order_by(SORTS[sort].desc(), Flow.id).limit(limit).offset(offset)
     ).all()
     ips = {f.src_ip for f, _ in rows} | {f.dst_ip for f, _ in rows}
-    apps: dict[str, str | None] = {}
+    eps: dict[str, tuple[str | None, str | None]] = {}  # ip -> (hostname, application name)
     if ips:
         for part in chunks(sorted(ips)):  # chunked: SQL Server allows max 2100 bound params
-            apps.update(db.execute(
-                select(Endpoint.ip, Application.name).outerjoin(Application, Application.id == Endpoint.application_id)
-                .where(Endpoint.ip.in_(part))
-            ).all())
+            eps.update({ip_: (host, app) for ip_, host, app in db.execute(
+                select(Endpoint.ip, Endpoint.hostname, Application.name)
+                .outerjoin(Application, Application.id == Endpoint.application_id).where(Endpoint.ip.in_(part))
+            )})
+    unknown = (None, None)
     items = [{
         "id": f.id, "source": name, "src_ip": f.src_ip, "dst_ip": f.dst_ip, "protocol": f.protocol,
         "dst_port": f.dst_port, "action": f.action, "connections": f.connections, "bytes": f.bytes,
         "packets": f.packets, "first_seen": iso(f.first_seen), "last_seen": iso(f.last_seen),
         "device": f.device, "rule": f.rule, "src_zone": f.src_zone, "dst_zone": f.dst_zone,
-        "application_hint": f.application_hint, "src_app": apps.get(f.src_ip), "dst_app": apps.get(f.dst_ip),
+        "application_hint": f.application_hint,
+        "src_hostname": eps.get(f.src_ip, unknown)[0], "dst_hostname": eps.get(f.dst_ip, unknown)[0],
+        "src_app": eps.get(f.src_ip, unknown)[1], "dst_app": eps.get(f.dst_ip, unknown)[1],
     } for f, name in rows]
     return {"total": total, "items": items}

@@ -120,6 +120,10 @@ export function actionBadge(a) {
   return html`<span class="badge ${k}">${a || 'unknown'}</span>`;
 }
 
+/** Server name linked to its row in Inventory → Endpoints; plain text when only the address (or neither) is known. */
+export const serverLink = (ip, name) => (ip && name && name !== ip
+  ? html`<a href="#/inventory/endpoints?ip=${encodeURIComponent(ip)}" title="${ip}: open in Inventory → Endpoints">${name}</a>` : html`${name || ip}`);
+
 /* ---------- Modal dialog ---------- */
 export function openModal(title, bodyContent, { submitLabel = 'Save', onSubmit, wide = false } = {}) {
   const dlg = document.getElementById('modal');

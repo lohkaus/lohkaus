@@ -2,7 +2,7 @@
 // scans (Tenable / Qualys) and the blast radius of a compromised host today vs a recommendation.
 // API: /api/v1/risk (see analysis/risk.py).
 import { api } from '../api.js';
-import { html, setHTML, fmtNum, fmtDate, loading, emptyState, toast, toastError, confirmDialog, download } from '../util.js';
+import { html, setHTML, fmtNum, fmtDate, loading, emptyState, toast, toastError, confirmDialog, download, serverLink } from '../util.js';
 
 const TABS = [['crossings', 'Risky crossings'], ['hosts', 'Host scores'], ['vulns', 'Vulnerabilities'], ['blast', 'Blast radius']];
 const CROSS_CLS = { external: 'bad', environment: 'bad', zone: 'warn', subnet: '' };
@@ -78,8 +78,8 @@ function renderCrossings(body) {
     <p class="small muted" style="padding:0 16px">Observed allowed traffic on SMB, RDP, WinRM, SSH, Telnet, RPC, NetBIOS, VNC and FTP that crosses an environment, zone or subnet border, or comes from outside. Score = port weight × border × volume × destination CVSS. Block them with <a href="#/policies">deny-first boundaries</a>.</p>
     ${rows.length ? html`<div class="table-wrap" style="max-height:560px"><table class="tbl" id="rk-cross"><thead><tr><th class="num">Score</th><th>Service</th><th>Source</th><th>Destination</th><th>Crosses</th><th class="num">Conns</th></tr></thead>
       <tbody>${rows.map((r) => html`<tr><td class="num"><b>${r.score}</b></td><td class="nowrap">${r.service} <span class="mono small faint">${r.protocol}/${r.port}</span></td>
-        <td><b>${r.src_label || r.src}</b><div class="small muted">${[r.src_application, r.src_environment, r.src_zone].filter(Boolean).join(' · ')}</div></td>
-        <td><b>${r.dst_label || r.dst}</b><div class="small muted">${[r.dst_application, r.dst_environment, r.dst_zone].filter(Boolean).join(' · ')}${r.dst_max_cvss ? html` · <span class="badge bad">CVSS ${r.dst_max_cvss}</span>` : ''}</div></td>
+        <td><b>${serverLink(r.src, r.src_label)}</b><div class="small muted">${[r.src_application, r.src_environment, r.src_zone].filter(Boolean).join(' · ')}</div></td>
+        <td><b>${serverLink(r.dst, r.dst_label)}</b><div class="small muted">${[r.dst_application, r.dst_environment, r.dst_zone].filter(Boolean).join(' · ')}${r.dst_max_cvss ? html` · <span class="badge bad">CVSS ${r.dst_max_cvss}</span>` : ''}</div></td>
         <td><div class="chips">${r.crossings.map((c) => html`<span class="badge ${CROSS_CLS[c] || ''}">${c}</span>`)}</div></td><td class="num">${fmtNum(r.connections)}</td></tr>`)}</tbody></table></div>`
       : emptyState('No risky crossings', hidden ? 'All of them are to or from infra servers, which are hidden.' : 'No SMB, RDP, WinRM, SSH or Telnet traffic crosses a border in the observed flows.')}
   </div>`);
@@ -101,7 +101,7 @@ function renderHosts(body) {
     <p class="small muted" style="padding:0 16px">0–100: vulnerabilities (highest CVSS, up to 45), lateral exposure (distinct hosts reaching it on risky ports across a border, up to 30), internet exposure (20) and +5 when an exposed host has a high CVSS.</p>
     ${hosts.length ? html`<div class="table-wrap" style="max-height:560px"><table class="tbl" id="rk-hosts"><thead><tr><th class="num">Score</th><th>Host</th><th>Application</th><th class="num">CVSS</th><th>CVEs</th><th class="num">Risky sources</th><th>Services</th><th></th></tr></thead>
       <tbody>${hosts.map((h) => html`<tr><td class="num"><span class="badge ${h.score >= 60 ? 'bad' : h.score >= 30 ? 'warn' : ''}">${h.score}</span></td>
-        <td class="nowrap"><b>${h.label || h.ip}</b><div class="mono small muted">${h.ip}</div></td>
+        <td class="nowrap"><b>${serverLink(h.ip, h.label)}</b><div class="mono small muted">${h.ip}</div></td>
         <td class="small">${[h.application, h.environment, h.zone].filter(Boolean).join(' · ')}</td>
         <td class="num">${h.max_cvss ?? html`<span class="faint">–</span>`}</td>
         <td class="small mono">${(h.cves || []).slice(0, 3).join(', ')}${(h.cves || []).length > 3 ? ' …' : ''}</td>

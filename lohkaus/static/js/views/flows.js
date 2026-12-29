@@ -1,6 +1,6 @@
 // Flows table: filterable + paginated GET /flows, exports via /flows/export.
 import { api, getSources, url } from '../api.js';
-import { html, setHTML, fmtNum, fmtBytes, fmtDate, fmtPort, loading, emptyState, toastError, actionBadge, formData } from '../util.js';
+import { html, setHTML, fmtNum, fmtBytes, fmtDate, fmtPort, loading, emptyState, toastError, actionBadge, formData, serverLink } from '../util.js';
 
 const FILTERS = ['src', 'dst', 'ip', 'port', 'protocol', 'action', 'application', 'source', 'sort'];
 const PAGE = 50;
@@ -104,8 +104,8 @@ async function load() {
     setHTML(box, html`<div class="table-wrap"><table class="tbl" id="flows-table">
       <thead><tr><th>Source</th><th>Destination</th><th>Service</th><th>Action</th><th class="num">Connections</th><th class="num">Bytes</th><th>Zones</th><th>Device / rule</th><th>Last seen</th><th>Source</th></tr></thead>
       <tbody>${items.map((f) => html`<tr>
-        <td><div class="mono">${f.src_ip}</div>${f.src_app ? html`<div class="small muted">${f.src_app}</div>` : ''}</td>
-        <td><div class="mono">${f.dst_ip}</div>${f.dst_app ? html`<div class="small muted">${f.dst_app}</div>` : ''}</td>
+        <td>${f.src_hostname ? html`<div>${serverLink(f.src_ip, f.src_hostname)}</div>` : ''}<div class="mono">${f.src_ip}</div>${f.src_app ? html`<div class="small muted">${f.src_app}</div>` : ''}</td>
+        <td>${f.dst_hostname ? html`<div>${serverLink(f.dst_ip, f.dst_hostname)}</div>` : ''}<div class="mono">${f.dst_ip}</div>${f.dst_app ? html`<div class="small muted">${f.dst_app}</div>` : ''}</td>
         <td class="mono nowrap">${fmtPort(f.dst_port, f.protocol)}${f.application_hint ? html`<div class="small muted">${f.application_hint}</div>` : ''}</td>
         <td>${actionBadge(f.action)}</td>
         <td class="num">${fmtNum(f.connections)}</td><td class="num nowrap">${fmtBytes(f.bytes)}</td>

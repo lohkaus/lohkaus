@@ -219,6 +219,11 @@ def test_endpoints_list_patch_bulk(client):
     assert next(e for e in unmapped["items"] if e["ip"] == "8.8.4.4")["external"] is True
     assert client.get(f"{API}/endpoints", params={"application": "api"}).json()["total"] == 2
     assert client.get(f"{API}/endpoints", params={"q": "web01"}).json()["items"][0]["ip"] == "172.16.0.10"
+    assert client.get(f"{API}/endpoints", params={"q": "10.0.1"}).json()["total"] > 1
+    assert client.get(f"{API}/endpoints", params={"ip": "10.0.1"}).json()["total"] == 0  # exact address, not a search
+    assert [e["ip"] for e in client.get(f"{API}/endpoints", params={"ip": "10.0.1.5"}).json()["items"]] == ["10.0.1.5"]
+    web = client.get(f"{API}/flows", params={"src": "172.16.0.10"}).json()["items"][0]
+    assert web["src_hostname"] == "web01" and web["dst_hostname"] == "api01"
     page = client.get(f"{API}/endpoints", params={"limit": 3, "offset": 3}).json()
     assert page["total"] == 6 and len(page["items"]) == 3
 

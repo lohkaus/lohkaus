@@ -67,7 +67,7 @@ Flows from [Akvorado](INTEGRATIONS.md#akvorado-as-a-flow-source)'s ClickHouse (s
 
 ### Flows
 - `GET /api/v1/flows?src=&dst=&ip=&port=&protocol=&action=&application=&source=&limit=100&offset=0&sort=connections|bytes|last_seen`
-  -> `{"total": n, "items": [Flow]}`, Flow = `{id, source, src_ip, dst_ip, protocol, dst_port, action, connections, bytes, packets, first_seen, last_seen, device, rule, src_zone, dst_zone, application_hint, src_app, dst_app}`
+  -> `{"total": n, "items": [Flow]}`, Flow = `{id, source, src_ip, dst_ip, protocol, dst_port, action, connections, bytes, packets, first_seen, last_seen, device, rule, src_zone, dst_zone, application_hint, src_hostname, dst_hostname, src_app, dst_app}`
   `ip` matches either side; `application` matches app name on either side.
 
 ### Server inventory
@@ -97,8 +97,9 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
 - `POST /api/v1/applications`, `GET|PATCH|DELETE /api/v1/applications/{id}`
 
 ### Endpoints
-- `GET /api/v1/endpoints?application=&unmapped=true&q=&environment=&zone=&server_type=&label=key=value&limit=&offset=` -> `{"total", "items": [Endpoint]}`,
+- `GET /api/v1/endpoints?application=&unmapped=true&q=&ip=&environment=&zone=&server_type=&label=key=value&limit=&offset=` -> `{"total", "items": [Endpoint]}`,
   Endpoint = `{id, ip, hostname, application_id, application, current_subnet, region, external, server_type, environment, zone, effective_environment, effective_zone, tags, labels, first_seen, last_seen}`
+  `q` searches in address and host name; `ip` is one exact address.
   `region` = the [region](#regions-data-centres-private-and-public-cloud) whose most specific range holds the IP (null when none does).
   `labels` = effective [labels](#labels). `label` filters by label (`key=value`, `key=*` for any value; repeat to require several).
   `environment`/`zone` are the endpoint's own values (from the server list or PATCH); **effective** values = endpoint value, else its application's value (else null). The `environment`/`zone` filters match effective values. `tags` is a JSON object (dict).
