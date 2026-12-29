@@ -605,6 +605,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#subnet-import" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Subnet import
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#region-migration-subnets-refactored-on-the-way" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1200,6 +1211,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#subnet-import" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Subnet import
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#region-migration-subnets-refactored-on-the-way" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1674,7 +1696,7 @@
 <code>consumers</code> / <code>providers</code> can also be <code>{"scope": "any" | "external" | "internal"}</code>. Rules of re-subnet plans have no selectors and fall back to the subnet CIDR.</p>
 <h3 id="cidr-mappings">CIDR mappings<a class="headerlink" href="#cidr-mappings" title="Permanent link">&para;</a></h3>
 <ul>
-<li><code>GET|POST /api/v1/mappings</code>, <code>DELETE /api/v1/mappings/{id}</code>; Mapping = <code>{id, cidr, application_id, application, is_subnet, external, priority, description}</code></li>
+<li><code>GET|POST /api/v1/mappings</code>, <code>DELETE /api/v1/mappings/{id}</code>; Mapping = <code>{id, cidr, application_id, application, is_subnet, environment, external, priority, description}</code>. Matching endpoints without an environment of their own get the <code>environment</code> of the most specific mapping that has one. Many subnets at once: <a href="#subnet-import">subnet import</a>.</li>
 <li><code>POST /api/v1/mappings/apply?overwrite=false</code> -&gt; <code>{"updated": n}</code></li>
 </ul>
 <h3 id="graph-for-visualization">Graph (for visualization)<a class="headerlink" href="#graph-for-visualization" title="Permanent link">&para;</a></h3>
@@ -1858,8 +1880,50 @@ Each layout <code>L</code>: <code>metrics</code> (<code>total_connections</code>
 <li><code>GET /api/v1/regions</code> -&gt; <code>[region]</code>; <code>GET /api/v1/regions/{id}</code></li>
 <li><code>POST /api/v1/regions</code> (admin) <code>{"name", "kind", "provider", "location", "description", "ranges": [{"cidr": "10.120.0.0/16", "description": "spokes"}]}</code> -&gt; 201. 409 when the name exists (case-insensitive) or a range already belongs to another region; 422 for invalid CIDRs or a range listed twice.</li>
 <li><code>PATCH /api/v1/regions/{id}</code> (admin) - any subset; <code>ranges</code> replaces the whole list. <code>DELETE /api/v1/regions/{id}</code> (admin).</li>
-<li><code>GET /api/v1/regions/overview</code> -&gt; <code>{"regions": [{"name", "kind", "provider", "location", "endpoints", "external_endpoints", "applications", "subnets", "connections_within", "connections_out", "connections_in", "bytes_within", "bytes_out", "bytes_in", "ranges": [{"cidr", "description", "endpoints"}]}], "unmapped": {...same counters, "top_subnets", "networks": [{"cidr", "endpoints"}], "servers": [{"ip", "label", "application", "environment", "subnet", "network"}]} | null, "matrix": [{"source", "target", "connections", "bytes", "edges", "services"}], "spanning_subnets": [{"subnet", "regions": [{"region", "endpoints"}]}], "spanning_applications": [{"application", "regions"}], "summary": {"regions", "endpoints", "unmapped_endpoints", "connections", "cross_region_connections", "cross_region_bytes"}, "warnings"}</code> (allowed flows, endpoint level). Counts every server in the inventory, also without flows; only bare addresses seen solely in traffic that was not allowed (no name, type, environment, zone or tags, e.g. targets of a blocked scan) are left out. The migration planner uses the same servers. <code>unmapped.servers</code> lists the servers outside every range (by address, at most 10000) and <code>unmapped.networks</code> the /24 (IPv6: /64) networks they are in, most servers first.</li>
+<li><code>GET /api/v1/regions/overview</code> -&gt; <code>{"regions": [{"name", "kind", "provider", "location", "endpoints", "external_endpoints", "applications", "subnets", "connections_within", "connections_out", "connections_in", "bytes_within", "bytes_out", "bytes_in", "ranges": [{"cidr", "description", "endpoints"}]}], "unmapped": {...same counters, "top_subnets", "networks": [{"cidr", "endpoints"}], "servers": [{"ip", "label", "application", "environment", "subnet", "network"}]} | null, "matrix": [{"source", "target", "connections", "bytes", "edges", "services"}], "subnets": [{"cidr", "region", "mapped", "environment", "description", "server_environments": [{"environment", "endpoints"}], "endpoints"}], "spanning_subnets": [{"subnet", "regions": [{"region", "endpoints"}]}], "spanning_applications": [{"application", "regions"}], "summary": {"regions", "endpoints", "unmapped_endpoints", "connections", "cross_region_connections", "cross_region_bytes"}, "warnings"}</code> (allowed flows, endpoint level). Counts every server in the inventory, also without flows; only bare addresses seen solely in traffic that was not allowed (no name, type, environment, zone or tags, e.g. targets of a blocked scan) are left out. The migration planner uses the same servers. <code>unmapped.servers</code> lists the servers outside every range (by address, at most 10000) and <code>unmapped.networks</code> the /24 (IPv6: /64) networks they are in, most servers first.</li>
 </ul>
+<h4 id="subnet-import">Subnet import<a class="headerlink" href="#subnet-import" title="Permanent link">&para;</a></h4>
+<ul>
+<li><code>POST /api/v1/regions/subnets/import[?format=csv|json|ndjson][&amp;overwrite=true]</code> (admin; multipart <code>file</code> or raw body): subnets with their environment and region. UI: "Regions → Import subnets".</li>
+</ul>
+<div class="highlight"><pre><span></span><code>subnet,environment,region,description
+10.10.1.0/24,prod,helsinki-dc,Web servers
+10.120.0.0/22,dev,azure-swedencentral,AKS spoke
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Column</th>
+<th>Aliases</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>subnet</code></td>
+<td>cidr, prefix, network, address_prefix, address_range, network_address</td>
+<td><strong>required</strong>; CIDR, or an address with a <code>netmask</code> / <code>prefix_length</code> column</td>
+</tr>
+<tr>
+<td><code>environment</code></td>
+<td>env, stage, lifecycle</td>
+<td>e.g. prod, test, dev</td>
+</tr>
+<tr>
+<td><code>region</code></td>
+<td>site, datacenter, dc, location</td>
+<td>optional; default: the region whose most specific range contains the subnet</td>
+</tr>
+<tr>
+<td><code>description</code></td>
+<td>name, subnet_name, comment, notes, vlan_name</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>Every row becomes a <a href="#cidr-mappings">CIDR mapping</a> with <code>is_subnet</code>, upserted by CIDR; empty values keep what is stored. A row that names a region adds the subnet to that region's ranges unless the region already contains it, and creates the region (as <code>on-prem</code>) if it is missing; a subnet that is itself a range of another region fails. Servers in the subnets get the subnet and its environment, also when they are imported later. Their own values win unless <code>overwrite=true</code>, which only touches servers in the file's subnets. Applications are not changed.
+  -&gt; <code>{received, created, updated, failed, errors, regions_created, ranges_added, servers_updated, outside_regions, outside_examples}</code> (<code>outside_regions</code> = imported subnets in no region)</p>
+<p>The overview's <code>subnets</code> lists the imported or mapped subnets (<code>mapped: true</code>, also when empty) and the current subnets of the servers, with the region they are in (null = none). <code>environment</code> is the subnet's own; <code>server_environments</code> counts the servers' effective environments.</p>
 <h4 id="region-migration-subnets-refactored-on-the-way">Region migration (subnets refactored on the way)<a class="headerlink" href="#region-migration-subnets-refactored-on-the-way" title="Permanent link">&para;</a></h4>
 <p>Moves a selection of endpoints into a target region and gives them <strong>new subnets carved from the target region's ranges</strong>, around every subnet and address already using those ranges, instead of copying the old addressing.</p>
 <p>Request (<code>POST /api/v1/regions/migration</code>, viewer: a read-only preview):
