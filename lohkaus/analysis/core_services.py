@@ -71,6 +71,8 @@ ROLES: dict[str, dict[str, Any]] = {
         "in": [],
         "out": [("tcp", 22), ("tcp", 3389), ("tcp", 5985), ("tcp", 5986)],
     },
+    # no well-known ports: never detected, only marked by hand (antivirus, vCenter, PKI, deployment tools...)
+    "infra": {"label": "Other infrastructure", "in": [], "out": []},
 }
 ROLE_NAMES = tuple(ROLES)
 MODES = ("auto", "confirmed", "off")
@@ -214,6 +216,30 @@ def detect(
             "applied": applied,
         })
     out.sort(key=lambda x: (not x["applied"], -x["clients"], x["label"]))
+    return out
+
+
+def infra_ips(endpoints: dict[str, dict[str, Any]], graph: dict[str, Any]) -> dict[str, str]:
+    """ip -> role of the infrastructure servers the flow map hides by default.
+
+    ``endpoints``: ip -> ``{core_service, server_type, external}``; ``graph``: endpoint-level graph of the
+    allowed internal traffic (what :func:`detect` gets for Inventory -> Core services). A server counts when it is a
+    confirmed or detected core service or has the server type ``infra``; ``core_service=none`` always wins.
+    """
+    out: dict[str, str] = {}
+    for c in detect(graph):
+        if c["applied"]:
+            out.update(dict.fromkeys(c["ips"], c["role"]))
+    for ip, ep in endpoints.items():
+        if ep.get("external"):
+            continue
+        mark = ep.get("core_service")
+        if mark == NONE:
+            out.pop(ip, None)
+        elif mark:
+            out[ip] = str(mark)
+        elif str(ep.get("server_type") or "").strip().lower() == "infra":
+            out.setdefault(ip, "infra")
     return out
 
 

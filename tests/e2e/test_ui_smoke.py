@@ -342,6 +342,32 @@ def test_flow_map_filters(page):
     no_errors(page)
 
 
+def test_flow_map_infra_servers(page):
+    has = lambda name, n: page.wait_for_function(
+        f"() => {{ const c = document.querySelector('#cy')?._cy; return c && c.nodes().length > 5 && c.getElementById('app:{name}').length === {n}; }}")
+    tap = lambda name: page.evaluate(f"() => document.querySelector('#cy')._cy.getElementById('app:{name}').emit('tap')")
+    goto(page, "map")
+    has("ldap", 0)  # hidden by default
+    page.click("#gstats [data-infra-show]")
+    has("ldap", 1)
+    assert "active" in page.get_attribute("[data-seg=infra] button[data-v=show]", "class")
+    page.click("[data-seg=infra] button[data-v=hide]")
+    has("ldap", 0)
+    # mark an application from its panel, then undo it
+    has("orders", 1)
+    tap("orders")
+    page.click("#infra-mark")
+    has("orders", 0)
+    page.click("[data-seg=infra] button[data-v=show]")
+    has("orders", 1)
+    tap("orders")
+    page.click("#infra-mark:has-text('Not an infra server')")
+    page.wait_for_selector("#panel.hidden", state="attached")
+    page.click("[data-seg=infra] button[data-v=hide]")
+    has("orders", 1)
+    no_errors(page)
+
+
 def test_flow_map_zone_dropdown(page):
     goto(page, "map")
     page.wait_for_function("() => { const c = document.querySelector('#cy')._cy; return c && c.nodes().length > 5; }")

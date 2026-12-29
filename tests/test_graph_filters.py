@@ -207,3 +207,61 @@ def test_members_are_capped():
     grp = next(n for n in out_nodes if n["type"] == "group")
     assert grp["member_count"] == 260 and len(grp["members"]) == 200 and grp["members_truncated"]
     assert len(out_edges) == 1 and out_edges[0]["connections"] == 260 and out_edges[0]["border_unknown"]
+
+
+# --------------------------------------------------------------------------- infrastructure servers
+
+INFRA_SERVERS = (
+    "name,ip,server_type,environment,zone,application,tags\n"
+    "dc1,10.0.8.1,windows,prod,mgmt,ad,core_service=directory\n"
+    "mon1,10.0.8.2,Infra,prod,mgmt,monitoring,\n"
+    "dns1,10.0.8.3,,prod,mgmt,,\n"
+)
+INFRA_FLOWS = [
+    {"src_ip": "10.0.0.1", "dst_ip": "10.0.8.1", "dst_port": 389, "connections": 100},
+    {"src_ip": "10.0.8.2", "dst_ip": "10.0.1.1", "dst_port": 443, "connections": 200},
+    *({"src_ip": ip, "dst_ip": "10.0.8.3", "dst_port": 53, "protocol": "udp", "connections": 50}
+      for ip in ("10.0.0.1", "10.0.0.2", "10.0.1.1")),
+]
+
+
+@pytest.fixture()
+def infra_env(env):
+    assert env.post(f"{API}/flows/import", json={"source": "fw", "flows": INFRA_FLOWS}).status_code in (200, 201)
+    r = env.post(f"{API}/servers/import", files={"file": ("servers.csv", INFRA_SERVERS.encode())})
+    assert r.json()["failed"] == 0
+    return env
+
+
+def test_infra_hidden_or_flagged(infra_env):
+    infra = {"app:ad", "app:monitoring", "ip:10.0.8.3"}  # label, server type, detected
+    legacy = get(infra_env)
+    assert infra <= node_ids(legacy) and "infra" not in legacy and not any("infra" in n for n in legacy["nodes"])
+    show = get(infra_env, infra="show")
+    assert edge_ids(show) == edge_ids(legacy)
+    assert {n["id"]: n["infra"] for n in show["nodes"] if n.get("infra")} == {
+        "app:ad": "directory", "app:monitoring": "infra", "ip:10.0.8.3": "dns"}
+    assert show["infra"] == {"mode": "show", "servers": 3, "hidden_servers": 0, "hidden_connections": 0}
+    hide = get(infra_env, infra="hide")
+    assert node_ids(hide) == node_ids(legacy) - infra
+    assert hide["infra"] == {"mode": "hide", "servers": 3, "hidden_servers": 3, "hidden_connections": 450}
+    assert infra_env.get(f"{API}/graph", params={"infra": "x"}).status_code == 422
+
+
+def test_infra_application_selected_in_filter_stays(infra_env):
+    assert edge_ids(get(infra_env, infra="hide", applications="ad")) == {"app:web->app:ad"}
+
+
+def test_infra_mark_and_reject(infra_env):
+    put = lambda ip, role: infra_env.put(f"{API}/core-services", json={"ips": [ip], "role": role}).json()["updated"]
+    assert put("10.0.2.1", "infra") == 1 and put("10.0.8.2", "none") == 1 and put("10.0.8.3", "none") == 1
+    ids = node_ids(get(infra_env, infra="hide"))
+    assert "app:db" not in ids and {"app:monitoring", "ip:10.0.8.3"} <= ids
+
+
+def test_infra_crossings(infra_env):
+    def pairs(**kw):
+        return {(r["src"], r["dst"]) for r in infra_env.get(f"{API}/crossings", params={"type": "zone", **kw}).json()["rows"]}
+    assert ("dmz", "mgmt") in pairs()
+    hidden = pairs(infra="hide")
+    assert ("dmz", "app") in hidden and not any("mgmt" in p for p in hidden)

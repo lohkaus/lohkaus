@@ -1,6 +1,6 @@
 // Flow map: interactive graph of observed flows (GET /graph).
 import { api, getSources } from '../api.js';
-import { html, setHTML, fmtNum, fmtBytes, fmtCompact, fmtPort, loading, emptyState, toastError, actionBadge, debounce } from '../util.js';
+import { html, setHTML, fmtNum, fmtBytes, fmtCompact, fmtPort, loading, emptyState, toast, toastError, actionBadge, debounce } from '../util.js';
 import { hasCytoscape, createCy, buildElements, runLayout, highlight, exportPng, edgeKind, collapseExternal, borderClass } from '../graph.js';
 
 export const fullBleed = true;
@@ -11,6 +11,7 @@ const state = JSON.parse(localStorage.getItem('lohkaus.map') || 'null') || {
 };
 if (!['hide', 'group', 'each'].includes(state.external)) state.external = 'group';
 if (!['none', 'zone', 'environment', 'both'].includes(state.borders)) state.borders = 'none';
+if (!['hide', 'show'].includes(state.infra)) state.infra = 'hide';
 state.onlyCrossing = !!state.onlyCrossing;
 for (const k of ['envs', 'zones', 'apps']) if (!Array.isArray(state[k])) state[k] = [];
 if (state.neighbors === undefined) state.neighbors = true;
@@ -46,6 +47,7 @@ export async function render(el) {
       <label class="field">Borders ${seg('borders', state.borders, [['none', 'Off'], ['zone', 'Zone'], ['environment', 'Env'], ['both', 'Both']])}</label>
       <label class="check" title="Show only connections that cross a zone / environment border"><input type="checkbox" id="only-crossing" ${state.onlyCrossing ? 'checked' : ''}> Only crossing</label>
       <label class="field">External ${seg('external', state.external, [['hide', 'Hide'], ['group', 'Group'], ['each', 'Each IP']])}</label>
+      <label class="field" title="Active Directory, DNS, monitoring, backup, jump hosts… Marked in Inventory → Core services, or from a node's panel here">Infra servers ${seg('infra', state.infra, [['hide', 'Hide'], ['show', 'Show']])}</label>
     </div>
     <div class="map-toolbar map-filters" id="map-filters">
       <div class="field">Environment <div class="chips" id="f-envs"></div>
@@ -88,7 +90,7 @@ export async function render(el) {
       state[key] = b.dataset.v;
       save();
       if (key === 'groupBy') drill = null;
-      if (key === 'level' || key === 'action' || key === 'groupBy' || (key === 'external' && (state.external === 'hide' || graph?.externalHidden))) load(el);
+      if (key === 'level' || key === 'action' || key === 'groupBy' || key === 'infra' || (key === 'external' && (state.external === 'hide' || graph?.externalHidden))) load(el);
       else if (key === 'borders') {
         if (state.onlyCrossing) load(el); else applyBorders(el);
         if (crossingsOpen(el)) showCrossings(el);
@@ -182,7 +184,7 @@ async function load(el) {
       environment: state.envs.join(','), env_mode: state.envPeers ? 'either' : 'both',
       zone: state.zones.join(','), zone_mode: state.zonePeers ? 'either' : 'both',
       applications: state.apps.join(','), neighbors: state.neighbors,
-      group_by: state.groupBy === 'none' ? '' : state.groupBy,
+      group_by: state.groupBy === 'none' ? '' : state.groupBy, infra: state.infra,
     });
     if (seq !== reqSeq || !cy || !el.isConnected) return;
     graph = g || { nodes: [], edges: [] };
@@ -303,7 +305,10 @@ function redraw(el, keepPositions) {
   cy.elements().remove();
   cy.add(elements);
   if (!graph.nodes || !graph.nodes.length) {
-    if (state.onlyCrossing) {
+    if (graph.infra?.hidden_servers) {
+      setHTML(overlay, emptyState('Nothing left to show', html`${infraNote()}.`));
+      bindInfraShow(el, overlay);
+    } else if (state.onlyCrossing) {
       setHTML(overlay, emptyState(`No connections cross a ${BORDER_LABEL[state.borders] || 'zone or environment'} border`,
         html`Zones and environments come from applications and the server list (<a href="#/import">Import → server list</a>). Untick “Only crossing” to see all flows.`));
     } else {
@@ -319,6 +324,17 @@ function redraw(el, keepPositions) {
   renderLegend(el, scale);
   updateStats(el);
   if (state.search) highlight(cy, state.search);
+}
+
+/** "5 infra servers hidden, show": the link switches Infra servers to Show. */
+function infraNote() {
+  const n = graph?.infra?.hidden_servers || 0;
+  return n ? html`<a href="#" data-infra-show title="${fmtNum(graph.infra.hidden_connections)} connections to or from Active Directory, DNS, monitoring and other infra servers are left out">${fmtNum(n)} infra server${n > 1 ? 's' : ''} hidden, show</a>` : '';
+}
+
+function bindInfraShow(el, box) {
+  const a = box.querySelector('[data-infra-show]');
+  if (a) a.onclick = (ev) => { ev.preventDefault(); state.infra = 'show'; save(); syncSegs(el); load(el); };
 }
 
 /** Re-apply border highlight classes without rebuilding the graph. */
@@ -342,7 +358,8 @@ function updateStats(el) {
   s.classList.remove('hidden');
   const crossing = state.borders !== 'none' ? cy.edges('.x-zone, .x-env, .x-both').length : 0;
   const hidden = graph.hiddenEdges || 0;
-  setHTML(s, html`${fmtNum(n)} nodes · ${fmtNum(cy.edges().length)} edges${state.borders !== 'none' ? ` · ${fmtNum(crossing)} crossing` : ''}${hidden ? html` · <a href="#" id="show-all" title="Small edges are hidden to keep the map readable">${fmtNum(hidden)} small hidden, show</a>` : ''}`);
+  setHTML(s, html`${fmtNum(n)} nodes · ${fmtNum(cy.edges().length)} edges${state.borders !== 'none' ? ` · ${fmtNum(crossing)} crossing` : ''}${hidden ? html` · <a href="#" id="show-all" title="Small edges are hidden to keep the map readable">${fmtNum(hidden)} small hidden, show</a>` : ''}${graph.infra?.hidden_servers ? html` · ${infraNote()}` : ''}`);
+  bindInfraShow(el, s);
   const sa = s.querySelector('#show-all');
   if (sa) sa.onclick = (ev) => { ev.preventDefault(); state.showAll = true; redraw(el, false); };
 }
@@ -397,7 +414,7 @@ async function showCrossings(el) {
     <div id="crossings-body">${loading()}</div>`);
   p.dataset.kind = 'crossings';
   try {
-    const res = await api.get('/crossings', { type, action: state.action, source: state.source });
+    const res = await api.get('/crossings', { type, action: state.action, source: state.source, infra: state.infra });
     const box = p.querySelector('#crossings-body');
     if (!box || !crossingsOpen(el)) return;
     const rows = res.rows || [];
@@ -504,7 +521,7 @@ async function showNode(el, node) {
   const flowQuery = r.application && (r.type === 'application' || state.level === 'application') ? { application: r.application } : ip ? { ip } : { application: r.application };
   const p = openPanel(el, html`
     <h2>${d.label}</h2>
-    <div style="margin:-4px 0 10px"><span class="badge accent">${r.type || 'node'}</span></div>
+    <div style="margin:-4px 0 10px"><span class="badge accent">${r.type || 'node'}</span>${r.infra ? html` <span class="badge warn">infra</span>` : ''}</div>
     <dl class="kv">
       <dt>Application</dt><dd>${r.application || html`<span class="faint">unassigned</span>`}</dd>
       <dt>Zone</dt><dd>${r.zone || '–'}${r.zones && r.zones.length > 1 ? html` <span class="faint small">(mixed: ${r.zones.join(', ')})</span>` : ''}</dd>
@@ -518,6 +535,7 @@ async function showNode(el, node) {
       <dt>Traffic</dt><dd>${fmtBytes(r.bytes)}</dd>
       ${d.intra ? html`<dt>Intra-app</dt><dd>${fmtNum(d.intra)} connections</dd>` : ''}
     </dl>
+    ${r.type !== 'external' && !r.collapsed ? html`<button class="btn small" id="infra-mark" type="button" title="${r.infra ? 'Always keep it on the map' : 'Active Directory, monitoring and similar: hidden from the map by default'}">${r.infra ? 'Not an infra server' : 'Mark as infra server'}</button>` : ''}
     <section><h3>Top peers</h3>
       ${peers.length ? html`<table class="tbl"><thead><tr><th>Peer</th><th class="num">Out</th><th class="num">In</th></tr></thead>
       <tbody>${peers.map((x) => html`<tr><td>${x.label}</td><td class="num">${fmtCompact(x.out)}</td><td class="num">${fmtCompact(x.in)}</td></tr>`)}</tbody></table>`
@@ -526,6 +544,15 @@ async function showNode(el, node) {
     <section><h3>Flows <a class="small" style="text-transform:none;letter-spacing:0;font-weight:500" href="#/flows?${new URLSearchParams(flowQuery).toString()}">open in table →</a></h3>
       <div id="node-flows">${loading()}</div></section>`);
   node.select();
+  const mark = p.querySelector('#infra-mark');
+  if (mark) mark.onclick = async () => {
+    mark.disabled = true;
+    try {
+      const res = await api.put('/core-services', { ips: r.ips || [ip], role: r.infra ? 'none' : 'infra' });
+      toast(r.infra ? `${d.label} is no longer an infra server` : `${d.label} marked as infra (${fmtNum(res.matched)} server${res.matched === 1 ? '' : 's'})`, 'success');
+      load(el);
+    } catch (e) { toastError(e); mark.disabled = false; }
+  };
   // flows of this node
   if (r.collapsed) {
     setHTML(p.querySelector('#node-flows'), html`<div class="faint small">${r.ips.length} external addresses are grouped into this node. Switch External → “Each IP” to inspect them individually.</div>`);

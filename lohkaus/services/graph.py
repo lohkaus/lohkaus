@@ -14,11 +14,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Application, Endpoint, Flow, Source
-from ..analysis import labels as label_model
+from ..analysis import core_services, labels as label_model
 
 LEVELS = ("application", "endpoint")
 CROSSINGS = ("zone", "environment", "any")
 ACTIONS = ("allow", "deny", "unknown", "all")
+INFRA_MODES = ("show", "hide")
 MAX_SERVICES = 20
 
 
@@ -41,6 +42,7 @@ def build_graph(
     group_by: str | None = None,
     facets: bool = True,
     include_idle: bool = False,
+    infra: str | None = None,
 ) -> dict:
     """Build the flow graph.
 
@@ -51,7 +53,13 @@ def build_graph(
     application). ``facets`` adds ``available`` (environments / zones / applications in the unfiltered data).
     ``include_idle`` (endpoint level, no filters) also adds the inventory's endpoints without matching flows
     as nodes without edges, see :func:`_known_server`.
+    ``infra``: ``hide`` drops the traffic of infrastructure servers (:func:`load_infra`) unless their application is
+    selected in ``applications``, ``show`` keeps it; both flag infra nodes (``infra`` = role) and add ``infra`` to
+    the result. None skips the detection.
     """
+    infra = infra or None
+    if infra is not None and infra not in INFRA_MODES:
+        raise ValueError(f"infra must be one of {INFRA_MODES}")
     if include_idle and level != "endpoint":
         raise ValueError("include_idle needs level='endpoint'")
     if level not in LEVELS:
@@ -72,6 +80,12 @@ def build_graph(
 
     # --- endpoints & applications -------------------------------------------------
     endpoints, app_info = load_endpoint_index(db)
+    infra_roles = load_infra(db, endpoints) if infra else {}
+    # picking an infra application in the filter is an explicit request to see it
+    hidden_ips = {ip for ip in infra_roles
+                  if infra == "hide" and endpoints.get(ip, {}).get("app") not in flt.applications}
+    infra_seen: set[str] = set()
+    infra_connections = 0
     app_members: dict[str, list[str]] = defaultdict(list)
     app_subnets: dict[str, Counter] = defaultdict(Counter)
     for ip, ep in endpoints.items():
@@ -110,6 +124,11 @@ def build_graph(
             facet_acc.add(se, de, conns or 0)
         if flt.active and not flt.matches(se, de):
             continue
+        if infra_roles:
+            infra_seen.update(ip for ip in (src_ip, dst_ip) if ip in infra_roles)
+            if src_ip in hidden_ips or dst_ip in hidden_ips:
+                infra_connections += conns or 0
+                continue
         s, t = node_key(src_ip), node_key(dst_ip)
         e = edges.get((s, t))
         if e is None:
@@ -155,6 +174,10 @@ def build_graph(
                 node["core_service"] = ep["core_service"]
             if ep.get("labels"):
                 node["labels"] = ep["labels"]
+        # like the core_service mark: an application is infra when at least half of its servers are
+        roles = Counter(infra_roles[ip] for ip in node["ips"] if ip in infra_roles)
+        if roles and 2 * sum(roles.values()) >= len(node["ips"]):
+            node["infra"] = min(roles, key=lambda r: (-roles[r], r))
         nodes[key] = node
         return node
 
@@ -189,6 +212,9 @@ def build_graph(
         out["nodes"] = sorted(out["nodes"] + idle, key=lambda n: (n["type"], n["id"]))
     out["group_by"] = group_by
     out["filters"] = flt.describe()
+    if infra:
+        out["infra"] = {"mode": infra, "servers": len(infra_seen), "hidden_servers": len(infra_seen & hidden_ips),
+                        "hidden_connections": infra_connections}
     if facet_acc is not None:
         out["available"] = facet_acc.result(endpoints)
     return out
@@ -442,6 +468,12 @@ def load_endpoint_index(db: Session) -> tuple[dict[str, dict[str, Any]], dict[st
     return endpoints, {a["name"]: a for a in apps.values()}
 
 
+def load_infra(db: Session, endpoints: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """ip -> role of the infrastructure servers; same detection as Inventory -> Core services."""
+    graph = build_graph(db, level="endpoint", action="allow", include_external=False, facets=False)
+    return core_services.infra_ips(endpoints, graph)
+
+
 def _known_server(ep: dict[str, Any], in_flows: bool) -> bool:
     """A server from the inventory, not just an address in someone's denied traffic.
 
@@ -508,16 +540,21 @@ def crossing_summary(
     action: str = "allow",
     source: str | None = None,
     limit: int = 200,
+    infra: str | None = None,
 ) -> dict[str, Any]:
     """Aggregate border-crossing traffic per (src, dst) zone and/or environment pair.
 
-    Computed per flow on the endpoints' *effective* zone / environment.
+    Computed per flow on the endpoints' *effective* zone / environment. ``infra="hide"`` leaves out the
+    traffic of infrastructure servers (also from the totals).
     """
     if type not in CROSSING_TYPES:
         raise ValueError(f"type must be one of {CROSSING_TYPES}")
     if action not in ACTIONS:
         raise ValueError(f"action must be one of {ACTIONS}")
+    if infra and infra not in INFRA_MODES:
+        raise ValueError(f"infra must be one of {INFRA_MODES}")
     endpoints, _ = load_endpoint_index(db)
+    hidden_ips = load_infra(db, endpoints) if infra == "hide" else {}
     kinds = ("zone", "environment") if type == "any" else (type,)
     stmt = select(Flow.src_ip, Flow.dst_ip, Flow.protocol, Flow.dst_port, Flow.connections, Flow.bytes)
     if action != "all":
@@ -530,6 +567,8 @@ def crossing_summary(
     unknown = {k: 0 for k in kinds}
     empty: dict[str, Any] = {}
     for src_ip, dst_ip, proto, port, conns, nbytes in db.execute(stmt):
+        if src_ip in hidden_ips or dst_ip in hidden_ips:
+            continue
         conns = conns or 0
         total += conns
         se, de = endpoints.get(src_ip, empty), endpoints.get(dst_ip, empty)
