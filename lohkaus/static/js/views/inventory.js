@@ -103,7 +103,8 @@ function appForm(app, zones) {
 /* ---------------- Endpoints ---------------- */
 const epFilter = { q: '', unmapped: false, application: '', environment: '', zone: '', label: '', offset: 0 };
 const BUILTIN_LABELS = ['app', 'env', 'zone', 'type'];
-const customLabels = (labels) => Object.entries(labels || {}).filter(([k]) => !BUILTIN_LABELS.includes(k));
+let epCore = { roles: [], detected: new Map() }; // core service roles and ip -> label of detected ones
+const customLabels = (labels) => Object.entries(labels || {}).filter(([k]) => !BUILTIN_LABELS.includes(k) && k !== 'core_service'); // core_service has its own column
 const EP_PAGE = 50;
 
 const SERVER_TYPES = ['web', 'app', 'db', 'lb', 'cache', 'middleware', 'vm', 'k8s-node', 'bastion', 'infra', 'workstation'];
@@ -111,6 +112,10 @@ const SERVER_TYPES = ['web', 'app', 'db', 'lb', 'cache', 'middleware', 'vm', 'k8
 async function renderEndpoints(body) {
   let apps = [];
   try { apps = await getApplications(); } catch (e) { toastError(e); }
+  try {
+    const core = await api.get('/core-services');
+    epCore = { roles: core.roles || [], detected: new Map((core.items || []).filter((c) => c.source === 'detected').flatMap((c) => c.ips.map((ip) => [ip, c.role_label]))) };
+  } catch (e) { toastError(e); }
   // filter choices: app-level values + values seen on endpoints (loaded lazily from the server export would be heavy; use a sample page)
   let envs = new Set(apps.map((a) => a.environment).filter(Boolean));
   let zones = new Set(apps.map((a) => a.zone).filter(Boolean));
@@ -181,7 +186,7 @@ async function loadEndpoints(body, apps) {
     if (!items.length) { setHTML(box, emptyState('No endpoints', epFilter.q || epFilter.unmapped || epFilter.application || epFilter.environment || epFilter.zone ? 'Nothing matches the filters.' : 'Endpoints appear when flows or a server list are imported.')); return; }
     // value set on the endpoint itself vs inherited from its application
     const eff = (own, effective) => (own ? html`${own}` : effective ? html`<span class="faint" title="inherited from the application">${effective}</span>` : html`<span class="faint">–</span>`);
-    setHTML(box, html`<div class="table-wrap"><table class="tbl" id="ep-tbl"><thead><tr><th>IP</th><th>Hostname</th><th>Type</th><th>Environment</th><th>Zone</th><th>Application</th><th>Labels</th><th>Region</th><th>Current subnet</th><th></th></tr></thead>
+    setHTML(box, html`<div class="table-wrap"><table class="tbl" id="ep-tbl"><thead><tr><th>IP</th><th>Hostname</th><th>Type</th><th>Environment</th><th>Zone</th><th>Application</th><th>Core service</th><th>Labels</th><th>Region</th><th>Current subnet</th><th></th></tr></thead>
       <tbody>${items.map((ep) => html`<tr>
         <td class="mono nowrap" title="last seen ${fmtDate(ep.last_seen)}">${ep.ip}${ep.external ? html` <span class="badge">external</span>` : ''}</td>
         <td class="nowrap">${ep.hostname || ''}</td>
@@ -189,6 +194,7 @@ async function loadEndpoints(body, apps) {
         <td class="ep-env">${eff(ep.environment, ep.effective_environment)}</td>
         <td class="ep-zone">${ep.zone || ep.effective_zone ? html`<span class="badge accent">${eff(ep.zone, ep.effective_zone)}</span>` : html`<span class="faint">–</span>`}</td>
         <td><select data-ep="${ep.id}" style="max-width:200px">${appOptions(apps, ep.application_id, '— unmapped —')}</select></td>
+        <td>${ep.external ? '' : coreSelect(ep)}</td>
         <td><div class="chips">${customLabels(ep.labels).slice(0, 4).map(([k, v]) => html`<span class="badge" title="${k}=${v}">${k}=${v}</span>`)}</div></td>
         <td class="ep-region nowrap">${ep.region || html`<span class="faint" title="The address is in no region's ranges">–</span>`}</td>
         <td class="mono small">${ep.current_subnet || ''}</td>
@@ -201,6 +207,14 @@ async function loadEndpoints(body, apps) {
     box.querySelectorAll('[data-ep-edit]').forEach((b) => {
       b.onclick = () => endpointForm(items.find((x) => String(x.id) === b.dataset.epEdit), apps, () => loadEndpoints(body, apps));
     });
+    box.querySelectorAll('select[data-ep-core]').forEach((sel) => {
+      sel.onchange = async () => {
+        try {
+          await api.put('/core-services', { ips: [sel.dataset.epCore], role: sel.value || null });
+          toast('Core service updated', 'success');
+        } catch (e) { toastError(e); loadEndpoints(body, apps); }
+      };
+    });
     box.querySelectorAll('select[data-ep]').forEach((sel) => {
       sel.onchange = async () => {
         try {
@@ -211,6 +225,16 @@ async function loadEndpoints(body, apps) {
       };
     });
   } catch (e) { setHTML(box, emptyState('Could not load endpoints', e.message)); toastError(e); }
+}
+
+/** Core service mark of one endpoint; without a mark the first option names the detected role, if any. */
+function coreSelect(ep) {
+  const mark = (ep.tags || {}).core_service || '';
+  const auto = epCore.detected.get(ep.ip);
+  return html`<select data-ep-core="${ep.ip}" style="max-width:170px" aria-label="Core service" title="Shared infrastructure such as Active Directory, DNS or monitoring. Hidden from the Flow map by default.">
+    <option value="">${auto ? `auto: ${auto}` : '— no —'}</option>
+    ${epCore.roles.map((r) => html`<option value="${r.role}" ${r.role === mark ? 'selected' : ''}>${r.label}</option>`)}
+    <option value="none" ${mark === 'none' ? 'selected' : ''}>Never (ignore detection)</option></select>`;
 }
 
 function endpointForm(ep, apps, done) {

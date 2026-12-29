@@ -243,6 +243,25 @@ def test_inventory_endpoint_attributes(page):
     no_errors(page)
 
 
+def test_inventory_endpoint_core_service(page):
+    goto(page, "inventory/endpoints")
+    page.wait_for_selector("#ep-tbl tbody tr")
+    page.fill("#ep-q", "catalog-db")
+    page.wait_for_function("() => { const r = [...document.querySelectorAll('#ep-tbl tbody tr')]; return r.length && r.every((x) => x.innerText.includes('catalog-db')); }")
+    sel = page.locator("#ep-tbl select[data-ep-core]").first
+    ip = sel.get_attribute("data-ep-core")
+    mark = f"select[data-ep-core='{ip}']"
+    assert sel.input_value() == ""
+    for role in ("infra", ""):
+        with page.expect_response("**/core-services") as res:
+            page.select_option(mark, role)
+        assert res.value.request.method == "PUT" and res.value.json()["updated"] == 1
+        page.reload()
+        page.wait_for_selector(mark)
+        assert page.input_value(mark) == role
+    no_errors(page)
+
+
 def test_flow_map_borders(page):
     goto(page, "map")
     ready = "() => { const c = document.querySelector('#cy')._cy; return c && c.nodes().length > 5; }"
