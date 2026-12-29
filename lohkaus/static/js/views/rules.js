@@ -22,7 +22,7 @@ const CATEGORY = {
 };
 
 let root = null;
-let file = null;
+let files = [];
 const st = { list: [], id: null, ruleset: null, analysis: null, tab: 'broad', filter: '', expanded: new Set() };
 
 export function update(args) {
@@ -33,7 +33,7 @@ export function update(args) {
 
 export async function render(el, args) {
   root = el;
-  file = null;
+  files = [];
   st.expanded = new Set();
   setHTML(el, html`<div class="page-head"><h1>Rule analysis</h1><span class="sub">How well does the current firewall policy match real traffic?</span>
       <span class="spacer"></span>
@@ -55,44 +55,53 @@ const importFields = () => html`
     <div class="dropzone" id="ra-drop" tabindex="0" role="button" aria-label="Choose or drop a configuration file">
       <div class="big">⇪</div>
       <div><b>Drop a firewall configuration export</b> or click to choose</div>
+      <div class="hint">NSX: choose several files at once, for example policies with the groups and services they use</div>
       <div class="hint">Palo Alto PAN-OS (set commands or XML) · FortiGate · Cisco ASA · iptables-save · nft list ruleset · NVIDIA Onyx / Cumulus ACLs · VMware NSX (Policy API JSON: infra tree, or security-policies with each policy's rules) · Azure Firewall (policy / ARM JSON) — max 20 MB</div>
       <div class="file" id="ra-fname"></div>
-      <input type="file" id="ra-file" hidden>
+      <input type="file" id="ra-file" multiple hidden>
     </div>
     <div class="form-grid" style="margin-top:14px">
       <label class="field">Vendor<select name="vendor">${VENDORS.map(([v, l]) => html`<option value="${v}">${l}</option>`)}</select></label>
-      <label class="field">Name<input type="text" name="name" placeholder="defaults to the file name"></label>
+      <label class="field">Name<input type="text" name="name" placeholder="defaults to the file or policy name"></label>
       <label class="field">Device<input type="text" name="device" placeholder="device name as in flow logs"><span class="hint">Analysis uses only flows of this device when they carry it</span></label>
       <label class="field">Flow source<select name="source" class="ra-sources"><option value="">all sources</option></select></label>
-    </div>`;
+    </div>
+    <label class="check" style="margin-top:12px"><input type="checkbox" name="split_policies"> NSX: create a separate ruleset for each policy</label>`;
 const importForm = () => html`<form id="ra-form" autocomplete="off">${importFields()}</form>`;
 
 function wireImport(scope, onDone) {
   const drop = scope.querySelector('#ra-drop');
   const input = scope.querySelector('#ra-file');
-  file = null;
-  const setFile = (f) => {
-    file = f || null;
-    setHTML(scope.querySelector('#ra-fname'), file ? html`${file.name} <span class="faint">(${fmtNum(file.size)} bytes)</span>` : '');
+  files = [];
+  const totalSize = () => files.reduce((sum, f) => sum + f.size, 0);
+  const setFiles = (list) => {
+    files = [...list];
+    const label = files.length === 1 ? files[0].name : `${fmtNum(files.length)} files`;
+    setHTML(scope.querySelector('#ra-fname'), files.length ? html`${label} <span class="faint">(${fmtNum(totalSize())} bytes)</span>` : '');
+    scope.querySelector('[name=split_policies]').checked = files.length > 1;
   };
   drop.onclick = () => input.click();
   drop.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } };
-  input.onchange = () => setFile(input.files[0]);
+  input.onchange = () => setFiles(input.files);
   drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
-  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); setFile(e.dataTransfer.files[0]); };
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); setFiles(e.dataTransfer.files); };
   getSources().then((srcs) => {
     const sel = scope.querySelector('.ra-sources');
     if (sel) sel.insertAdjacentHTML('beforeend', String(html`${(srcs || []).map((x) => html`<option value="${x.name}">${x.name}</option>`)}`));
   }).catch(() => {});
   return async (form) => {
-    if (!file) throw new Error('Choose a configuration file first');
-    if (file.size > 20 * 1024 * 1024) throw new Error('File is larger than 20 MB');
+    if (!files.length) throw new Error('Choose a configuration file first');
+    if (totalSize() > 20 * 1024 * 1024) throw new Error('The files are larger than 20 MB');
     const f = form.elements;
-    const rs = await api.upload('/rulesets/import', file, { vendor: f.vendor.value, name: f.name.value.trim(), device: f.device.value.trim(), source: f.source.value });
-    toast(`Imported ${fmtNum(rs.rule_count)} ${VENDOR_LABEL[rs.vendor] || rs.vendor} rules${rs.warning_count ? ` (${rs.warning_count} warning${rs.warning_count === 1 ? '' : 's'})` : ''}`, 'success');
-    await api.post(`/rulesets/${rs.id}/analyze`);
-    file = null;
+    const split = f.split_policies.checked;
+    const res = await api.upload('/rulesets/import', files, { vendor: f.vendor.value, name: f.name.value.trim(), device: f.device.value.trim(), source: f.source.value, split_policies: split || undefined });
+    const imported = split ? res.rulesets : [res];
+    const rs = imported[0];
+    if (split) toast(`Imported ${fmtNum(imported.length)} NSX polic${imported.length === 1 ? 'y' : 'ies'} as separate rulesets`, 'success');
+    else toast(`Imported ${fmtNum(rs.rule_count)} ${VENDOR_LABEL[rs.vendor] || rs.vendor} rules${rs.warning_count ? ` (${rs.warning_count} warning${rs.warning_count === 1 ? '' : 's'})` : ''}`, 'success');
+    for (const r of imported) await api.post(`/rulesets/${r.id}/analyze`);
+    files = [];
     await loadList();
     if (onDone) onDone();
     if (location.hash === `#/rules/${rs.id}`) await select(rs.id); else location.hash = `#/rules/${rs.id}`;

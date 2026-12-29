@@ -91,7 +91,7 @@ export const api = {
   del: (p, query) => request('DELETE', p, { query }),
   upload: (p, file, query) => {
     const fd = new FormData();
-    fd.append('file', file, file.name);
+    for (const f of Array.isArray(file) ? file : [file]) fd.append('file', f, f.name);
     return request('POST', p, { form: fd, query });
   },
 };

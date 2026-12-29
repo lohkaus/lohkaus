@@ -189,11 +189,56 @@ class _Collector:
                 self.visit(v, policy_rules, domain)
 
 
-def parse(text: str, device: str | None = None, docs=None) -> ParsedRuleset:
-    docs = docs if docs is not None else load_documents(text)
+    def keep_policy(self, path: str) -> None:
+        """Drop the other policies, and the groups that the rules of this one do not use."""
+        self.policies = {path: self.policies[path]}
+        self.loose_rules = []
+        by_id = {_tail(p): p for p in self.groups}
+        todo = [str(g) for r in self.policies[path][1] for k in ("source_groups", "destination_groups", "scope")
+                for g in r.get(k) or []]
+        used: set[str] = set()
+        while todo:
+            ref = todo.pop()
+            group = ref if ref in self.groups else by_id.get(_tail(ref)) if ref.startswith("/") else None
+            if group and group not in used:
+                used.add(group)
+                todo.extend(_member_paths(self.groups[group].get("expression")))
+        self.groups = {p: g for p, g in self.groups.items() if p in used}
+
+
+def _member_paths(expression) -> list[str]:
+    out: list[str] = []
+    for e in expression or []:
+        out.extend(str(p) for p in e.get("paths") or [])
+        out.extend(_member_paths(e.get("expressions")))
+    return out
+
+
+def _collect(docs) -> _Collector:
     c = _Collector()
     c.visit(docs)
     c.join_rules()
+    return c
+
+
+def count_objects(text: str) -> int:
+    """Policies, rules, groups and services in one input file. Raises ValueError when it is not JSON."""
+    c = _collect(load_documents(text))
+    return len(c.policies) + len(c.loose_rules) + len(c.groups) + len(c.services)
+
+
+def split_policies(docs, device: str | None = None) -> list[tuple[str, ParsedRuleset]]:
+    """One ruleset per policy that has rules, as (policy name, ruleset). Groups and services are shared."""
+    policies = _collect(docs).policies
+    return [(str(pol.get("display_name") or pol.get("id") or path), parse("", device, docs, policy=path))
+            for path, (pol, rules) in policies.items() if rules]
+
+
+def parse(text: str, device: str | None = None, docs=None, policy: str | None = None) -> ParsedRuleset:
+    """``policy``: path of the only policy to read; default all."""
+    c = _collect(docs if docs is not None else load_documents(text))
+    if policy is not None:
+        c.keep_policy(policy)
     warnings: list[str] = []
     t = ObjectTable(predefined_services={}, any_names=(ANY,), case_insensitive_services=True)
     display: dict[str, str] = {}

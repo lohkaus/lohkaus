@@ -346,6 +346,7 @@ Response: `{"target": {"name", "kind", "provider", "location", "ranges"}, "sourc
 Import the firewall policy that runs today and compare it with the observed flows (code: `lohkaus/analysis/rulesets/`, `lohkaus/analysis/rule_analysis.py`).
 
 - `POST /api/v1/rulesets/import?name=&vendor=auto&device=&source=` -> 201 ruleset incl. `rules` and `warnings`. Body: multipart field `file` (form fields `name`, `vendor`, `device`, `source` also accepted) or the raw config text. Max 20 MB (413). 422 when the format can't be detected / parsed or no rules are found.
+  * NSX only: the input can be split over several files by repeating the `file` field. `split_policies=true` creates one ruleset per policy that has rules, named after the policy (`<name> / <policy>` when `name` is given), and returns `{"rulesets": [...]}` without their `rules`; groups and services are shared by all of them.
   * `vendor`: `auto` (default) | `paloalto` (set commands or XML export: address, address-group static, service, service-group, `rulebase`/`pre-rulebase`/`post-rulebase security rules`) | `fortigate` (`config firewall address/addrgrp/service custom/service group/policy`, predefined services such as HTTP, HTTPS, SSH, DNS, ALL built in) | `asa` (object / object-group network+service+protocol, `access-list ... extended`, `inactive`, remarks, `access-group` interface = zone) | `iptables` (`iptables-save` filter table or `iptables -A` scripts; chain policies in `meta.policies`) | `nftables` (`nft list ruleset`, named sets) | `mellanox` (NVIDIA Onyx `ipv4 access-list` rules with `seq-number`, `mask` / CIDR, `dest-port-eq` / `dest-port-range`, bound with `interface ... ipv4 port access-group` = zone; Cumulus Linux NVUE `nv set acl ...` commands or `nv config show -o json`; Cumulus `cl-acltool` policy files with `[iptables]` sections) | `nsx` (VMware NSX-T 3.x / NSX 4.x Policy API JSON: hierarchical `GET /policy/api/v1/infra?filter=Type-Domain\|Group\|Service\|SecurityPolicy\|Rule`, or concatenated security-policies / groups / services responses, see [NSX without access to the whole tree](#nsx-without-access-to-the-whole-tree); IP-based groups and nested groups are resolved, tag-based membership is unresolved; DFW rules are ordered by category, then policy and rule sequence number; the numeric `rule_id` matches `dfwpktlogs`) | `azure` (Azure Firewall Policy rule collection groups and classic rule collections as JSON from an ARM export, REST or `az network firewall policy rule-collection-group list`; IP groups in the same input are resolved, FQDNs / FQDN tags / service tags are unresolved; order is DNAT, network, application rules, then parent before child policy, group and collection priority; DNAT rules are evaluated as allow rules to the translated address).
   Aliases: `onyx`, `cumulus`, `nvue` -> `mellanox`; `nsx-t`, `dfw` -> `nsx`; `azure-firewall`, `azfw` -> `azure`.
   * Unparseable lines and unresolved objects (FQDN objects, ipsets, dynamic groups...) become `warnings`; unresolved names make that side of the rule match any address and are flagged. conntrack state, loopback, LOG and jump rules are kept with `action: "other"` and not evaluated.
@@ -365,7 +366,7 @@ Import the firewall policy that runs today and compare it with the observed flow
 - `GET /api/v1/rulesets/{id}/analysis` -> latest stored result (404 before the first run). `GET /api/v1/rulesets/{id}/analysis.csv` -> findings, columns `type,severity,rule_position,rule,detail,connections,suggestion` (types `unused`, `broad`, `shadowed-redundant|conflicting`, `overlap`, `deny-<category>`, `allowed-<category>`, `logged-rule-mismatch`).
 
 #### NSX without access to the whole tree
-An account that can't read `/policy/api/v1/infra` can often still read `/policy/api/v1/infra/domains/default/security-policies`. That list names the policies but leaves out their rules, so read each policy as well and put all responses in one file, in any order. Groups and services are optional: without them, groups (and services that aren't built in) are unresolved and match anything.
+An account that can't read `/policy/api/v1/infra` can often still read `/policy/api/v1/infra/domains/default/security-policies`. That list names the policies but leaves out their rules, so read each policy as well. Every response can be its own file. Groups and services are optional: without them, groups (and services that aren't built in) are unresolved and match anything.
 
 Bash (`curl`, `jq`):
 
@@ -374,9 +375,10 @@ NSX=https://nsx.example.com; read -rp 'User: ' U; read -rsp 'Password: ' P; echo
 get() { curl -sSf -K - "$NSX/policy/api/v1/infra/$1" <<<"user = \"$U:$P\""; echo; }
 list() { local c= r; while r=$(get "$1?page_size=1000${c:+&cursor=$c}"); do echo "$r"; c=$(jq -r '.cursor // empty' <<<"$r"); [ -n "$c" ] || break; done; }
 D=domains/default
-list $D/security-policies > nsx.json
-for id in $(jq -r '.results[]?.id' nsx.json); do get "$D/security-policies/$id"; done > nsx-rules.json
-{ cat nsx.json nsx-rules.json; list $D/groups; list services; } > nsx-export.json
+mkdir -p nsx
+for id in $(list $D/security-policies | jq -r '.results[]?.id'); do get "$D/security-policies/$id" > "nsx/policy-$id.json"; done
+list $D/groups > nsx/groups.json
+list services > nsx/services.json
 ```
 
 PowerShell (Windows PowerShell 5.1 or PowerShell 7):
@@ -403,13 +405,27 @@ function Get-NsxList($path) {
 }
 
 $d = 'domains/default'
-$list = @(Get-NsxList "$d/security-policies")
-$rules = $list | ForEach-Object { ($_ | ConvertFrom-Json).results } | ForEach-Object { Get-Nsx "$d/security-policies/$($_.id)" }
-$all = @($list; $rules; Get-NsxList "$d/groups"; Get-NsxList 'services')
-"[$($all -join ",`n")]" | Set-Content nsx-export.json -Encoding utf8  # one JSON array
+New-Item nsx -ItemType Directory -Force | Out-Null
+function Save-Nsx($name, $json) { if ($json) { $json | Set-Content "nsx/$name.json" -Encoding utf8 } }
+
+$n = 0
+foreach ($page in @(Get-NsxList "$d/security-policies")) {
+    foreach ($policy in ($page | ConvertFrom-Json).results) {
+        $n++
+        $name = 'policy-{0:d3}-{1}' -f $n, ($policy.display_name -replace '[^\w.-]', '_')
+        Save-Nsx $name (Get-Nsx "$d/security-policies/$($policy.id)")
+    }
+}
+$n = 0; foreach ($page in @(Get-NsxList "$d/groups")) { $n++; Save-Nsx "groups-$n" $page }
+$n = 0; foreach ($page in @(Get-NsxList 'services')) { $n++; Save-Nsx "services-$n" $page }
 ```
 
-Import `nsx-export.json` as usual. If the account can't read the groups or services either, those calls print an error and the rest of the file is still usable.
+This writes one file per policy, plus the groups and services, to the folder `nsx`. Always choose the groups and services files together with the policies, because the policy files only refer to them by path. If the account can't read them, those calls print an error and the policies can still be imported.
+
+- **One ruleset per policy**, for example when environments share one NSX Manager: choose the policy files (one or many) and the groups and services files in the UI and keep *create a separate ruleset for each policy* ticked. In the API, repeat the multipart field `file` and add `split_policies=true`. Rulesets are named after the policies.
+- **One ruleset for several policies**: untick that option, or leave out `split_policies`.
+
+A ruleset only knows its own rules. When it holds one policy of many, traffic that belongs to the other policies shows up as not permitted, and rules in other policies that match first are not considered.
 
 ### Load balancers / reverse proxies
 Import load balancer configurations to see through them: clients talk to a VIP and backends see the load balancer's SNAT addresses, so both halves of every load-balanced connection otherwise look like traffic of the load balancer (code: `lohkaus/analysis/loadbalancers/`, `lohkaus/analysis/lb_analysis.py`).
