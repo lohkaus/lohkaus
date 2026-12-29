@@ -15,7 +15,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, db
@@ -100,13 +100,19 @@ def create_app(database_url: str | None = None) -> FastAPI:
         from .api.egress import router as egress_router
         app.include_router(egress_router)  # /api/v1/egress (internet egress by FQDN)
 
-    app.mount("/static", StaticFiles(directory=STATIC_DIR, check_dir=False), name="static")
+    # The page loads its files from a path with the version in it (JS modules import each other with relative
+    # paths), so a browser never mixes files cached from an older version with the new ones.
+    static_files = StaticFiles(directory=STATIC_DIR, check_dir=False)
+    versioned = f"/static/v{__version__}"
+    app.mount(versioned, static_files, name="static-versioned")
+    app.mount("/static", static_files, name="static")
 
     @app.get("/", include_in_schema=False)
     def index():
         index_file = STATIC_DIR / "index.html"
         if index_file.is_file():
-            return FileResponse(index_file, media_type="text/html")
+            page = index_file.read_text(encoding="utf-8")
+            return HTMLResponse(page.replace('"/static/', f'"{versioned}/'))
         return HTMLResponse(PLACEHOLDER_HTML)
 
     return app

@@ -510,7 +510,7 @@ Submissions are audited as `recommendation.chat_review` (actor = the link's name
 - `POST /api/v1/ai/chat-review` `{"response": "<the chat's answer>", "recommendation_id": 12, "name": null, "model": null}` (analyst) -> 201 `{id, name, status, error, metrics, changes, violations}`. The answer may be plain JSON, a ```json block or JSON inside text; unparseable -> 422.
 
 ### UI
-- `GET /` serves the single-page UI from `lohkaus/static/index.html`; static assets under `/static/`.
+- `GET /` serves the single-page UI from `lohkaus/static/index.html`; static assets under `/static/`. The page loads them from `/static/v<version>/` and they are sent with `Cache-Control: no-cache`, so browsers pick up a new version on the next page load.
 
 ### Schema upgrades
 Tables are created with `create_all`; on startup `db.migrate()` additionally adds columns introduced later (currently `endpoints.server_type`, `endpoints.environment`, `endpoints.zone`, `recommendations.approved_by`, `recommendations.approved_at`) to existing SQLite / PostgreSQL / SQL Server databases (`ALTER TABLE .. ADD [COLUMN] ..`, type compiled per dialect). It is idempotent.

@@ -68,6 +68,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # API data (flows, topology, tokens) must not be cached by browsers or shared proxies
         if path.startswith(("/api/", "/auth/")):
             h.setdefault("Cache-Control", "no-store")
+        # UI files: ask the server before using a cached copy, otherwise browsers guess how long to keep it
+        elif path == "/" or path.startswith("/static/"):
+            h.setdefault("Cache-Control", "no-cache")
         return response
 
 
