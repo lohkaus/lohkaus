@@ -2051,7 +2051,7 @@ list<span class="w"> </span><span class="nv">$D</span>/security-policies<span cl
 - <code>POST /api/v1/ai/chat-review</code> <code>{"response": "&lt;the chat's answer&gt;", "recommendation_id": 12, "name": null, "model": null}</code> (analyst) -&gt; 201 <code>{id, name, status, error, metrics, changes, violations}</code>. The answer may be plain JSON, a ```json block or JSON inside text; unparseable -&gt; 422.</p>
 <h3 id="ui">UI<a class="headerlink" href="#ui" title="Permanent link">&para;</a></h3>
 <ul>
-<li><code>GET /</code> serves the single-page UI from <code>lohkaus/static/index.html</code>; static assets under <code>/static/</code>.</li>
+<li><code>GET /</code> serves the single-page UI from <code>lohkaus/static/index.html</code>; static assets under <code>/static/</code>. The page loads them from <code>/static/v&lt;version&gt;/</code> and they are sent with <code>Cache-Control: no-cache</code>, so browsers pick up a new version on the next page load.</li>
 </ul>
 <h3 id="schema-upgrades">Schema upgrades<a class="headerlink" href="#schema-upgrades" title="Permanent link">&para;</a></h3>
 <p>Tables are created with <code>create_all</code>; on startup <code>db.migrate()</code> additionally adds columns introduced later (currently <code>endpoints.server_type</code>, <code>endpoints.environment</code>, <code>endpoints.zone</code>, <code>recommendations.approved_by</code>, <code>recommendations.approved_at</code>) to existing SQLite / PostgreSQL / SQL Server databases (<code>ALTER TABLE .. ADD [COLUMN] ..</code>, type compiled per dialect). It is idempotent.</p>
