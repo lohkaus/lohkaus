@@ -379,16 +379,33 @@ for id in $(jq -r '.results[]?.id' nsx.json); do get "$D/security-policies/$id";
 { cat nsx.json nsx-rules.json; list $D/groups; list services; } > nsx-export.json
 ```
 
-PowerShell 7:
+PowerShell (Windows PowerShell 5.1 or PowerShell 7):
 
 ```powershell
 $nsx = 'https://nsx.example.com'; $cred = Get-Credential
-function Get-Nsx($path) { (Invoke-WebRequest "$nsx/policy/api/v1/infra/$path" -Credential $cred -Authentication Basic).Content }
-function Get-NsxList($path) { $c = ''; do { $r = Get-Nsx "${path}?page_size=1000$c"; $r; $next = ($r | ConvertFrom-Json).cursor; $c = "&cursor=$next" } while ($next) }
+[Net.ServicePointManager]::SecurityProtocol = 'Tls12'  # 5.1 may default to older versions
+$login = "$($cred.UserName):$($cred.GetNetworkCredential().Password)"
+$auth = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($login)) }
+
+function Get-Nsx($path) {
+    $res = $null
+    $res = Invoke-WebRequest "$nsx/policy/api/v1/infra/$path" -Headers $auth -UseBasicParsing
+    if ($res) { [Text.Encoding]::UTF8.GetString($res.RawContentStream.ToArray()) }  # .Content breaks non-ASCII names in 5.1
+}
+function Get-NsxList($path) {
+    $next = ''
+    do {
+        $json = Get-Nsx "${path}?page_size=250$next"
+        $json
+        $cursor = if ($json) { ($json | ConvertFrom-Json).cursor }
+        $next = "&cursor=$cursor"
+    } while ($cursor)
+}
+
 $d = 'domains/default'
 $list = @(Get-NsxList "$d/security-policies")
-$rules = ($list | ConvertFrom-Json).results.id | ForEach-Object { Get-Nsx "$d/security-policies/$_" }
-$all = @($list; $rules; Get-NsxList "$d/groups"; Get-NsxList 'services') | Where-Object { $_ }  # JSON texts, failed calls dropped
+$rules = $list | ForEach-Object { ($_ | ConvertFrom-Json).results } | ForEach-Object { Get-Nsx "$d/security-policies/$($_.id)" }
+$all = @($list; $rules; Get-NsxList "$d/groups"; Get-NsxList 'services')
 "[$($all -join ",`n")]" | Set-Content nsx-export.json -Encoding utf8  # one JSON array
 ```
 
