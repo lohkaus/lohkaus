@@ -7,12 +7,6 @@ on:
       - "**.md"
       - docs/**
       - mkdocs.yml
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**.md"
-      - docs/**
-      - mkdocs.yml
 
 permissions:
   contents: read
