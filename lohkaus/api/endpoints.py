@@ -47,6 +47,7 @@ def list_endpoints(
     application: str | None = None,
     unmapped: bool | None = None,
     q: str | None = None,
+    ip: str | None = Query(None, description="exact address"),
     environment: str | None = None,
     zone: str | None = None,
     server_type: str | None = None,
@@ -75,6 +76,8 @@ def list_endpoints(
     if q:
         like = f"%{q.strip()}%"
         conds.append(or_(Endpoint.ip.like(like), Endpoint.hostname.like(like)))
+    if ip:
+        conds.append(Endpoint.ip == ip.strip())
     if label:
         selector: dict[str, list[str]] = {}
         for item in label:

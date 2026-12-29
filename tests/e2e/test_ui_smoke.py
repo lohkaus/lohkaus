@@ -833,3 +833,33 @@ def test_risk(page, tmp_path):
     goto(page, "risk/blast?ip=10.2.0.11")
     page.wait_for_selector("#rk-blast-result")
     no_errors(page)
+
+
+def test_server_names_link_to_endpoint(page):
+    def follow(link):
+        name = link.inner_text()
+        link.click()
+        page.wait_for_function("() => document.querySelectorAll('#ep-tbl tbody tr').length === 1")
+        assert name in page.inner_text("#ep-tbl tbody")
+
+    link = "a[href^='#/inventory/endpoints?ip=']"
+    goto(page, "risk")
+    follow(page.locator(f"#rk-cross {link}").first)
+    # searching again leaves the single endpoint
+    page.fill("#ep-q", "orders")
+    page.wait_for_function("() => document.querySelectorAll('#ep-tbl tbody tr').length > 1")
+    goto(page, "risk/hosts")
+    follow(page.locator(f"#rk-hosts {link}").first)
+    goto(page, "flows")
+    follow(page.locator(f"#flows-table {link}").first)
+    # flow map at endpoint level: node title, peers, flows and both ends of an edge
+    goto(page, "map")
+    page.click("[data-seg=level] button[data-v=endpoint]")
+    page.wait_for_function("() => { const c = document.querySelector('#cy')?._cy; return c && c.nodes('[type = \"endpoint\"]').length > 5; }")
+    page.evaluate("() => document.querySelector('#cy')._cy.edges().filter((e) => e.source().data('type') === 'endpoint' && e.target().data('type') === 'endpoint')[0].emit('tap')")
+    assert page.locator(f"#panel h2 {link}").count() == 2
+    page.evaluate("() => document.querySelector('#cy')._cy.nodes('[type = \"endpoint\"]')[0].emit('tap')")
+    page.wait_for_selector(f"#node-flows {link}")
+    assert page.locator(f"#panel section {link}").count() > 1
+    follow(page.locator(f"#panel h2 {link}"))
+    no_errors(page)

@@ -7,14 +7,16 @@ const CRITICALITY = ['', 'low', 'medium', 'high', 'critical'];
 let root = null;
 let tab = 'applications';
 
-export function update(args) {
+export function update(args, query) {
   if (!root) return false;
+  openEndpoint(query);
   switchTab(args[0]);
   return true;
 }
 
-export async function render(el, args) {
+export async function render(el, args, query) {
   root = el;
+  openEndpoint(query);
   setHTML(el, html`<div class="page-head"><h1>Inventory</h1><span class="sub">Applications, endpoints and IP-to-application mappings</span></div>
     <div class="tabs" id="inv-tabs">${TABS.map(([k, l]) => html`<button type="button" data-tab="${k}">${l}</button>`)}</div>
     <div id="inv-body"></div>`);
@@ -64,7 +66,7 @@ async function renderApps(body) {
     const del = e.target.closest('[data-del]');
     const ep = e.target.closest('[data-app-endpoints]');
     if (ed) appForm(apps.find((a) => String(a.id) === ed.dataset.edit), zones);
-    if (ep) { epFilter.application = ep.dataset.appEndpoints; }
+    if (ep) Object.assign(epFilter, epFilter.exact ? EP_NO_FILTER : {}, { application: ep.dataset.appEndpoints });
     if (del) {
       const a = apps.find((x) => String(x.id) === del.dataset.del);
       if (!a) return;
@@ -101,7 +103,13 @@ function appForm(app, zones) {
 }
 
 /* ---------------- Endpoints ---------------- */
-const epFilter = { q: '', unmapped: false, application: '', environment: '', zone: '', label: '', offset: 0 };
+// exact: q is one address (a link to that endpoint), not a search text
+const EP_NO_FILTER = { q: '', exact: false, unmapped: false, application: '', environment: '', zone: '', label: '', offset: 0 };
+const epFilter = { ...EP_NO_FILTER };
+/** #/inventory/endpoints?ip=… (server names on Risk, Flows and the Flow map) shows only that endpoint. */
+function openEndpoint(query) {
+  if (query && query.ip) Object.assign(epFilter, EP_NO_FILTER, { q: query.ip, exact: true });
+}
 const BUILTIN_LABELS = ['app', 'env', 'zone', 'type'];
 let epCore = { roles: [], detected: new Map() }; // core service roles and ip -> label of detected ones
 const customLabels = (labels) => Object.entries(labels || {}).filter(([k]) => !BUILTIN_LABELS.includes(k) && k !== 'core_service'); // core_service has its own column
@@ -152,7 +160,7 @@ async function renderEndpoints(body) {
   const reload = () => loadEndpoints(body, apps);
   body.querySelector('#ep-env').onchange = (e) => { epFilter.environment = e.target.value; epFilter.offset = 0; reload(); };
   body.querySelector('#ep-zone').onchange = (e) => { epFilter.zone = e.target.value; epFilter.offset = 0; reload(); };
-  body.querySelector('#ep-q').oninput = debounce((e) => { epFilter.q = e.target.value.trim(); epFilter.offset = 0; reload(); }, 300);
+  body.querySelector('#ep-q').oninput = debounce((e) => { epFilter.q = e.target.value.trim(); epFilter.exact = false; epFilter.offset = 0; reload(); }, 300);
   body.querySelector('#ep-label').oninput = debounce((e) => { epFilter.label = e.target.value.trim(); epFilter.offset = 0; reload(); }, 400);
   body.querySelector('#ep-app').onchange = (e) => { epFilter.application = e.target.value; epFilter.offset = 0; reload(); };
   body.querySelector('#ep-unmapped').onchange = (e) => { epFilter.unmapped = e.target.checked; epFilter.offset = 0; reload(); };
@@ -179,7 +187,7 @@ async function loadEndpoints(body, apps) {
   if (!box) return;
   setHTML(box, loading());
   try {
-    const res = await api.get('/endpoints', { q: epFilter.q, application: epFilter.application, unmapped: epFilter.unmapped ? 'true' : '',
+    const res = await api.get('/endpoints', { [epFilter.exact ? 'ip' : 'q']: epFilter.q, application: epFilter.application, unmapped: epFilter.unmapped ? 'true' : '',
       environment: epFilter.environment, zone: epFilter.zone, label: epFilter.label.includes('=') ? epFilter.label : '', limit: EP_PAGE, offset: epFilter.offset });
     const items = res.items || [];
     const total = res.total || 0;

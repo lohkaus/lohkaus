@@ -196,7 +196,8 @@ class Store:
 
     def flow_out(self, f):
         sa, da = self.app_of_ip(f["src_ip"]), self.app_of_ip(f["dst_ip"])
-        return {**f, "src_app": sa["name"] if sa else None, "dst_app": da["name"] if da else None,
+        se, de = self.ep_by_ip(f["src_ip"]) or {}, self.ep_by_ip(f["dst_ip"]) or {}
+        return {**f, "src_hostname": se.get("hostname"), "dst_hostname": de.get("hostname"), "src_app": sa["name"] if sa else None, "dst_app": da["name"] if da else None,
                 "src_zone": f.get("src_zone") or (sa["zone"] if sa else None), "dst_zone": f.get("dst_zone") or (da["zone"] if da else None)}
 
     def app_out(self, a):
@@ -731,13 +732,13 @@ def create_app() -> FastAPI:
 
     # endpoints
     @app.get(V + "/endpoints")
-    def endpoints(application: str = "", unmapped: bool = False, q: str = "", environment: str = "", zone: str = "", label: str = "", limit: int = 100, offset: int = 0):
+    def endpoints(application: str = "", unmapped: bool = False, q: str = "", ip: str = "", environment: str = "", zone: str = "", label: str = "", limit: int = 100, offset: int = 0):
         rows = [st.ep_out(e) for e in st.endpoints]
         if label:
             k, _, v = label.partition("=")
             rows = [r for r in rows if r["labels"].get(k) == v or (v == "*" and k in r["labels"])]
         rows = [r for r in rows if (not application or r["application"] == application) and (not unmapped or not r["application_id"])
-                and (not q or q in r["ip"] or q in (r["hostname"] or "")) and (not environment or r["effective_environment"] == environment)
+                and (not ip or r["ip"] == ip) and (not q or q in r["ip"] or q in (r["hostname"] or "")) and (not environment or r["effective_environment"] == environment)
                 and (not zone or r["effective_zone"] == zone)]
         return {"total": len(rows), "items": rows[offset: offset + limit]}
 

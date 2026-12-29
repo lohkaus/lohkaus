@@ -1,6 +1,6 @@
 // Flow map: interactive graph of observed flows (GET /graph).
 import { api, getSources } from '../api.js';
-import { html, setHTML, fmtNum, fmtBytes, fmtCompact, fmtPort, loading, emptyState, toast, toastError, actionBadge, debounce } from '../util.js';
+import { html, setHTML, fmtNum, fmtBytes, fmtCompact, fmtPort, loading, emptyState, toast, toastError, actionBadge, debounce, serverLink } from '../util.js';
 import { hasCytoscape, createCy, buildElements, runLayout, highlight, exportPng, edgeKind, collapseExternal, borderClass } from '../graph.js';
 
 export const fullBleed = true;
@@ -471,13 +471,16 @@ function openPanel(el, content) {
   return p;
 }
 
+/** Node name; a single server (id "ip:…") links to its endpoint. */
+const nodeName = (id, label) => serverLink(String(id).startsWith('ip:') ? String(id).slice(3) : null, label);
+
 function peersOf(node) {
   const peers = new Map();
   node.connectedEdges().forEach((e) => {
     const other = e.source().id() === node.id() ? e.target() : e.source();
     const dir = e.source().id() === node.id() ? 'out' : 'in';
     const k = other.id();
-    const cur = peers.get(k) || { label: other.data('label'), out: 0, in: 0 };
+    const cur = peers.get(k) || { id: k, label: other.data('label'), out: 0, in: 0 };
     cur[dir] += e.data('raw').connections || 0;
     peers.set(k, cur);
   });
@@ -500,7 +503,7 @@ function showGroup(el, node) {
     ${r.group_by === 'zone' || r.group_by === 'environment' ? html`<button class="btn small primary" id="expand" type="button">Expand: show its ${state.level === 'endpoint' ? 'servers' : 'applications'}</button>` : ''}
     <section><h3>Members</h3>
       <table class="tbl"><thead><tr><th>Name</th><th class="num">Conns</th></tr></thead>
-      <tbody>${members.map((m) => html`<tr><td>${m.label}</td><td class="num">${fmtCompact(m.connections)}</td></tr>`)}</tbody></table>
+      <tbody>${members.map((m) => html`<tr><td>${nodeName(m.id, m.label)}</td><td class="num">${fmtCompact(m.connections)}</td></tr>`)}</tbody></table>
       ${r.members_truncated ? html`<div class="faint small">List truncated.</div>` : ''}
     </section>`);
   node.select();
@@ -520,7 +523,7 @@ async function showNode(el, node) {
   const peers = peersOf(node);
   const flowQuery = r.application && (r.type === 'application' || state.level === 'application') ? { application: r.application } : ip ? { ip } : { application: r.application };
   const p = openPanel(el, html`
-    <h2>${d.label}</h2>
+    <h2>${nodeName(d.id, d.label)}</h2>
     <div style="margin:-4px 0 10px"><span class="badge accent">${r.type || 'node'}</span>${r.infra ? html` <span class="badge warn">infra</span>` : ''}</div>
     <dl class="kv">
       <dt>Application</dt><dd>${r.application || html`<span class="faint">unassigned</span>`}</dd>
@@ -538,7 +541,7 @@ async function showNode(el, node) {
     ${r.type !== 'external' && !r.collapsed ? html`<button class="btn small" id="infra-mark" type="button" title="${r.infra ? 'Always keep it on the map' : 'Active Directory, monitoring and similar: hidden from the map by default'}">${r.infra ? 'Not an infra server' : 'Mark as infra server'}</button>` : ''}
     <section><h3>Top peers</h3>
       ${peers.length ? html`<table class="tbl"><thead><tr><th>Peer</th><th class="num">Out</th><th class="num">In</th></tr></thead>
-      <tbody>${peers.map((x) => html`<tr><td>${x.label}</td><td class="num">${fmtCompact(x.out)}</td><td class="num">${fmtCompact(x.in)}</td></tr>`)}</tbody></table>`
+      <tbody>${peers.map((x) => html`<tr><td>${nodeName(x.id, x.label)}</td><td class="num">${fmtCompact(x.out)}</td><td class="num">${fmtCompact(x.in)}</td></tr>`)}</tbody></table>`
       : html`<div class="faint small">No peers in the current view.</div>`}
     </section>
     <section><h3>Flows <a class="small" style="text-transform:none;letter-spacing:0;font-weight:500" href="#/flows?${new URLSearchParams(flowQuery).toString()}">open in table →</a></h3>
@@ -565,8 +568,8 @@ async function showNode(el, node) {
     if (!box) return;
     const items = res.items || [];
     setHTML(box, items.length ? html`<div class="table-wrap"><table class="tbl"><thead><tr><th>Source</th><th>Destination</th><th>Service</th><th class="num">Conns</th></tr></thead>
-      <tbody>${items.map((f) => html`<tr><td><div class="mono">${f.src_ip}</div><div class="faint small">${f.src_app || ''}</div></td>
-      <td><div class="mono">${f.dst_ip}</div><div class="faint small">${f.dst_app || ''}</div></td>
+      <tbody>${items.map((f) => html`<tr><td>${f.src_hostname ? html`<div>${serverLink(f.src_ip, f.src_hostname)}</div>` : ''}<div class="mono">${f.src_ip}</div><div class="faint small">${f.src_app || ''}</div></td>
+      <td>${f.dst_hostname ? html`<div>${serverLink(f.dst_ip, f.dst_hostname)}</div>` : ''}<div class="mono">${f.dst_ip}</div><div class="faint small">${f.dst_app || ''}</div></td>
       <td class="nowrap">${fmtPort(f.dst_port, f.protocol)} ${f.action !== 'allow' ? actionBadge(f.action) : ''}</td><td class="num">${fmtCompact(f.connections)}</td></tr>`)}</tbody></table></div>
       <div class="faint small" style="margin-top:6px">${fmtNum(items.length)} of ${fmtNum(res.total)} flows</div>`
       : html`<div class="faint small">No flows found.</div>`);
@@ -584,7 +587,7 @@ function showEdge(el, edge) {
   const src = edge.source().data('raw') || {}, dst = edge.target().data('raw') || {};
   const crosses = src.subnet && dst.subnet && src.subnet !== dst.subnet;
   openPanel(el, html`
-    <h2>${edge.source().data('label')} → ${edge.target().data('label')}</h2>
+    <h2>${nodeName(edge.source().id(), edge.source().data('label'))} → ${nodeName(edge.target().id(), edge.target().data('label'))}</h2>
     <div style="margin:-4px 0 10px" class="chips">${(r.actions || []).map((a) => actionBadge(a))}
       ${kind === 'mixed' ? html`<span class="badge warn">allow + deny</span>` : ''}
       ${crosses ? html`<span class="badge accent">crosses subnets</span>` : ''}
