@@ -4,6 +4,7 @@ dialect and check that no statement exceeds SQL Server's 2100 bound-parameter li
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 from sqlalchemy import DateTime, String, event, func, insert, select, update
@@ -16,6 +17,7 @@ from lohkaus.dbcompat import MSSQL_MAX_PARAMS, chunks, pair_in
 from lohkaus.models import ApiToken, AuditLog, Endpoint, Flow, SegmentationPolicy
 
 DIALECT = mssql.dialect()
+PACKAGE = Path(dbmod.__file__).parent
 
 
 def sql(stmt) -> str:
@@ -80,6 +82,14 @@ def test_key_statements_compile():
     # bulk insert / update compile
     sql(insert(Flow))
     sql(update(Endpoint).where(Endpoint.id == 1).values(zone="x"))
+
+
+def test_no_boolean_is_comparison_in_the_code():
+    # ``col.is_(True)`` renders as "IS 1": fine on SQLite and PostgreSQL, a syntax error on SQL Server
+    bad = [f"{p.relative_to(PACKAGE)}:{i}" for p in PACKAGE.rglob("*.py")
+           for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+           if re.search(r"\.is(_|_not|not)\((True|False|true\(\)|false\(\))\)", line.split("#")[0]) and "``" not in line]
+    assert bad == []
 
 
 def test_chunks_keep_params_below_limit():

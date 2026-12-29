@@ -25,7 +25,7 @@ router = APIRouter(prefix="/api/v1/summary", tags=["summary"])
 
 
 def _targets(db: Session) -> list[dict[str, Any]]:
-    plans = db.scalars(select(SubnetPlan).order_by(SubnetPlan.updated_at.desc(), SubnetPlan.id.desc()))
+    plans = db.scalars(select(SubnetPlan).order_by(SubnetPlan.updated_at.desc(), SubnetPlan.id.desc())).all()  # SQL Server allows one open result
     recs = db.scalars(select(Recommendation).where(Recommendation.status == "completed").order_by(Recommendation.id.desc()))
     return ([{"type": "plan", "id": p.id, "name": p.name, "updated_at": iso(p.updated_at or p.created_at)} for p in plans]
             + [{"type": "recommendation", "id": r.id, "name": r.name, "approved": bool(r.approved_at),

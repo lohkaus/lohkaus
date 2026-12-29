@@ -164,7 +164,8 @@ def regions_dicts(db: Session) -> list[dict[str, Any]]:
 def regions_overview(db: Session = DB) -> dict[str, Any]:
     """Endpoints, applications and subnets per region and the traffic between regions."""
     subnets = db.execute(select(CidrMapping.cidr, CidrMapping.environment, CidrMapping.description)
-                         .where(CidrMapping.is_subnet.is_(True)).order_by(CidrMapping.id))
+                         .where(CidrMapping.is_subnet == True)  # noqa: E712 (T-SQL has no IS 1)
+                         .order_by(CidrMapping.id)).all()  # read before the next query: SQL Server allows one open result
     return core.overview(regions_dicts(db), _graph(db), [dict(s._mapping) for s in subnets])
 
 

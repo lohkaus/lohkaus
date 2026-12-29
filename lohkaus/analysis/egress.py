@@ -374,7 +374,7 @@ def app_sources(db: Session) -> dict[str, list[str]]:
     nets: dict[str, list] = defaultdict(list)
     for cidr, name in db.execute(select(CidrMapping.cidr, Application.name)
                                  .join(Application, CidrMapping.application_id == Application.id)
-                                 .where(CidrMapping.external.is_(False))):
+                                 .where(CidrMapping.external == False)):  # noqa: E712 (T-SQL has no IS 0)
         try:
             nets[name].append(ipaddress.ip_network(cidr, strict=False))
         except ValueError:
