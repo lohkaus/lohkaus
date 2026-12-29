@@ -507,6 +507,58 @@ def test_nsx_security_policies_list_without_rules(client):
     assert "2 policies have no rules in the input (A, B)" in r.json()["detail"]["warnings"][0]
 
 
+def _upload(client, *files, status=201, **params):
+    r = client.post(f"{API}/import", params=params, files=[("file", (n, t.encode())) for n, t in files])
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def _nsx_group(gid, *ips, members=()):
+    path = "/infra/domains/default/groups/"
+    return {"resource_type": "Group", "id": gid, "path": path + gid, "expression": [
+        {"resource_type": "IPAddressExpression", "ip_addresses": list(ips)},
+        {"resource_type": "PathExpression", "paths": [path + m for m in members]}]}
+
+
+def test_nsx_policy_files_as_separate_rulesets(client):
+    g = "/infra/domains/default/groups/"
+    prod = _nsx_policy("prod", 20, rules=[_nsx_rule("prod", "p1", 1, source_groups=[g + "outer"])])
+    dev = _nsx_policy("dev", 10, rules=[_nsx_rule("dev", "d1", 1), _nsx_rule("dev", "d2", 2, source_groups=[g + "gone"])])
+    files = [("prod.json", json.dumps(prod)), ("dev.json", "\ufeff" + json.dumps(dev)),
+             ("empty.json", json.dumps(_nsx_policy("empty", 30, rules=[]))), ("services.json", _nsx_list()),
+             ("groups.json", _nsx_list(_nsx_group("outer", members=["inner"]), _nsx_group("inner", "10.7.0.0/24"),
+                                       _nsx_group("unused", "bad address")))]
+    out = _upload(client, *files, split_policies=True, device="nsx1")["rulesets"]
+    assert [(r["name"], r["rule_count"], r["device"]) for r in out] == [("PROD", 1, "nsx1"), ("DEV", 2, "nsx1")]
+    full = [client.get(f"{API}/{r['id']}").json() for r in out]
+    assert full[0]["rules"][0]["src"] == ["10.7.0.0/24"] and full[0]["rules"][0]["position"] == 1
+    assert full[0]["warnings"] == [] and full[0]["meta"]["objects"]["groups"] == 2  # only what the policy uses
+    assert any("'gone'" in w for w in full[1]["warnings"])
+    # a policy with its groups works alone too, and one combined file can be split
+    one = _upload(client, files[0], files[4], split_policies=True, name="NSX")["rulesets"]
+    assert [r["name"] for r in one] == ["NSX / PROD"]
+    combined = "[" + ",".join(t.lstrip("\ufeff") for _, t in files) + "]"
+    assert len(_upload(client, ("all.json", combined), split_policies=True)["rulesets"]) == 2
+
+
+def test_nsx_several_files_as_one_ruleset(client):
+    files = [(f"{p}.json", json.dumps(_nsx_policy(p, s, rules=[_nsx_rule(p, f"{p}1", 1)]))) for p, s in (("a", 2), ("b", 1))]
+    rs = _upload(client, *files, name="prod")
+    assert rs["name"] == "prod" and [r["name"] for r in rs["rules"]] == ["b1", "a1"]
+
+
+def test_several_files_errors(client):
+    policy = ("a.json", json.dumps(_nsx_policy("a", 1, rules=[_nsx_rule("a", "a1", 1)])))
+    assert "x.json: not valid JSON" in _upload(client, policy, ("x.json", "{"), status=422)["detail"]
+    assert "x.json: no NSX" in _upload(client, policy, ("x.json", "{}"), status=422)["detail"]
+    _upload(client, policy, policy, vendor="asa", status=422)
+    pa = ("pa.txt", fixture("paloalto_set.txt"))
+    assert "only NSX" in _upload(client, pa, split_policies=True, status=422)["detail"]
+    no_rules = _upload(client, ("a.json", _nsx_list(_nsx_policy("a", 1))), split_policies=True, status=422)
+    assert "no rules in the input" in no_rules["detail"]["warnings"][0]
+    assert client.get(API).json() == []
+
+
 # --------------------------------------------------------------------------- Azure Firewall
 def test_azure_firewall_policy_arm():
     p = parse_ruleset(fixture("azure_firewall_policy.json"))

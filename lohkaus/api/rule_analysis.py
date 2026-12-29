@@ -20,7 +20,7 @@ from ..analysis.rule_analysis import (
     findings_rows,
     load_flows,
 )
-from ..analysis.rulesets import VENDORS, Rule, RulesetError, normalize_vendor, parse_ruleset
+from ..analysis.rulesets import VENDORS, ParsedRuleset, Rule, RulesetError, normalize_vendor, nsx, parse_ruleset
 from ..models import Flow, Ruleset, RulesetAnalysis
 from .common import DB, iso, not_found
 
@@ -60,25 +60,26 @@ async def import_ruleset(
     vendor: str = Query("auto", description="auto | " + " | ".join(VENDORS)),
     device: str | None = Query(None, max_length=200, description="device name as in flow records (Flow.device)"),
     source: str | None = Query(None, max_length=200, description="default flow source to analyse against"),
+    split_policies: bool = Query(False, description="NSX: create one ruleset per policy; returns {rulesets: [...]}"),
     db: Session = DB,
 ) -> dict:
     """Import a configuration export: multipart field ``file`` or the raw request body (max 20 MB).
 
     Form fields ``name``, ``vendor``, ``device``, ``source`` are accepted as alternatives to the query
-    parameters in multipart uploads.
+    parameters in multipart uploads. NSX responses can be split over several files: repeat the ``file`` field.
     """
     length = request.headers.get("content-length")
-    if length and length.isdigit() and int(length) > MAX_RULESET_BYTES + 64 * 1024:
-        raise HTTPException(status_code=413, detail=f"ruleset larger than {MAX_RULESET_BYTES // (1024 * 1024)} MB")
-    filename: str | None = None
+    if length and length.isdigit() and int(length) > MAX_RULESET_BYTES + 1024 * 1024:
+        raise _too_large()
+    files: list[tuple[str | None, bytes]] = []
     ctype = request.headers.get("content-type", "")
     if ctype.startswith("multipart/form-data"):
         form = await request.form()
-        upload = form.get("file")
-        if upload is None or isinstance(upload, str):
+        for upload in form.getlist("file"):
+            if not isinstance(upload, str):
+                files.append((upload.filename, await upload.read(MAX_RULESET_BYTES + 1)))
+        if not files:
             raise HTTPException(status_code=422, detail="multipart field 'file' is required")
-        filename = upload.filename
-        data = await upload.read(MAX_RULESET_BYTES + 1)
         name = name or _form_str(form, "name")
         vendor = _form_str(form, "vendor") or vendor
         device = device or _form_str(form, "device")
@@ -89,27 +90,70 @@ async def import_ruleset(
             data += chunk
             if len(data) > MAX_RULESET_BYTES:
                 break
-    if len(data) > MAX_RULESET_BYTES:
-        raise HTTPException(status_code=413, detail=f"ruleset larger than {MAX_RULESET_BYTES // (1024 * 1024)} MB")
-    if not data.strip():
+        files.append((None, data))
+    if sum(len(data) for _, data in files) > MAX_RULESET_BYTES:
+        raise _too_large()
+    if not any(data.strip() for _, data in files):
         raise HTTPException(status_code=422, detail="empty payload")
-    text = data.decode("utf-8", errors="replace").lstrip("\ufeff")
+    texts = [data.decode("utf-8", errors="replace").lstrip("\ufeff") for _, data in files]
+    vendor = normalize_vendor(vendor)
+    if len(files) > 1:
+        await run_in_threadpool(_check_nsx_files, [f or "file" for f, _ in files], texts, vendor)
+        vendor = "nsx"
+    text = "\n".join(texts)
     try:
-        parsed = await run_in_threadpool(parse_ruleset, text, normalize_vendor(vendor), device or None)
+        if split_policies:
+            parts = await run_in_threadpool(_split, text, vendor, device or None)
+        else:
+            parts = [(None, await run_in_threadpool(parse_ruleset, text, vendor, device or None))]
     except RulesetError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    parsed = parts[0][1]
     if not parsed.rules:
         raise HTTPException(status_code=422, detail={"message": f"no rules found in {parsed.vendor} ruleset",
                                                      "warnings": parsed.warnings[:20]})
-    rs = Ruleset(
-        name=(name or filename or f"{parsed.vendor} ruleset").strip()[:200], vendor=parsed.vendor,
-        device=(device or parsed.device or None), source=source or None, filename=filename, size=len(data),
-        sha256=hashlib.sha256(data).hexdigest(), rule_count=len(parsed.rules),
-        rules=[r.to_dict() for r in parsed.rules], warnings=parsed.warnings, meta=parsed.meta,
-    )
-    db.add(rs)
+    data = b"\n".join(data for _, data in files)
+    filename = files[0][0] if len(files) == 1 else None
+    out = []
+    for policy, parsed in parts:
+        title = (f"{name} / {policy}" if name else policy) if policy else name or filename or f"{parsed.vendor} ruleset"
+        rs = Ruleset(
+            name=title.strip()[:200], vendor=parsed.vendor,
+            device=(device or parsed.device or None), source=source or None, filename=filename, size=len(data),
+            sha256=hashlib.sha256(data).hexdigest(), rule_count=len(parsed.rules),
+            rules=[r.to_dict() for r in parsed.rules], warnings=parsed.warnings, meta=parsed.meta,
+        )
+        db.add(rs)
+        out.append(rs)
     db.commit()
-    return ruleset_out(rs, with_rules=True)
+    if split_policies:
+        return {"rulesets": [ruleset_out(rs) for rs in out]}
+    return ruleset_out(out[0], with_rules=True)
+
+
+def _too_large() -> HTTPException:
+    return HTTPException(status_code=413, detail=f"ruleset larger than {MAX_RULESET_BYTES // (1024 * 1024)} MB")
+
+
+def _split(text: str, vendor: str, device: str | None) -> list[tuple[str | None, ParsedRuleset]]:
+    whole = parse_ruleset(text, vendor, device)
+    if whole.vendor != "nsx":
+        raise RulesetError("only NSX rulesets can be split by policy")
+    return nsx.split_policies(nsx.load_documents(text), device) or [(None, whole)]
+
+
+def _check_nsx_files(names: list[str], texts: list[str], vendor: str) -> None:
+    """Several files are only supported for NSX; name the file that does not fit."""
+    if vendor not in ("auto", "nsx"):
+        raise HTTPException(status_code=422, detail="only NSX rulesets can be imported from several files")
+    for name, text in zip(names, texts):
+        try:
+            found = nsx.count_objects(text)
+        except (ValueError, RecursionError) as exc:
+            raise HTTPException(status_code=422, detail=f"{name}: not valid JSON; only NSX rulesets can be "
+                                                        "imported from several files") from exc
+        if not found and '"results"' not in text:  # an empty list response is fine
+            raise HTTPException(status_code=422, detail=f"{name}: no NSX policies, rules, groups or services found")
 
 
 def _form_str(form, key: str) -> str | None:
