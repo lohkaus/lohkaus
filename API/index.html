@@ -1620,7 +1620,7 @@
 <h3 id="flows">Flows<a class="headerlink" href="#flows" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>GET /api/v1/flows?src=&amp;dst=&amp;ip=&amp;port=&amp;protocol=&amp;action=&amp;application=&amp;source=&amp;limit=100&amp;offset=0&amp;sort=connections|bytes|last_seen</code>
-  -&gt; <code>{"total": n, "items": [Flow]}</code>, Flow = <code>{id, source, src_ip, dst_ip, protocol, dst_port, action, connections, bytes, packets, first_seen, last_seen, device, rule, src_zone, dst_zone, application_hint, src_app, dst_app}</code>
+  -&gt; <code>{"total": n, "items": [Flow]}</code>, Flow = <code>{id, source, src_ip, dst_ip, protocol, dst_port, action, connections, bytes, packets, first_seen, last_seen, device, rule, src_zone, dst_zone, application_hint, src_hostname, dst_hostname, src_app, dst_app}</code>
   <code>ip</code> matches either side; <code>application</code> matches app name on either side.</li>
 </ul>
 <h3 id="server-inventory">Server inventory<a class="headerlink" href="#server-inventory" title="Permanent link">&para;</a></h3>
@@ -1694,8 +1694,9 @@
 </ul>
 <h3 id="endpoints_1">Endpoints<a class="headerlink" href="#endpoints_1" title="Permanent link">&para;</a></h3>
 <ul>
-<li><code>GET /api/v1/endpoints?application=&amp;unmapped=true&amp;q=&amp;environment=&amp;zone=&amp;server_type=&amp;label=key=value&amp;limit=&amp;offset=</code> -&gt; <code>{"total", "items": [Endpoint]}</code>,
+<li><code>GET /api/v1/endpoints?application=&amp;unmapped=true&amp;q=&amp;ip=&amp;environment=&amp;zone=&amp;server_type=&amp;label=key=value&amp;limit=&amp;offset=</code> -&gt; <code>{"total", "items": [Endpoint]}</code>,
   Endpoint = <code>{id, ip, hostname, application_id, application, current_subnet, region, external, server_type, environment, zone, effective_environment, effective_zone, tags, labels, first_seen, last_seen}</code>
+  <code>q</code> searches in address and host name; <code>ip</code> is one exact address.
   <code>region</code> = the <a href="#regions-data-centres-private-and-public-cloud">region</a> whose most specific range holds the IP (null when none does).
   <code>labels</code> = effective <a href="#labels">labels</a>. <code>label</code> filters by label (<code>key=value</code>, <code>key=*</code> for any value; repeat to require several).
   <code>environment</code>/<code>zone</code> are the endpoint's own values (from the server list or PATCH); <strong>effective</strong> values = endpoint value, else its application's value (else null). The <code>environment</code>/<code>zone</code> filters match effective values. <code>tags</code> is a JSON object (dict).</li>
