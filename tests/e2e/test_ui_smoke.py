@@ -162,7 +162,14 @@ def test_inventory(page):
     page.fill("#map-form input[name=cidr]", "10.50.0.0/24")
     page.click("#map-form button[type=submit]")
     row = "#map-table tr:has-text('10.50.0.0/24')"
+    # no known IP is in it: hidden until empty subnets are shown
+    page.wait_for_selector("#toasts >> text=no known IP address")
+    page.wait_for_selector("#map-count >> text=empty hidden")
+    assert page.locator("#map-table tbody tr").count() > 0 and page.locator(row).count() == 0
+    assert all(int(n) > 0 for n in page.locator("#map-table tbody td:nth-child(2)").all_inner_texts())
+    page.check("#map-empty")
     page.wait_for_selector(row)
+    assert page.inner_text(f"{row} >> td:nth-child(2)") == "0"
     page.click(f"{row} >> [data-edit]")
     page.fill("dialog input[name=server_type]", "SQL")
     page.fill("dialog input[name=environment]", "lab")

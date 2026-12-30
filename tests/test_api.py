@@ -266,6 +266,19 @@ def test_mappings_crud_and_apply(client):
     assert client.delete(f"{API}/mappings/{sub['id']}").status_code == 404
 
 
+def test_mapping_ip_count(client):
+    servers = "ip,name\n" + "".join(f"10.{i // 256}.{i % 256}.5,h{i}\n" for i in range(600)) + "2001:db8::5,v6\n"
+    client.post(f"{API}/servers/import", content=servers, headers={"Content-Type": "text/csv"})
+    created = {c: client.post(f"{API}/mappings", json={"cidr": c, "is_subnet": True}).json()["ip_count"]
+               for c in ("10.0.0.0/8", "10.1.0.0/16", "10.1.7.0/24", "192.168.0.0/24", "2001:db8::/64")}
+    # an address counts in every range that contains it; the same CIDR twice counts for both
+    assert created == {"10.0.0.0/8": 600, "10.1.0.0/16": 256, "10.1.7.0/24": 1, "192.168.0.0/24": 0, "2001:db8::/64": 1}
+    client.post(f"{API}/mappings", json={"cidr": "10.1.7.0/24", "priority": 2})
+    rows = client.get(f"{API}/mappings").json()
+    assert [m["ip_count"] for m in rows] == [600, 256, 1, 0, 1, 1]
+    assert client.patch(f"{API}/mappings/{rows[3]['id']}", json={"cidr": "10.2.0.0/16"}).json()["ip_count"] == 88
+
+
 def test_graph_application_level(client):
     do_import(client)
     g = client.get(f"{API}/graph").json()

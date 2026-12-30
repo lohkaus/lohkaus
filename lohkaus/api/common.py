@@ -56,11 +56,11 @@ def endpoint_out(ep: Endpoint, app_name: str | None = None, region: str | None =
                  "tags": ep.tags}, app.tags if app is not None else None)}
 
 
-def mapping_out(m: CidrMapping, region: str | None = None) -> dict[str, Any]:
+def mapping_out(m: CidrMapping, region: str | None, ip_count: int) -> dict[str, Any]:
     return {"id": m.id, "cidr": m.cidr, "application_id": m.application_id,
             "application": m.application.name if m.application else None, "is_subnet": bool(m.is_subnet),
             "environment": m.environment, "server_type": m.server_type, "region": region,
-            "external": bool(m.external), "priority": m.priority or 0, "description": m.description}
+            "ip_count": ip_count, "external": bool(m.external), "priority": m.priority or 0, "description": m.description}
 
 
 def policy_out(p: SegmentationPolicy) -> dict[str, Any]:
