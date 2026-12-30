@@ -21,6 +21,7 @@ from ..services.formats import FormatError, detect_format, parse_records
 from ..services.graph import load_endpoint_index
 from ..services.ingest import normalise_ip
 from ..services.mapping import apply_mappings
+from ..services.names import Names
 from .common import DB
 
 router = APIRouter(prefix="/api/v1/labels", tags=["labels"])
@@ -33,7 +34,7 @@ def _apps(db: Session) -> dict[str, Application]:
 
 
 def apply_labels(db: Session, ep: Endpoint, set_: dict[str, Any], remove: list[str],
-                 apps: dict[str, Application]) -> bool:
+                 apps: dict[str, Application], names: Names) -> bool:
     """Set / remove labels on one endpoint; built-in keys write the inventory fields. Returns True if changed."""
     changed = False
     tags = dict(ep.tags or {})
@@ -46,7 +47,7 @@ def apply_labels(db: Session, ep: Endpoint, set_: dict[str, Any], remove: list[s
                     ep.application_id = None
                     changed = True
             elif getattr(ep, field) is not None:
-                setattr(ep, field, None)
+                names.set(ep, field, None)
                 changed = True
         elif key in tags:
             tags.pop(key)
@@ -69,8 +70,8 @@ def apply_labels(db: Session, ep: Endpoint, set_: dict[str, Any], remove: list[s
                 changed = True
         elif key in core.BUILTIN:
             field = core.FIELD_OF[key]
-            if getattr(ep, field) != val[:64]:
-                setattr(ep, field, val[:64])
+            if getattr(ep, field) != val[:64].strip():
+                names.set(ep, field, val[:64])
                 changed = True
         elif tags.get(key) != val:
             tags[key] = val
@@ -114,7 +115,8 @@ def set_labels(body: LabelChange, request: Request, db: Session = DB) -> dict[st
     ips = sorted({ip.strip() for ip in body.ips if ip.strip()})
     eps = list(db.scalars(select(Endpoint).where(Endpoint.ip.in_(ips))))
     apps = _apps(db)
-    updated = sum(1 for ep in eps if apply_labels(db, ep, body.set, body.remove, apps))
+    names = Names(db)
+    updated = sum(1 for ep in eps if apply_labels(db, ep, body.set, body.remove, apps, names))
     db.commit()
     record(request, "labels.set", f"{len(eps)} endpoints", {"set": body.set, "remove": body.remove})
     return {"matched": len(eps), "updated": updated, "missing": sorted(set(ips) - {e.ip for e in eps})[:100]}
@@ -161,7 +163,8 @@ def apply_suggestions(body: ApplyBody, request: Request, db: Session = DB) -> di
     by_ip = {i.ip.strip(): i.labels for i in body.items}
     eps = list(db.scalars(select(Endpoint).where(Endpoint.ip.in_(list(by_ip)))))
     apps = _apps(db)
-    updated = sum(1 for ep in eps if apply_labels(db, ep, by_ip[ep.ip], [], apps))
+    names = Names(db)
+    updated = sum(1 for ep in eps if apply_labels(db, ep, by_ip[ep.ip], [], apps, names))
     db.commit()
     record(request, "labels.apply", f"{len(eps)} endpoints", {"items": len(body.items)})
     return {"matched": len(eps), "updated": updated, "missing": sorted(set(by_ip) - {e.ip for e in eps})[:100]}
@@ -221,6 +224,7 @@ async def import_labels(
             by_name[e.hostname.lower()].append(e)
             by_name[e.hostname.lower().split(".")[0]].append(e)
     apps = _apps(db)
+    names = Names(db)
     matched: set[int] = set()
     updated = 0
     unmatched = []
@@ -234,7 +238,7 @@ async def import_labels(
             unmatched.append(row["hostname"] or ", ".join(row["ips"]) or "(no valid IP address)")
             continue
         for ep in {id(t): t for t in targets}.values():
-            changed = apply_labels(db, ep, row["labels"], [], apps)
+            changed = apply_labels(db, ep, row["labels"], [], apps, names)
             if ep.ip not in new_ips:
                 matched.add(ep.id)
                 updated += changed

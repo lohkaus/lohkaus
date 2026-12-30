@@ -25,7 +25,10 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    select,
 )
+from sqlalchemy.dialects.mssql import NVARCHAR
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -67,6 +70,61 @@ class Application(Base):
     endpoints: Mapped[list[Endpoint]] = relationship(back_populates="application")
 
 
+# SQL Server compares text case-insensitively by default; "Prod" and "prod" are different names here,
+# as they are on SQLite and PostgreSQL.
+NAME_TYPE = String(64).with_variant(NVARCHAR(64, collation="Latin1_General_100_BIN2"), "mssql")
+
+
+class Environment(Base):
+    """Environment name (prod, test, dev...) that endpoints refer to."""
+
+    __tablename__ = "environments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(NAME_TYPE, unique=True)
+
+
+class Zone(Base):
+    """Security zone name that endpoints refer to."""
+
+    __tablename__ = "zones"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(NAME_TYPE, unique=True)
+
+
+class Subnet(Base):
+    """Current subnet (``name`` = CIDR) that endpoints refer to."""
+
+    __tablename__ = "subnets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(NAME_TYPE, unique=True)
+
+
+class ServerType(Base):
+    """Server type name (web, db, app, lb, vm, k8s-node...) that endpoints refer to."""
+
+    __tablename__ = "server_types"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(NAME_TYPE, unique=True)
+
+
+def _name_of(field: str, ref: str, fk: str, model: type[Base]) -> Any:
+    """Read-only name behind a foreign key, usable on instances and in queries. Write with ``services.names.Names``."""
+
+    def get(self) -> str | None:
+        row = getattr(self, ref)
+        return row.name if row is not None else None
+
+    get.__name__ = field  # the column name in query results
+    return hybrid_property(
+        get,
+        expr=lambda cls: select(model.name).where(model.id == getattr(cls, fk)).correlate_except(model).scalar_subquery(),
+    )
+
+
 class Endpoint(Base):
     """A single IP address seen in flows (host, VIP, container, ...)."""
 
@@ -79,19 +137,28 @@ class Endpoint(Base):
         ForeignKey("applications.id", ondelete="SET NULL"), nullable=True, index=True
     )
     # Subnet the endpoint lives in today (CIDR), if known. Used as the "current state" baseline.
-    current_subnet: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    subnet_id: Mapped[int | None] = mapped_column(ForeignKey("subnets.id"), nullable=True, index=True)
     # True when the endpoint is outside the environment being designed (internet, partner, ...).
     external: Mapped[bool] = mapped_column(Boolean, default=False)
     # Server inventory attributes (from a server list import or manual edit). ``environment`` and
     # ``zone`` override the application's values when set (see ``effective_zone`` / ``effective_environment``).
-    server_type: Mapped[str | None] = mapped_column(String(64), nullable=True)  # web, db, app, lb, vm, k8s-node...
-    environment: Mapped[str | None] = mapped_column(String(64), nullable=True)  # prod, test, dev...
-    zone: Mapped[str | None] = mapped_column(String(64), nullable=True)  # security zone
+    server_type_id: Mapped[int | None] = mapped_column(ForeignKey("server_types.id"), nullable=True, index=True)
+    environment_id: Mapped[int | None] = mapped_column(ForeignKey("environments.id"), nullable=True, index=True)
+    zone_id: Mapped[int | None] = mapped_column(ForeignKey("zones.id"), nullable=True, index=True)
     tags: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     application: Mapped[Application | None] = relationship(back_populates="endpoints")
+    subnet_ref: Mapped[Subnet | None] = relationship(lazy="joined")
+    server_type_ref: Mapped[ServerType | None] = relationship(lazy="joined")
+    environment_ref: Mapped[Environment | None] = relationship(lazy="joined")
+    zone_ref: Mapped[Zone | None] = relationship(lazy="joined")
+
+    current_subnet = _name_of("current_subnet", "subnet_ref", "subnet_id", Subnet)
+    server_type = _name_of("server_type", "server_type_ref", "server_type_id", ServerType)
+    environment = _name_of("environment", "environment_ref", "environment_id", Environment)
+    zone = _name_of("zone", "zone_ref", "zone_id", Zone)
 
     @property
     def effective_zone(self) -> str | None:

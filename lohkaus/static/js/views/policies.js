@@ -175,13 +175,8 @@ async function policyForm(policy) {
   let apps = [];
   try { invalidate('apps'); apps = await getApplications(); } catch (e) { toastError(e); }
   apps = apps.slice().sort((a, b) => a.name.localeCompare(b.name));
-  const zones = Array.from(new Set(apps.map((a) => a.zone).filter(Boolean))).sort();
-  const envs = new Set(apps.map((a) => a.environment).filter(Boolean));
-  try {
-    const eps = await api.get('/endpoints', { limit: 2000 });
-    for (const e of eps.items || []) { if (e.effective_environment) envs.add(e.effective_environment); if (e.effective_zone && !zones.includes(e.effective_zone)) zones.push(e.effective_zone); }
-  } catch { /* app values only */ }
-  zones.sort();
+  let zones = [], envs = [];
+  try { ({ zones, environments: envs } = await api.get('/endpoints/names')); } catch (e) { toastError(e); }
   const p = policy || { kind: 'zone_isolation', params: {}, enabled: true };
   const { form } = openModal(policy ? `Edit requirement` : 'New segmentation requirement', html`
     <div class="form-grid">
@@ -211,7 +206,7 @@ async function policyForm(policy) {
   const drawParams = () => {
     const k = kindSel.value;
     form.querySelector('#kind-help').textContent = KINDS[k]?.help || '';
-    setHTML(form.querySelector('#params'), paramsFields(k, k === p.kind ? p.params || {} : {}, apps, zones, Array.from(envs)));
+    setHTML(form.querySelector('#params'), paramsFields(k, k === p.kind ? p.params || {} : {}, apps, zones, envs));
     const presetBox = form.querySelector('#bnd-presets');
     if (presetBox) {
       api.get('/policies/boundary-presets').then((presets) => {

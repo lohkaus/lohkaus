@@ -7,11 +7,12 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from ..analysis import labels
-from ..models import Application, Endpoint
+from ..models import Application, Endpoint, Environment, Zone
+from ..services.names import FIELDS, Names, names_in_use
 from .common import DB, endpoint_out, not_found, resolve_application
 from .regions import region_matcher
 
@@ -42,6 +43,20 @@ class BulkAssign(BaseModel):
         return self
 
 
+def _effective(fk: Any, model: Any, app_column: Any, value: str) -> Any:
+    """Endpoints whose own name is ``value``, or that have none and inherit it from their application."""
+    return or_(
+        fk.in_(select(model.id).where(model.name == value)),
+        and_(fk.is_(None), Endpoint.application_id.in_(select(Application.id).where(app_column == value))),
+    )
+
+
+@router.get("/names")
+def list_names(db: Session = DB) -> dict[str, list[str]]:
+    """Every environment, zone, current subnet and server type in use, for filters and pick lists."""
+    return names_in_use(db)
+
+
 @router.get("")
 def list_endpoints(
     application: str | None = None,
@@ -60,11 +75,9 @@ def list_endpoints(
     regions = region_matcher(db)
     conds = []
     if environment:
-        app_env = select(Application.environment).where(Application.id == Endpoint.application_id).scalar_subquery()
-        conds.append(func.coalesce(Endpoint.environment, app_env) == environment)
+        conds.append(_effective(Endpoint.environment_id, Environment, Application.environment, environment))
     if zone:
-        app_zone = select(Application.zone).where(Application.id == Endpoint.application_id).scalar_subquery()
-        conds.append(func.coalesce(Endpoint.zone, app_zone) == zone)
+        conds.append(_effective(Endpoint.zone_id, Zone, Application.zone, zone))
     if server_type:
         conds.append(Endpoint.server_type == server_type)
     if application:
@@ -111,12 +124,16 @@ def update_endpoint(endpoint_id: int, body: EndpointPatch, db: Session = DB) -> 
             data["current_subnet"] = str(ipaddress.ip_network(data["current_subnet"], strict=False))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=f"invalid current_subnet: {exc}") from exc
+    names = Names(db)
     for k, v in data.items():
         if k == "tags" and v is None:
             v = {}
         if k == "external" and v is None:
             v = False
-        if k in ("server_type", "environment", "zone", "hostname") and isinstance(v, str):
+        if k in FIELDS:
+            names.set(ep, k, v)
+            continue
+        if k == "hostname" and isinstance(v, str):
             v = v.strip() or None
         setattr(ep, k, v)
     db.commit()

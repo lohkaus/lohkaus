@@ -103,6 +103,7 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
   `region` = the [region](#regions-data-centres-private-and-public-cloud) whose most specific range holds the IP (null when none does).
   `labels` = effective [labels](#labels). `label` filters by label (`key=value`, `key=*` for any value; repeat to require several).
   `environment`/`zone` are the endpoint's own values (from the server list or PATCH); **effective** values = endpoint value, else its application's value (else null). The `environment`/`zone` filters match effective values. `tags` is a JSON object (dict).
+- `GET /api/v1/endpoints/names` -> `{"environments": [..], "zones": [..], "subnets": [..], "server_types": [..]}`: every name in use, including environments and zones set on applications
 - `PATCH /api/v1/endpoints/{id}` `{application_id?, hostname?, current_subnet?, external?, server_type?, environment?, zone?, tags?}` (empty string / null clears an override so the app value is inherited again)
 - `POST /api/v1/endpoints/bulk-assign` `{ips: [..] | cidr: "10.0.0.0/24", application_id | application: name}` -> `{"updated": n}`
 
@@ -619,7 +620,9 @@ Submissions are audited as `recommendation.chat_review` (actor = the link's name
 - `GET /` serves the single-page UI from `lohkaus/static/index.html`; static assets under `/static/`. The page loads them from `/static/v<version>/` and they are sent with `Cache-Control: no-cache`, so browsers pick up a new version on the next page load.
 
 ### Schema upgrades
-Tables are created with `create_all`; on startup `db.migrate()` additionally adds columns introduced later (currently `endpoints.server_type`, `endpoints.environment`, `endpoints.zone`, `recommendations.approved_by`, `recommendations.approved_at`) to existing SQLite / PostgreSQL / SQL Server databases (`ALTER TABLE .. ADD [COLUMN] ..`, type compiled per dialect). It is idempotent.
+Tables are created with `create_all`; on startup `db.migrate()` additionally adds columns introduced later (currently `recommendations.approved_by`, `recommendations.approved_at`) to existing SQLite / PostgreSQL / SQL Server databases (`ALTER TABLE .. ADD [COLUMN] ..`, type compiled per dialect). It is idempotent.
+
+Environments, zones, current subnets and server types of endpoints have their own tables (`environments`, `zones`, `subnets`, `server_types`); an endpoint refers to them by id. The first start of 0.9.15 moves existing values there. The old text columns stay in `endpoints`, unused, so that a rollback to 0.9.14 works; changes made after the upgrade are not written to them.
 
 ## Authentication
 

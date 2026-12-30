@@ -124,14 +124,10 @@ async function renderEndpoints(body) {
     const core = await api.get('/core-services');
     epCore = { roles: core.roles || [], detected: new Map((core.items || []).filter((c) => c.source === 'detected').flatMap((c) => c.ips.map((ip) => [ip, c.role_label]))) };
   } catch (e) { toastError(e); }
-  // filter choices: app-level values + values seen on endpoints (loaded lazily from the server export would be heavy; use a sample page)
-  let envs = new Set(apps.map((a) => a.environment).filter(Boolean));
-  let zones = new Set(apps.map((a) => a.zone).filter(Boolean));
-  try {
-    const sample = await api.get('/endpoints', { limit: 2000 });
-    for (const e of sample.items || []) { if (e.effective_environment) envs.add(e.effective_environment); if (e.effective_zone) zones.add(e.effective_zone); }
-  } catch { /* filters fall back to app values */ }
-  envs = Array.from(envs).sort(); zones = Array.from(zones).sort();
+  let names = { environments: [], zones: [], server_types: [] };
+  try { names = await api.get('/endpoints/names'); } catch (e) { toastError(e); }
+  const { environments: envs, zones } = names;
+  const types = Array.from(new Set([...SERVER_TYPES, ...names.server_types]));
   const opt = (list, sel) => list.map((v) => html`<option ${v === sel ? 'selected' : ''}>${v}</option>`);
   setHTML(body, html`<div class="grid side">
     <div class="card">
@@ -156,7 +152,7 @@ async function renderEndpoints(body) {
     </div></div>
     <datalist id="ep-env-list">${envs.map((v) => html`<option value="${v}">`)}</datalist>
     <datalist id="ep-zone-list">${zones.map((v) => html`<option value="${v}">`)}</datalist>
-    <datalist id="ep-type-list">${SERVER_TYPES.map((v) => html`<option value="${v}">`)}</datalist>`);
+    <datalist id="ep-type-list">${types.map((v) => html`<option value="${v}">`)}</datalist>`);
   const reload = () => loadEndpoints(body, apps);
   body.querySelector('#ep-env').onchange = (e) => { epFilter.environment = e.target.value; epFilter.offset = 0; reload(); };
   body.querySelector('#ep-zone').onchange = (e) => { epFilter.zone = e.target.value; epFilter.offset = 0; reload(); };
