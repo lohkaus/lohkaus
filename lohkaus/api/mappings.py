@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from ..models import CidrMapping
-from ..services.mapping import apply_mappings, parse_cidr
+from ..services.mapping import apply_mappings, count_ips, parse_cidr
 from .common import DB, mapping_out, not_found, resolve_application
 from .regions import region_matcher
 
@@ -58,7 +58,7 @@ def _values(db: Session, body: MappingIn) -> dict[str, Any]:
 
 def _out(db: Session, m: CidrMapping) -> dict:
     db.refresh(m)
-    return mapping_out(m, region_matcher(db).region_of_subnet(m.cidr))
+    return mapping_out(m, region_matcher(db).region_of_subnet(m.cidr), count_ips(db, [m])[m.id])
 
 
 @router.get("")
@@ -66,7 +66,8 @@ def list_mappings(db: Session = DB) -> list[dict]:
     rows = db.scalars(select(CidrMapping).options(selectinload(CidrMapping.application)).order_by(CidrMapping.id))
     rows = rows.all()  # read before the next query: SQL Server allows one open result
     regions = region_matcher(db)
-    return [mapping_out(m, regions.region_of_subnet(m.cidr)) for m in rows]
+    counts = count_ips(db, rows)
+    return [mapping_out(m, regions.region_of_subnet(m.cidr), counts[m.id]) for m in rows]
 
 
 @router.post("", status_code=201)

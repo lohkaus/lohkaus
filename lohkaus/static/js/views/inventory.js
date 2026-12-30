@@ -247,6 +247,7 @@ function endpointForm(ep, apps, done) {
 const NONE = '\u0000none';  // filter value: mappings without one
 const MAP_FILTERS = [['environment', 'Environment'], ['application', 'Application'], ['server_type', 'Server type'], ['region', 'Region']];
 const mapFilter = { environment: '', application: '', server_type: '', region: '' };
+let mapShowEmpty = false;  // mappings with no known IP address in their range
 
 const mappingFields = (m, apps, names) => html`<div class="form-grid">
   <label class="field span-2">CIDR *<input type="text" name="cidr" required value="${m.cidr || ''}" placeholder="10.20.0.0/24"></label>
@@ -296,26 +297,32 @@ async function renderMappings(body) {
       <div class="card-head" style="padding:12px 16px"><h2 id="map-count"></h2><span class="spacer"></span>
         <label class="check small"><input type="checkbox" id="overwrite"> overwrite existing assignments</label>
         <button class="btn primary" id="apply" ${maps.length ? '' : 'disabled'}>Apply mappings</button></div>
-      ${maps.length ? html`<div class="toolbar" id="map-filters" style="padding:0 16px 12px">${MAP_FILTERS.map(([k, label]) => html`<label class="field">${label}<select data-filter="${k}">${options(k)}</select></label>`)}</div>
+      ${maps.length ? html`<div class="toolbar" id="map-filters" style="padding:0 16px 12px">${MAP_FILTERS.map(([k, label]) => html`<label class="field">${label}<select data-filter="${k}">${options(k)}</select></label>`)}
+          <label class="check" style="padding-bottom:6px"><input type="checkbox" id="map-empty" ${mapShowEmpty ? 'checked' : ''}> Show empty subnets</label></div>
         <div id="map-table"></div>`
         : emptyState('No mappings', 'Add CIDR → application rules, then “Apply mappings” to assign matching endpoints.')}
     </div></div>`);
   const draw = () => {
-    const hits = maps.filter((m) => MAP_FILTERS.every(([k]) => !mapFilter[k] || (mapFilter[k] === NONE ? !m[k] : m[k] === mapFilter[k])));
-    body.querySelector('#map-count').textContent = `${hits.length === maps.length ? '' : `${fmtNum(hits.length)} of `}${fmtNum(maps.length)} mappings`;
+    const matching = maps.filter((m) => MAP_FILTERS.every(([k]) => !mapFilter[k] || (mapFilter[k] === NONE ? !m[k] : m[k] === mapFilter[k])));
+    const hits = matching.filter((m) => mapShowEmpty || m.ip_count > 0);
+    const hidden = matching.length - hits.length;
+    body.querySelector('#map-count').textContent = `${hits.length === maps.length ? '' : `${fmtNum(hits.length)} of `}${fmtNum(maps.length)} mappings${hidden ? `, ${fmtNum(hidden)} empty hidden` : ''}`;
     if (!maps.length) return;
     const cell = (v) => v || html`<span class="faint">–</span>`;
-    setHTML(body.querySelector('#map-table'), hits.length ? html`<div class="table-wrap"><table class="tbl"><thead><tr><th>CIDR</th><th>Region</th><th>Application</th><th>Environment</th><th>Server type</th><th>Flags</th><th class="num">Priority</th><th>Description</th><th></th></tr></thead>
-      <tbody>${hits.map((m) => html`<tr><td class="mono">${m.cidr}</td><td>${cell(m.region)}</td><td>${cell(m.application)}</td><td>${cell(m.environment)}</td><td>${cell(m.server_type)}</td>
+    setHTML(body.querySelector('#map-table'), hits.length ? html`<div class="table-wrap"><table class="tbl"><thead><tr><th>CIDR</th><th class="num" title="Known endpoints with an address in this range">IPs</th><th>Region</th><th>Application</th><th>Environment</th><th>Server type</th><th>Flags</th><th class="num">Priority</th><th>Description</th><th></th></tr></thead>
+      <tbody>${hits.map((m) => html`<tr><td class="mono">${m.cidr}</td><td class="num">${fmtNum(m.ip_count)}</td><td>${cell(m.region)}</td><td>${cell(m.application)}</td><td>${cell(m.environment)}</td><td>${cell(m.server_type)}</td>
         <td><div class="chips">${m.is_subnet ? html`<span class="badge accent">subnet</span>` : ''}${m.external ? html`<span class="badge">external</span>` : ''}</div></td>
         <td class="num">${m.priority ?? 0}</td><td class="small">${m.description || ''}</td>
         <td class="nowrap right"><button class="btn small" data-edit="${m.id}">Edit</button> <button class="btn small danger" data-del="${m.id}">Delete</button></td></tr>`)}</tbody></table></div>`
-      : emptyState('No mappings match', 'Change or clear the filters.'));
+      : (hidden ? emptyState('Only empty subnets match', 'No known IP address is in them. Tick “Show empty subnets” to list them.') : emptyState('No mappings match', 'Change or clear the filters.')));
   };
   draw();
   body.querySelector('#map-form').onsubmit = async (e) => {
     e.preventDefault();
-    try { await api.post('/mappings', mappingPayload(e.target)); toast('Mapping added', 'success'); renderMappings(body); } catch (err) { toastError(err); }
+    try {
+      const m = await api.post('/mappings', mappingPayload(e.target));
+      toast(m.ip_count || mapShowEmpty ? 'Mapping added' : 'Mapping added. It is hidden because no known IP address is in it.', 'success'); renderMappings(body);
+    } catch (err) { toastError(err); }
   };
   body.querySelector('#apply').onclick = async () => {
     try {
@@ -325,7 +332,11 @@ async function renderMappings(body) {
     } catch (err) { toastError(err); }
   };
   if (!maps.length) return;
-  body.querySelector('#map-filters').onchange = (e) => { mapFilter[e.target.dataset.filter] = e.target.value; draw(); };
+  body.querySelector('#map-filters').onchange = (e) => {
+    if (e.target.id === 'map-empty') mapShowEmpty = e.target.checked;
+    else mapFilter[e.target.dataset.filter] = e.target.value;
+    draw();
+  };
   body.querySelector('#map-table').onclick = async (e) => {
     const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]');
     if (ed) editMapping(maps.find((m) => String(m.id) === ed.dataset.edit), apps, names, () => renderMappings(body));

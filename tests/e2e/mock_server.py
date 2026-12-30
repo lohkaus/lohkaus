@@ -139,6 +139,7 @@ class Store:
         self.mappings = [
             {"id": 1, "cidr": "10.3.0.0/24", "application_id": None, "application": None, "is_subnet": True, "external": False, "priority": 0, "description": "PCI segment"},
             {"id": 2, "cidr": "203.0.113.0/24", "application_id": None, "application": None, "is_subnet": False, "external": True, "priority": 0, "description": "Partner range"},
+            {"id": 3, "cidr": "10.99.0.0/24", "application_id": None, "application": None, "is_subnet": True, "external": False, "priority": 0, "description": "Unused"},
         ]
         self.policies = [
             {"id": 1, "name": "PCI isolation", "kind": "zone_isolation", "params": {"zones": ["pci"]}, "enabled": True, "description": "PCI DSS 1.3"},
@@ -817,9 +818,13 @@ def create_app() -> FastAPI:
         return {"updated": n}
 
     # mappings
+    def mapping_out(m):
+        net = ipaddress.ip_network(m["cidr"], strict=False)
+        return {**m, "ip_count": sum(ipaddress.ip_address(e["ip"]) in net for e in st.endpoints)}
+
     @app.get(V + "/mappings")
     def mappings():
-        return st.mappings
+        return [mapping_out(m) for m in st.mappings]
 
     @app.post(V + "/mappings", status_code=201)
     async def mapping_create(request: Request):
@@ -831,7 +836,7 @@ def create_app() -> FastAPI:
         a = st.app_by_id(b.get("application_id")) if b.get("application_id") else None
         m = {"id": st.next_id("m", st.mappings), "is_subnet": False, "external": False, "priority": 0, "description": None, **b, "application": a["name"] if a else None}
         st.mappings.append(m)
-        return m
+        return mapping_out(m)
 
     @app.patch(V + "/mappings/{mid}")
     async def mapping_patch(mid: int, request: Request):
@@ -839,7 +844,7 @@ def create_app() -> FastAPI:
         m.update(await request.json())
         a = st.app_by_id(m["application_id"]) if m.get("application_id") else None
         m["application"] = a["name"] if a else None
-        return m
+        return mapping_out(m)
 
     @app.delete(V + "/mappings/{mid}", status_code=204)
     def mapping_delete(mid: int):

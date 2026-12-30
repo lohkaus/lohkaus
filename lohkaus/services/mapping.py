@@ -13,6 +13,7 @@ Rules (see ``models.CidrMapping``):
 from __future__ import annotations
 
 import ipaddress
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
@@ -118,6 +119,15 @@ class Matcher:
             if rule.external:
                 res.external = True
         return res
+
+
+def count_ips(db: Session, mappings: Iterable[CidrMapping]) -> dict[int, int]:
+    """Mapping id -> number of known endpoints whose address is in its range (also those a narrower mapping covers)."""
+    matcher = Matcher(mappings)
+    counts: Counter[int] = Counter()
+    for ip in db.scalars(select(Endpoint.ip)).all():
+        counts.update(r.id for r in matcher.candidates(ip))
+    return counts
 
 
 def load_matcher(db: Session) -> Matcher:
