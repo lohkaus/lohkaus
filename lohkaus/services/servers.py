@@ -20,9 +20,10 @@ from sqlalchemy.orm import Session, selectinload
 
 from ..models import Application, Endpoint
 from .formats import _ParseError, parse_records
+from .imports import IgnoredIps, change, preview_items
 from .ingest import normalise_ip
 from .mapping import apply_mappings, load_matcher
-from .names import Names
+from .names import Apps, Names
 
 MAX_ERRORS = 50
 CHUNK = 500
@@ -117,8 +118,35 @@ def _expand(records: Iterable[Any]) -> Iterable[Any]:
             yield rec
 
 
-def import_servers(db: Session, records: Iterable[Any], commit: bool = True) -> dict[str, Any]:
-    """Upsert endpoints from server records. Returns ``{received, created, updated, failed, errors}``."""
+def _wanted_tags(ep: Endpoint | None, row: dict[str, Any]) -> dict[str, Any]:
+    tags = dict(ep.tags or {}) if ep is not None else {}
+    tags.update(row["tags"])
+    tags.update({f: row[f] for f in ("owner", "description") if row.get(f)})
+    return tags
+
+
+def _diff(ep: Endpoint | None, row: dict[str, Any], apps: Apps) -> list[dict[str, Any]]:
+    """What ``row`` changes on ``ep`` (None = new endpoint): ``[{field, old, new}]``."""
+    old: dict[str, Any] = {}
+    if ep is not None:
+        old = {"name": ep.hostname, "application": ep.application.name if ep.application else None,
+               **{f: getattr(ep, f) for f in ("server_type", "environment", "zone", "current_subnet")}}
+    out = [change(f, old.get(f), row[f])
+           for f in ("name", "server_type", "environment", "zone", "application", "current_subnet")
+           if f in row and row[f] != old.get(f)
+           and not (f == "application" and apps.key(row[f]) == apps.key(old.get(f)))]
+    tags = (ep.tags or {}) if ep is not None else {}
+    out += [change(k, tags.get(k), v) for k, v in _wanted_tags(ep, row).items() if k not in tags or tags[k] != v]
+    return out
+
+
+def import_servers(db: Session, records: Iterable[Any], commit: bool = True, dry_run: bool = False,
+                   skip_existing: bool = False, skip: Iterable[str] = ()) -> dict[str, Any]:
+    """Upsert endpoints from server records.
+
+    ``skip_existing`` leaves endpoints that are already in the inventory alone, ``skip`` the given addresses.
+    ``dry_run`` writes nothing and adds ``changes`` (what every endpoint would get) and ``new_applications``."""
+    ignored = IgnoredIps(db)
     received = failed = 0
     errors: list[str] = []
     rows: dict[str, dict[str, Any]] = {}  # ip -> merged attributes (later rows win)
@@ -149,6 +177,9 @@ def import_servers(db: Session, records: Iterable[Any], commit: bool = True) -> 
             bad = next(x for x in ips_raw if not _valid_ip(x))
             fail(idx, f"invalid ip {bad!r}")
             continue
+        ips = ignored.split(dict.fromkeys(ips), _text(rec.get("name"), "name"))
+        if not ips:
+            continue
         subnet = None
         if rec.get("current_subnet"):
             try:
@@ -164,16 +195,36 @@ def import_servers(db: Session, records: Iterable[Any], commit: bool = True) -> 
         if subnet:
             attrs["current_subnet"] = subnet
         tags = parse_tags(rec.get("tags"))
-        for ip in dict.fromkeys(ips):
+        for ip in ips:
             cur = rows.setdefault(ip, {"tags": {}})
             cur.update(attrs)
             cur["tags"].update(tags)
 
-    apps: dict[str, Application] = {}
+    skip = set(skip)
+    wanted = [ip for ip in rows if ip not in skip]
+    existing: dict[str, Endpoint] = {}
+    for i in range(0, len(wanted), CHUNK):
+        for ep in db.scalars(select(Endpoint).options(selectinload(Endpoint.application))
+                             .where(Endpoint.ip.in_(wanted[i:i + CHUNK]))):
+            existing[ep.ip] = ep
+    if skip_existing:
+        wanted = [ip for ip in wanted if ip not in existing]
+    skipped = len(rows) - len(wanted)
+    rows = {ip: rows[ip] for ip in wanted}
+    apps = Apps(db)
+    creates = {ip: _diff(None, r, apps) for ip, r in rows.items() if ip not in existing}
+    updates = {ip: d for ip, r in rows.items() if ip in existing and (d := _diff(existing[ip], r, apps))}
+    result = {"received": received, "created": len(creates), "updated": len(updates),
+              "unchanged": len(rows) - len(creates) - len(updates), "skipped": skipped, "failed": failed,
+              "errors": errors, **ignored.result()}
+
     app_names = sorted({r["application"] for r in rows.values() if r.get("application")})
     for i in range(0, len(app_names), CHUNK):
-        for app in db.scalars(select(Application).where(Application.name.in_(app_names[i:i + CHUNK]))):
-            apps[app.name] = app
+        apps.add(db.scalars(select(Application).where(Application.name.in_(app_names[i:i + CHUNK]))))
+    if dry_run:
+        names_of = {ip: r.get("name") or (existing[ip].hostname if ip in existing else None) for ip, r in rows.items()}
+        return {**result, "dry_run": True, "new_applications": [n for n in app_names if n not in apps],
+                "changes": preview_items(updates, creates, names_of)}
     for name in app_names:
         if name not in apps:
             app = Application(name=name, tags={})
@@ -182,24 +233,12 @@ def import_servers(db: Session, records: Iterable[Any], commit: bool = True) -> 
     if app_names:
         db.flush()
 
-    existing: dict[str, Endpoint] = {}
-    ip_list = list(rows)
-    for i in range(0, len(ip_list), CHUNK):
-        for ep in db.scalars(select(Endpoint).where(Endpoint.ip.in_(ip_list[i:i + CHUNK]))):
-            existing[ep.ip] = ep
-
     names = Names(db)
-    created = updated = 0
-    new_ips: list[str] = []
     for ip, r in rows.items():
         ep = existing.get(ip)
         if ep is None:
             ep = Endpoint(ip=ip, external=False, tags={})
             db.add(ep)
-            created += 1
-            new_ips.append(ip)
-        else:
-            updated += 1
         if "name" in r:
             ep.hostname = r["name"]
         for f in ("server_type", "environment", "zone", "current_subnet"):
@@ -210,20 +249,16 @@ def import_servers(db: Session, records: Iterable[Any], commit: bool = True) -> 
             ep.application_id = app.id
             if r.get("owner") and not app.owner:
                 app.owner = r["owner"]
-        tags = dict(ep.tags or {})
-        tags.update(r["tags"])
-        for f in ("owner", "description"):
-            if r.get(f):
-                tags[f] = r[f]
+        tags = _wanted_tags(ep, r)
         if tags != (ep.tags or {}):
             ep.tags = tags
     db.flush()
-    if new_ips:
-        apply_mappings(db, overwrite=False, ips=new_ips, matcher=load_matcher(db))
+    if creates:
+        apply_mappings(db, overwrite=False, ips=creates, matcher=load_matcher(db))
     if commit:
         db.commit()
     db.expire_all()
-    return {"received": received, "created": created, "updated": updated, "failed": failed, "errors": errors}
+    return result
 
 
 def _valid_ip(value: str) -> bool:

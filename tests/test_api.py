@@ -407,3 +407,29 @@ def test_large_import_via_api(client):
     res = do_import(client, recs, source="big")
     assert res["imported"] == 5000
     assert client.get(f"{API}/stats").json()["total_connections"] == 5000
+
+
+def test_mapping_edit_server_type_and_region(client):
+    do_import(client)
+    client.post(f"{API}/regions", json={"name": "hel", "ranges": [{"cidr": "10.0.0.0/16"}]})
+    m = client.post(f"{API}/mappings", json={"cidr": "10.0.2.0/24", "application": "db", "server_type": " SQL ",
+                                             "environment": "prod", "priority": 3}).json()
+    assert (m["server_type"], m["region"], m["priority"]) == ("SQL", "hel", 3)
+    assert "SQL" in client.get(f"{API}/endpoints/names").json()["server_types"]
+    client.post(f"{API}/mappings/apply")
+    ep = lambda: client.get(f"{API}/endpoints", params={"ip": "10.0.2.7"}).json()["items"][0]  # noqa: E731
+    assert (ep()["server_type"], ep()["environment"]) == ("SQL", "prod")
+    # only what is sent changes; null clears
+    url = f"{API}/mappings/{m['id']}"
+    p = client.patch(url, json={"server_type": "Postgres", "environment": None}).json()
+    assert (p["cidr"], p["application"], p["server_type"], p["environment"], p["priority"]) == (
+        "10.0.2.0/24", "db", "Postgres", None, 3)
+    assert client.post(f"{API}/mappings/apply").json()["updated"] == 0 and ep()["server_type"] == "SQL"
+    client.post(f"{API}/mappings/apply", params={"overwrite": True})
+    assert ep()["server_type"] == "Postgres"
+    p = client.patch(url, json={"cidr": "192.168.1.9/24", "application_id": None}).json()
+    assert (p["cidr"], p["application"], p["region"]) == ("192.168.1.0/24", None, None)
+    assert client.get(f"{API}/mappings").json() == [p]
+    assert client.patch(url, json={"cidr": "nope"}).status_code == 422
+    assert client.patch(url, json={"application_id": 999}).status_code == 404
+    assert client.patch(f"{API}/mappings/999", json={}).status_code == 404

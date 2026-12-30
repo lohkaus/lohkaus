@@ -43,6 +43,7 @@ KIND_LABELS = {
     "isolate_application": "Isolate application",
     "max_hosts": "Subnet size limit",
     "deny_flow": "Deny traffic between zones",
+    "server_type_access": "Server type access",
     "boundary": "Deny-first boundary",
 }
 

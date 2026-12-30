@@ -1,7 +1,7 @@
-"""Subnet list import (IPAM export, spreadsheet...): subnet, environment, region and description per row.
+"""Subnet list import (IPAM export, spreadsheet...): subnet, environment, server type, region and description per row.
 
 Every row becomes a CIDR mapping marked as a current subnet, upserted by CIDR: only the values present in
-the row change. Servers in the subnet get it as current subnet and get its environment (their own values
+the row change. Servers in the subnet get it as current subnet and get its environment and server type (their own values
 win unless ``overwrite``). The region is optional: a subnet belongs to the region whose range contains it.
 A row that names a region adds the subnet to that region's ranges when needed, creating the region if new.
 """
@@ -30,10 +30,11 @@ ALIASES = {
              "range", "network_address", "subnet_address"),
     "mask": ("mask", "netmask", "subnet_mask", "prefix_length", "prefixlen"),
     "environment": ("environment", "env", "stage", "lifecycle"),
+    "server_type": ("server_type", "servertype", "type", "role", "server_role"),
     "region": ("region", "site", "datacenter", "data_center", "datacentre", "data_centre", "dc", "location"),
     "description": ("description", "name", "subnet_name", "comment", "comments", "notes", "vlan_name"),
 }
-LIMITS = {"environment": 64, "region": 200, "description": 2000}
+LIMITS = {"environment": 64, "server_type": 64, "region": 200, "description": 2000}
 
 
 def _canonical(raw: dict[str, Any]) -> dict[str, str]:
@@ -111,7 +112,7 @@ def import_subnets(db: Session, records: Iterable[Any], overwrite: bool = False,
         elif cidr not in seen:
             updated += 1
         seen.add(cidr)
-        for f in ("environment", "description"):
+        for f in ("environment", "server_type", "description"):
             if rec.get(f):
                 setattr(m, f, rec[f])
         if name:

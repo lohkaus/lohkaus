@@ -1,4 +1,4 @@
-// Admin: API tokens (create / revoke, value shown once), AI chat links (MCP) and the audit log.
+// Admin: API tokens (create / revoke, value shown once), IP ranges the server imports ignore, AI chat links (MCP) and the audit log.
 import { api, session, hasRole } from '../api.js';
 import { html, setHTML, fmtDate, fmtNum, loading, emptyState, toast, toastError, openModal, confirmDialog, formData } from '../util.js';
 
@@ -13,7 +13,7 @@ export async function render(el) {
     setHTML(el, emptyState('Admins only', `Your role (${session.role || 'none'}) can't open the admin view.`));
     return null;
   }
-  setHTML(el, html`<div class="page-head"><h1>Admin</h1><span class="sub">API tokens, AI chat links and audit log</span></div>
+  setHTML(el, html`<div class="page-head"><h1>Admin</h1><span class="sub">API tokens, ignored IP ranges, AI chat links and audit log</span></div>
     ${authOff ? html`<div class="card note" id="auth-off-note" style="margin-bottom:16px"><b>Authentication is off</b> (<code>LOHKAUS_AUTH_MODE=none</code>).
       Reads are open${session.api_key_required ? ' and writes need the API key' : ' and so are writes'}. API tokens still work for exporters; set
       <code>LOHKAUS_AUTH_MODE=oidc</code> to require sign-in (see README → Authentication).</div>` : ''}
@@ -21,6 +21,11 @@ export async function render(el) {
       <div class="card-head" style="padding:12px 16px"><h2>API tokens</h2><span class="sub small muted">for exporters and scripts: <code>X-API-Key: nfv_…</code></span>
         <span class="spacer"></span><button class="btn primary" id="tok-new">+ New token</button></div>
       <div id="tok-list">${loading()}</div>
+    </div>
+    <div class="card flush" style="margin-bottom:16px">
+      <div class="card-head" style="padding:12px 16px"><h2>Ignored IP ranges</h2><span class="sub small muted">the server list and CMDB imports leave these addresses out; servers already in Lohkaus stay as they are</span>
+        <span class="spacer"></span><button class="btn primary" id="ign-new">+ Add range</button></div>
+      <div id="ign-list">${loading()}</div>
     </div>
     <div class="card flush" style="margin-bottom:16px">
       <div class="card-head" style="padding:12px 16px"><h2>AI chat links</h2><span class="sub small muted">short-lived MCP links for reviewing recommendations in an AI chat or coding agent: create one from a recommendation (✦ Review in AI chat)</span></div>
@@ -35,13 +40,14 @@ export async function render(el) {
       <div id="audit-list">${loading()}</div>
     </div>`);
   el.querySelector('#tok-new').onclick = tokenForm;
+  el.querySelector('#ign-new').onclick = ignoredForm;
   el.querySelector('#audit-flt').onsubmit = (e) => {
     e.preventDefault();
     const f = formData(e.target);
     auditFilter = { action: f.action, actor: f.actor, offset: 0 };
     loadAudit();
   };
-  await Promise.all([loadTokens(), loadChatLinks(), loadAudit()]);
+  await Promise.all([loadTokens(), loadIgnored(), loadChatLinks(), loadAudit()]);
   return () => { root = null; };
 }
 
@@ -69,6 +75,38 @@ async function loadTokens() {
     if (!t || !(await confirmDialog(`Revoke token “${t.name}”? Exporters using it stop working immediately.`, { okLabel: 'Revoke' }))) return;
     try { await api.del(`/tokens/${t.id}`); toast('Token revoked', 'success'); loadTokens(); loadAudit(); } catch (err) { toastError(err); }
   };
+}
+
+async function loadIgnored() {
+  const box = root && root.querySelector('#ign-list');
+  if (!box) return;
+  let list;
+  try { list = (await api.get('/settings/ignored-ranges')) || []; } catch (e) { setHTML(box, emptyState('Could not load ignored ranges', e.message)); return; }
+  setHTML(box, html`<div class="table-wrap"><table class="tbl" id="ign-table"><thead><tr><th>Range</th><th>Description</th><th>Added</th><th></th></tr></thead>
+    <tbody>${list.map((r) => html`<tr><td class="mono">${r.cidr}</td><td>${r.description || html`<span class="faint">–</span>`}</td>
+      <td class="small nowrap">${r.builtin ? html`<span class="badge">built-in</span>` : html`${fmtDate(r.created_at)}${r.created_by ? html`<span class="muted"> by ${r.created_by}</span>` : ''}`}</td>
+      <td class="right">${r.builtin ? '' : html`<button class="btn small danger" data-ign="${r.id}">Remove</button>`}</td></tr>`)}</tbody></table></div>`);
+  box.onclick = async (e) => {
+    const b = e.target.closest('[data-ign]');
+    if (!b) return;
+    const r = list.find((x) => String(x.id) === b.dataset.ign);
+    if (!r || !(await confirmDialog(`Stop ignoring ${r.cidr}? The next import can add servers in this range.`, { okLabel: 'Remove' }))) return;
+    try { await api.del(`/settings/ignored-ranges/${r.id}`); toast('Range removed', 'success'); loadIgnored(); loadAudit(); } catch (err) { toastError(err); }
+  };
+}
+
+function ignoredForm() {
+  openModal('Ignore an IP range', html`<div class="form-grid">
+    <label class="field">Range or address *<input type="text" name="cidr" required placeholder="192.168.122.0/24"></label>
+    <label class="field">Description<input type="text" name="description" maxlength="500" placeholder="e.g. backup network"></label></div>`, {
+    submitLabel: 'Add range',
+    onSubmit: async (form) => {
+      const r = await api.post('/settings/ignored-ranges', formData(form));
+      toast(`${r.cidr} is now ignored by server imports`, 'success');
+      loadIgnored();
+      loadAudit();
+    },
+  });
 }
 
 async function loadChatLinks() {

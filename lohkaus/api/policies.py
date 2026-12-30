@@ -23,7 +23,7 @@ def boundary_presets() -> list[dict[str, Any]]:
 
 POLICY_KINDS = (
     "zone_isolation", "separate", "together", "max_hosts", "deny_flow", "isolate_application", "environment_isolation",
-    "boundary",
+    "server_type_access", "boundary",
 )
 
 
@@ -63,6 +63,8 @@ def validate_policy(kind: str, params: dict[str, Any] | None) -> dict[str, Any]:
         params["application"] = _str(params, "application")
     elif kind == "environment_isolation":
         params["environments"] = _str_list(params, "environments")  # [] = all environments
+    elif kind == "server_type_access":
+        params = boundaries.server_type_access(params)
     elif kind == "boundary":
         params = boundaries.normalise(params)
     return params

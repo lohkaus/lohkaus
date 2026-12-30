@@ -123,7 +123,7 @@ def test_matcher_longest_prefix_and_priority():
         def __init__(self, id, cidr, app=None, is_subnet=False, external=False, priority=0):
             self.id, self.cidr, self.application_id = id, cidr, app
             self.is_subnet, self.external, self.priority = is_subnet, external, priority
-            self.environment = None
+            self.environment = self.server_type = None
 
     m = Matcher([M(1, "10.0.0.0/8", app=1), M(2, "10.1.0.0/16", app=2), M(3, "10.1.0.0/16", app=3, priority=5),
                  M(4, "10.1.1.0/24", is_subnet=True), M(5, "2001:db8::/32", app=9)])

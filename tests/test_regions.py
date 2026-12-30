@@ -304,3 +304,10 @@ def test_matcher_region_of_subnet_needs_the_whole_subnet():
     m = core.RegionMatcher(REGIONS)
     assert m.region_of_subnet("10.1.9.0/25") == "dc-mgmt" and m.region_of_subnet("10.1.9.0/24") == "dc"
     assert m.region_of_subnet("10.0.0.0/8") is None and m.region_of_subnet("x") is None
+
+
+def test_subnet_import_sets_server_type(client):
+    _import_servers(client, "ip,server_type\n10.10.1.1,\n10.10.1.2,APP\n")
+    _import_subnets(client, "subnet,server_type\n10.10.1.0/24,WEB\n")
+    eps = _endpoints(client)
+    assert (eps["10.10.1.1"]["server_type"], eps["10.10.1.2"]["server_type"]) == ("WEB", "APP")

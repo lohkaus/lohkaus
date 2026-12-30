@@ -287,7 +287,7 @@ def cmdb_key(raw: Any) -> str | None:
         return CMDB_ALIASES[k]
     if k.startswith("u_"):
         k = k[2:]
-    return k if valid_key(k) else None
+    return k if valid_key(k) and k not in NOT_LABELS else None
 
 
 def cmdb_rows(records: Iterable[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:

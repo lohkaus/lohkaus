@@ -185,13 +185,26 @@ class CidrMapping(Base):
     )
     # When true, matching endpoints get current_subnet = cidr.
     is_subnet: Mapped[bool] = mapped_column(Boolean, default=False)
-    # prod, test, dev...: matching endpoints without an environment of their own get this one.
+    # prod, test, dev... and web, SQL...: matching endpoints without a value of their own get these.
     environment: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    server_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
     external: Mapped[bool] = mapped_column(Boolean, default=False)
     priority: Mapped[int] = mapped_column(Integer, default=0)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     application: Mapped[Application | None] = relationship()
+
+
+class IgnoredRange(Base):
+    """An address range the server list and CMDB imports ignore, on top of ``services.imports.BUILTIN_IGNORED``."""
+
+    __tablename__ = "ignored_ranges"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    cidr: Mapped[str] = mapped_column(String(64), unique=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class ImportBatch(Base):
@@ -257,6 +270,8 @@ class SegmentationPolicy(Base):
     * ``environment_isolation`` {"environments": ["prod", "test"]} - subnets never mix environments:
       nodes of each listed environment (empty list = all environments) only share a subnet with
       nodes of the same environment. Subnet names get the environment as prefix (``prod-dmz-web``).
+    * ``server_type_access`` {"from": ["WEB"], "to": ["SQL"]} - servers of the first types may open connections
+      to the others, never the other way around: a one-way ``boundary`` on the server type.
     * ``boundary`` {"src": {labels}, "dst": {labels}, "across": "env", "services": ["tcp/445"],
       "bidirectional": true} - deny-first boundary by label (see ``analysis/boundaries.py``): the two sides
       never share a subnet, covered observed traffic gets no allow rule, and explicit deny rules lead the rulebase.
