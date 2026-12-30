@@ -154,3 +154,28 @@ def test_cmdb_import_same_short_name_does_not_hide_a_new_server(client):
     assert (r["created"], r["matched"]) == (1, 0)
     ep = client.get(f"{API}/endpoints", params={"q": "10.0.0.9"}).json()["items"][0]
     assert "location" not in ep["labels"]
+
+
+def test_cmdb_import_preview_skip_and_ignored_addresses(client):
+    _seed(client)
+    before = client.get(f"{API}/endpoints", params={"limit": 1000}).json()
+    cmdb = ("name,ip,location,application,u_description\nshop-01,10.0.0.9,hel,portal,x\nnew-01,10.8.0.5,tku,,\n"
+            "off-01,0.0.0.0,tku,,\noff-02,169.254.3.4,tku,,\n")
+    post = lambda **params: client.post(f"{API}/labels/import", params={"create_missing": True, **params},  # noqa: E731
+                                        headers={"content-type": "text/csv"}, content=cmdb).json()
+    r = post(dry_run=True)
+    assert (r["created"], r["updated"], r["unmatched"], r["ignored_ips"]) == (1, 1, 2, 2)
+    assert r["new_applications"] == ["portal"]
+    by_ip = {c["ip"]: c for c in r["changes"]}
+    assert by_ip["10.0.0.9"]["action"] == "update"
+    assert {"field": "location", "old": None, "new": "hel"} in by_ip["10.0.0.9"]["fields"]
+    assert next(f for f in by_ip["10.0.0.9"]["fields"] if f["field"] == "app")["new"] == "portal"
+    assert by_ip["10.8.0.5"]["fields"] == [{"field": "name", "old": None, "new": "new-01"},
+                                           {"field": "location", "old": None, "new": "tku"}]
+    assert client.get(f"{API}/endpoints", params={"limit": 1000}).json() == before
+    r = post(skip_existing=True)
+    assert (r["created"], r["matched"], r["updated"], r["skipped"]) == (1, 0, 0, 1)
+    items = {e["ip"]: e for e in client.get(f"{API}/endpoints", params={"limit": 1000}).json()["items"]}
+    assert len(items) == before["total"] + 1 and "location" not in items["10.0.0.9"]["labels"]
+    assert post()["updated"] == 1
+    assert post(dry_run=True)["changes"] == []

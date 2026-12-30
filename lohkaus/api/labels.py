@@ -13,12 +13,14 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
+from starlette.concurrency import run_in_threadpool
 
 from ..analysis import labels as core
 from ..audit import record
 from ..models import Application, Endpoint, Flow
 from ..services.formats import FormatError, detect_format, parse_records
 from ..services.graph import load_endpoint_index
+from ..services.imports import IgnoredIps, change, preview_items, read_upload
 from ..services.ingest import normalise_ip
 from ..services.mapping import apply_mappings
 from ..services.names import Names
@@ -175,23 +177,16 @@ async def import_labels(
     request: Request,
     format: Literal["csv", "ndjson", "json"] | None = Query(None),
     create_missing: bool = Query(False, description="create an endpoint for every IP address not in the inventory yet"),
+    dry_run: bool = Query(False, description="write nothing; return what the import would change"),
+    skip_existing: bool = Query(False, description="leave endpoints that are already in the inventory as they are"),
     db: Session = DB,
 ) -> dict[str, Any]:
     """Import labels from the export of any CMDB (multipart ``file`` or raw body; CSV separated by commas or
     semicolons, JSON array, NDJSON or a ServiceNow Table API answer ``{"result": [...]}``). Rows match endpoints by
     IP address, else by host name; every other column becomes a label (``u_`` prefixes and ``sys_*`` columns are
-    handled). Rows that match nothing are skipped unless ``create_missing`` is set; creating needs an IP address."""
-    filename = None
-    if request.headers.get("content-type", "").startswith("multipart/form-data"):
-        form = await request.form()
-        upload = form.get("file")
-        if upload is None or isinstance(upload, str):
-            raise HTTPException(422, "multipart field 'file' is required")
-        filename, data = upload.filename, await upload.read()
-    else:
-        data = await request.body()
-    if not data.strip():
-        raise HTTPException(422, "empty payload")
+    handled). Rows that match nothing are skipped unless ``create_missing`` is set; creating needs an IP address.
+    The multipart field ``skip`` lists IP addresses to leave out."""
+    filename, data, skip = await read_upload(request)
     fmt = format or detect_format(filename, data)
     try:
         raw = list(parse_records(data, fmt))
@@ -199,10 +194,35 @@ async def import_labels(
         raise HTTPException(422, str(exc)) from exc
     if len(raw) == 1 and isinstance(raw[0], dict) and isinstance(raw[0].get("result"), list):
         raw = raw[0]["result"]  # ServiceNow Table API
+    result = await run_in_threadpool(_import_rows, db, raw, create_missing, skip_existing, skip, dry_run)
+    if dry_run:
+        request.state.audited = True  # nothing was written
+    else:
+        record(request, "labels.import", fmt, {k: v for k, v in result.items() if isinstance(v, int)})
+    return result
+
+
+def _label_diff(ep: Endpoint, labels: dict[str, str]) -> list[dict[str, Any]]:
+    """The labels in ``labels`` that differ from what ``ep`` has: ``[{field, old, new}]``."""
+    out = []
+    for key, val in labels.items():
+        if key == "app":
+            old, val = ep.application.name if ep.application else None, val[:200]
+        elif key in core.BUILTIN:
+            old, val = getattr(ep, core.FIELD_OF[key]), val[:64].strip()
+        else:
+            old = core.label_value((ep.tags or {}).get(key))
+        if old != val:
+            out.append(change(key, old, val))
+    return out
+
+
+def _import_rows(db: Session, raw: list[Any], create_missing: bool, skip_existing: bool, skip: set[str],
+                 dry_run: bool) -> dict[str, Any]:
     rows, errors = core.cmdb_rows(raw)
-    eps = list(db.scalars(select(Endpoint).options(selectinload(Endpoint.application))))
-    by_ip = {e.ip: e for e in eps}
-    new_ips: set[str] = set()
+    ignored = IgnoredIps(db)
+    by_ip = {e.ip: e for e in db.scalars(select(Endpoint).options(selectinload(Endpoint.application)))}
+    new: dict[str, Endpoint] = {}
     for row in rows:
         ips = []
         for raw_ip in row["ips"]:
@@ -210,23 +230,17 @@ async def import_labels(
                 ips.append(normalise_ip(raw_ip))
             except ValueError:
                 errors.append(f"{row['hostname'] or 'row'}: invalid IP address {raw_ip!r}")
-        row["ips"] = ips
-        for ip in ips if create_missing else []:
+        row["ips"] = ignored.split(dict.fromkeys(ips), row["hostname"])
+        for ip in row["ips"] if create_missing else []:
             if ip not in by_ip:
-                ep = by_ip[ip] = Endpoint(ip=ip, hostname=(row["hostname"] or "")[:255] or None, external=False, tags={})
-                db.add(ep)
-                eps.append(ep)
-                new_ips.add(ip)
-    db.flush()  # ids for the new endpoints
+                by_ip[ip] = new[ip] = Endpoint(ip=ip, hostname=(row["hostname"] or "")[:255] or None, external=False, tags={})
     by_name: dict[str, list[Endpoint]] = defaultdict(list)
-    for e in eps:
+    for e in by_ip.values():
         if e.hostname:
             by_name[e.hostname.lower()].append(e)
             by_name[e.hostname.lower().split(".")[0]].append(e)
-    apps = _apps(db)
-    names = Names(db)
-    matched: set[int] = set()
-    updated = 0
+    wanted: dict[str, dict[str, str]] = {}  # ip -> labels of all its rows (later rows win)
+    skipped: set[str] = set()
     unmatched = []
     keys: Counter = Counter()
     for row in rows:
@@ -237,17 +251,32 @@ async def import_labels(
         if not targets:
             unmatched.append(row["hostname"] or ", ".join(row["ips"]) or "(no valid IP address)")
             continue
-        for ep in {id(t): t for t in targets}.values():
-            changed = apply_labels(db, ep, row["labels"], [], apps, names)
-            if ep.ip not in new_ips:
-                matched.add(ep.id)
-                updated += changed
-        keys.update(row["labels"].keys())
-    if new_ips:
+        use = [t.ip for t in targets if t.ip not in skip and (t.ip in new or not skip_existing)]
+        skipped.update(t.ip for t in targets if t.ip not in use)
+        for ip in use:
+            wanted.setdefault(ip, {}).update(row["labels"])
+        if use:
+            keys.update(row["labels"].keys())
+    creates = {ip: [*([change("name", None, new[ip].hostname)] if new[ip].hostname else []), *_label_diff(new[ip], lb)]
+               for ip, lb in wanted.items() if ip in new}
+    updates = {ip: d for ip, lb in wanted.items() if ip not in new and (d := _label_diff(by_ip[ip], lb))}
+    matched = len(wanted) - len(creates)
+    result = {"rows": len(rows), "created": len(creates), "matched": matched, "updated": len(updates),
+              "unchanged": matched - len(updates), "skipped": len(skipped), "unmatched": len(unmatched),
+              "unmatched_examples": unmatched[:20], "errors": errors[:50], "keys": dict(keys.most_common()),
+              **ignored.result()}
+    apps = _apps(db)
+    if dry_run:
+        used = {f["new"] for d in (*creates.values(), *updates.values()) for f in d if f["field"] == "app"}
+        return {**result, "dry_run": True, "new_applications": sorted(used - set(apps)),
+                "changes": preview_items(updates, creates, {ip: by_ip[ip].hostname for ip in wanted})}
+    db.add_all([new[ip] for ip in creates])
+    db.flush()
+    names = Names(db)
+    for ip in (*creates, *updates):
+        apply_labels(db, by_ip[ip], wanted[ip], [], apps, names)
+    if creates:
         db.flush()
-        apply_mappings(db, ips=new_ips)  # CIDR mappings fill what the file does not say
+        apply_mappings(db, ips=creates)  # CIDR mappings fill what the file does not say
     db.commit()
-    result = {"rows": len(rows), "created": len(new_ips), "matched": len(matched), "updated": updated, "unmatched": len(unmatched),
-              "unmatched_examples": unmatched[:20], "errors": errors[:50], "keys": dict(keys.most_common())}
-    record(request, "labels.import", fmt, {k: v for k, v in result.items() if isinstance(v, int)})
     return result

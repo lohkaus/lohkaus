@@ -36,6 +36,10 @@ def upload(client, content: str | bytes, filename: str = "servers.csv", **params
     return client.post(f"{API}/servers/import", params=params, files={"file": (filename, data)})
 
 
+def counts(r) -> dict:
+    return {k: r.json()[k] for k in ("received", "created", "updated", "unchanged", "skipped", "failed")}
+
+
 def eps(client, **params):
     return {e["ip"]: e for e in client.get(f"{API}/endpoints", params={"limit": 1000, **params}).json()["items"]}
 
@@ -53,7 +57,7 @@ def test_csv_aliases_multi_ip_and_app_creation(client):
     )
     r = upload(client, body)
     assert r.status_code == 200, r.text
-    assert r.json() == {"received": 4, "created": 6, "updated": 0, "failed": 0, "errors": []}
+    assert counts(r) == {"received": 4, "created": 6, "updated": 0, "unchanged": 0, "skipped": 0, "failed": 0}
     e = eps(client)
     assert set(e) == {"10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.1.1", "10.0.1.2", "10.0.2.1"}
     w = e["10.0.0.3"]
@@ -124,9 +128,81 @@ def test_export_round_trip(client):
     assert rows[0]["effective_zone"] == "dmz"
     js = client.get(f"{API}/servers/export", params={"format": "json"}).json()
     assert js[0]["tags"] == {"pci": True, "tier": "1"} and js[0]["application"] == "shop"
-    # re-import of the export is an update, not a duplicate
-    assert upload(client, r.text).json() == {"received": 1, "created": 0, "updated": 1, "failed": 0, "errors": []}
+    # re-import of the export changes nothing and adds no duplicate
+    assert counts(upload(client, r.text)) == {"received": 1, "created": 0, "updated": 0, "unchanged": 1, "skipped": 0,
+                                              "failed": 0}
     assert eps(client)["10.0.0.1"]["tags"] == {"pci": True, "tier": "1", "owner": "team-a"}
+
+
+def test_import_ignores_unusable_addresses(client):
+    upload(client, "name,ip\nweb01,10.0.0.1\n")
+    r = upload(client, "name,ip,zone\nweb01,0.0.0.0,dmz\nweb02,169.254.10.20,dmz\nweb03,169.254.1.1;10.0.0.3,dmz\n").json()
+    assert (r["received"], r["created"], r["updated"], r["failed"], r["ignored_ips"]) == (3, 1, 0, 0, 3)
+    assert r["ignored_examples"] == ["web01: 0.0.0.0", "web02: 169.254.10.20", "web03: 169.254.1.1"]
+    assert set(eps(client)) == {"10.0.0.1", "10.0.0.3"} and eps(client)["10.0.0.1"]["zone"] is None
+
+
+def test_admin_defined_ignored_ranges(client):
+    url = f"{API}/settings/ignored-ranges"
+    assert [(r["cidr"], r["builtin"]) for r in client.get(url).json()] == [("0.0.0.0/32", True), ("169.254.0.0/16", True)]
+    added = client.post(url, json={"cidr": "192.168.122.7/24", "description": "libvirt"})
+    assert added.status_code == 201 and added.json()["cidr"] == "192.168.122.0/24"
+    assert client.post(url, json={"cidr": "fe80::/10"}).status_code == 201
+    assert client.post(url, json={"cidr": "192.168.122.0/24"}).status_code == 409
+    assert client.post(url, json={"cidr": "169.254.0.0/16"}).status_code == 409
+    assert client.post(url, json={"cidr": "0.0.0.0/0"}).status_code == 422
+    assert client.post(url, json={"cidr": "nope"}).status_code == 422
+    body = "name,ip\nvm1,192.168.122.5 fe80::1 10.0.0.1\n"
+    assert upload(client, body).json()["ignored_ips"] == 2
+    assert set(eps(client)) == {"10.0.0.1"}
+    assert client.delete(f"{url}/{added.json()['id']}").status_code == 204
+    assert client.delete(f"{url}/{added.json()['id']}").status_code == 404
+    assert upload(client, body).json()["created"] == 1
+    assert set(eps(client)) == {"10.0.0.1", "192.168.122.5"}
+
+
+def test_dry_run_shows_the_diff_and_writes_nothing(client):
+    upload(client, "name,ip,environment,application,tags\nweb01,10.0.0.1,prod,shop,tier=1\ndb01,10.0.0.2,prod,shop,\n")
+    before = client.get(f"{API}/endpoints").json()
+    body = ("name,ip,environment,application,owner,tags\nweb01,10.0.0.1,Prod,portal,team-a,tier=1\n"
+            "db01,10.0.0.2,prod,shop,,\nnew,10.0.0.3,test,shop,,\n")
+    r = upload(client, body, dry_run=True).json()
+    assert (r["dry_run"], r["created"], r["updated"], r["unchanged"]) == (True, 1, 1, 1)
+    assert r["new_applications"] == ["portal"]
+    assert r["changes"] == [
+        {"ip": "10.0.0.1", "name": "web01", "action": "update", "fields": [
+            {"field": "environment", "old": "prod", "new": "Prod"}, {"field": "application", "old": "shop", "new": "portal"},
+            {"field": "owner", "old": None, "new": "team-a"}]},
+        {"ip": "10.0.0.3", "name": "new", "action": "create", "fields": [
+            {"field": "name", "old": None, "new": "new"}, {"field": "environment", "old": None, "new": "test"},
+            {"field": "application", "old": None, "new": "shop"}]},
+    ]
+    assert client.get(f"{API}/endpoints").json() == before
+    assert [a["name"] for a in client.get(f"{API}/applications").json()] == ["shop"]
+    assert client.get(f"{API}/endpoints/names").json()["environments"] == ["prod"]
+    assert [a["action"] for a in client.get(f"{API}/audit").json()["items"]].count("servers.import") == 1
+    # the import does what the preview said, and then nothing is left to change
+    r = upload(client, body).json()
+    assert (r["created"], r["updated"], r["unchanged"]) == (1, 1, 1)
+    assert upload(client, body, dry_run=True).json()["changes"] == []
+
+
+def test_skip_existing_and_single_servers(client):
+    upload(client, "name,ip\nweb01,10.0.0.1\n")
+    body = "name,ip,zone,application\nrenamed,10.0.0.1;10.0.0.2,dmz,old-app\nb,10.0.0.3,dmz,\n"
+    r = upload(client, body, skip_existing=True).json()
+    assert (r["created"], r["updated"], r["skipped"]) == (2, 0, 1)
+    e = eps(client)
+    assert e["10.0.0.1"]["hostname"] == "web01" and e["10.0.0.1"]["zone"] is None and e["10.0.0.2"]["hostname"] == "renamed"
+    changed = body.replace("dmz", "data").encode()
+    post = lambda skip: client.post(f"{API}/servers/import", files={"file": ("s.csv", changed)}, data={"skip": skip})  # noqa: E731
+    r = post("10.0.0.1 10.0.0.3").json()
+    assert (r["updated"], r["skipped"]) == (1, 2)
+    assert {ip: x["zone"] for ip, x in eps(client).items()} == {"10.0.0.1": None, "10.0.0.2": "data", "10.0.0.3": "dmz"}
+    assert post("bogus").status_code == 422
+    # an application that only skipped rows name is not created
+    upload(client, "ip,application\n10.0.0.1,ghost\n", skip_existing=True)
+    assert "ghost" not in {a["name"] for a in client.get(f"{API}/applications").json()}
 
 
 def test_cli_import_servers(tmp_path, capsys):

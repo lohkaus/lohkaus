@@ -632,8 +632,32 @@ def create_app() -> FastAPI:
     SERVER_ALIASES = {"hostname": "name", "server": "name", "server_name": "name", "ip_address": "ip", "address": "ip", "type": "server_type",
                       "role": "server_type", "env": "environment", "security_zone": "zone", "segment": "zone", "app": "application"}
 
+    ignored = [{"id": None, "cidr": "0.0.0.0/32", "description": "No address", "builtin": True, "created_by": None, "created_at": None},
+               {"id": None, "cidr": "169.254.0.0/16", "description": "Link-local: the server got no address from DHCP", "builtin": True,
+                "created_by": None, "created_at": None}]
+
+    @app.get(V + "/settings/ignored-ranges")
+    def ignored_list():
+        return ignored
+
+    @app.post(V + "/settings/ignored-ranges", status_code=201)
+    async def ignored_add(request: Request):
+        body = await request.json()
+        ignored.append({"id": len(ignored), "cidr": body["cidr"], "description": body.get("description") or None, "builtin": False,
+                        "created_by": "anonymous", "created_at": datetime.now(timezone.utc).isoformat()})
+        return ignored[-1]
+
+    @app.delete(V + "/settings/ignored-ranges/{rid}", status_code=204)
+    def ignored_delete(rid: int):
+        ignored[:] = [r for r in ignored if r["id"] != rid]
+        return Response(status_code=204)
+
     @app.post(V + "/servers/import")
-    async def servers_import(request: Request, format: str = ""):
+    async def servers_import(request: Request, format: str = "", dry_run: bool = False, skip_existing: bool = False):
+        skip = str((await request.form()).get("skip") or "").split()
+        return await _previewable(st, dry_run, lambda: _servers_import(request, format, skip, skip_existing))
+
+    async def _servers_import(request: Request, format: str, skip: list, skip_existing: bool):
         ctype = request.headers.get("content-type", "")
         if "multipart" in ctype:
             up = (await request.form()).get("file")
@@ -651,7 +675,9 @@ def create_app() -> FastAPI:
             records = data.get("servers", []) if isinstance(data, dict) else data
         else:
             records = [json.loads(line) for line in text.splitlines() if line.strip()]
-        created = updated = 0
+        created = skipped = 0
+        touched = set()
+        ignored_ips = []
         errors = []
         for i, r in enumerate(records, start=1):
             r = {SERVER_ALIASES.get(k.strip().lower().replace(" ", "_"), k.strip().lower().replace(" ", "_")): (v.strip() if isinstance(v, str) else v) for k, v in r.items() if k}
@@ -662,6 +688,14 @@ def create_app() -> FastAPI:
                     raise ValueError
             except ValueError:
                 errors.append(f"record {i}: invalid or missing ip")
+                continue
+            bad = [ip for ip in ips if any(ipaddress.ip_address(ip) in ipaddress.ip_network(x["cidr"]) for x in ignored)]
+            ignored_ips += [f"{r.get('name')}: {ip}" for ip in bad]
+            known = {e["ip"] for e in st.endpoints}
+            left = [ip for ip in ips if ip not in bad and (ip in skip or (skip_existing and ip in known))]
+            skipped += len(left)
+            ips = [ip for ip in ips if ip not in bad and ip not in left]
+            if not ips:
                 continue
             app_id = None
             if r.get("application"):
@@ -678,7 +712,7 @@ def create_app() -> FastAPI:
                     e = st.endpoints[-1]
                     created += 1
                 else:
-                    updated += 1
+                    touched.add(ip)
                 if r.get("name"):
                     e["hostname"] = r["name"]
                 for k in ("server_type", "environment", "zone"):
@@ -686,7 +720,8 @@ def create_app() -> FastAPI:
                         e[k] = r[k]
                 if app_id:
                     e["application_id"] = app_id
-        return {"received": len(records), "created": created, "updated": updated, "failed": len(errors), "errors": errors}
+        return {"received": len(records), "created": created, "touched": len(touched), "skipped": skipped, "failed": len(errors), "errors": errors,
+                "ignored_ips": len(ignored_ips), "ignored_examples": ignored_ips}
 
     @app.get(V + "/servers/export")
     def servers_export(format: str = "csv"):
@@ -1106,7 +1141,10 @@ def _add_label_routes(app: FastAPI, st: Store, V: str) -> None:
         return {"matched": n, "updated": n, "missing": []}
 
     @app.post(V + "/labels/import")
-    async def labels_import(request: Request, create_missing: bool = False):
+    async def labels_import(request: Request, create_missing: bool = False, dry_run: bool = False):
+        return await _previewable(st, dry_run, lambda: _labels_import(request, create_missing))
+
+    async def _labels_import(request: Request, create_missing: bool):
         form = await request.form()
         data = await form["file"].read()
         rows, errors = core.cmdb_rows(list(parse_csv(data)))
@@ -1119,11 +1157,39 @@ def _add_label_routes(app: FastAPI, st: Store, V: str) -> None:
                     matched += 1
                     hit = True
             if not hit and create_missing and row["ips"]:
+                st._add_ep(row["ips"][0], row["hostname"], None, None)
                 created += 1
             elif not hit:
                 unmatched.append(row["hostname"])
-        return {"rows": len(rows), "created": created, "matched": matched, "updated": matched,
+        return {"rows": len(rows), "created": created, "matched": matched, "touched": matched, "skipped": 0,
+                "ignored_ips": 0, "ignored_examples": [],
                 "unmatched": len(unmatched), "unmatched_examples": unmatched, "errors": errors, "keys": {}}
+
+
+async def _previewable(st: Store, dry_run: bool, run) -> dict:
+    """Run an import on the store and add what it changed; a dry run puts the store back."""
+    import copy
+
+    def view():
+        return {e["ip"]: {"name": e["hostname"], **{k: e.get(k) for k in ("server_type", "environment", "zone")},
+                          "application": st.ep_out(e)["application"], **(e.get("tags") or {})} for e in st.endpoints}
+
+    endpoints, apps, before = copy.deepcopy(st.endpoints), copy.deepcopy(st.apps), view()
+    result = await run()
+    changes = []
+    for ip, new in view().items():
+        old = before.get(ip, {})
+        fields = [{"field": k, "old": old.get(k), "new": v} for k, v in new.items() if v is not None and v != old.get(k)]
+        if fields:
+            changes.append({"ip": ip, "name": new["name"], "action": "update" if ip in before else "create", "fields": fields})
+    changes.sort(key=lambda c: c["action"], reverse=True)
+    result["updated"] = sum(c["action"] == "update" for c in changes)
+    result["unchanged"] = result.pop("touched") - result["updated"]
+    if dry_run:
+        known = {a["name"] for a in apps}
+        result.update(dry_run=True, changes=changes, new_applications=[a["name"] for a in st.apps if a["name"] not in known])
+        st.endpoints[:], st.apps[:] = endpoints, apps
+    return result
 
 
 def _add_core_routes(app: FastAPI, st: Store, V: str) -> None:

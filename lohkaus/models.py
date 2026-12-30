@@ -194,6 +194,18 @@ class CidrMapping(Base):
     application: Mapped[Application | None] = relationship()
 
 
+class IgnoredRange(Base):
+    """An address range the server list and CMDB imports ignore, on top of ``services.imports.BUILTIN_IGNORED``."""
+
+    __tablename__ = "ignored_ranges"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    cidr: Mapped[str] = mapped_column(String(64), unique=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class ImportBatch(Base):
     """Audit record of one import call."""
 

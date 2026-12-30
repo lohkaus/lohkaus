@@ -1,6 +1,7 @@
 // Inventory: applications CRUD, endpoints (assign to app, bulk by CIDR), CIDR mappings.
 import { api, getApplications, invalidate } from '../api.js';
 import { html, setHTML, fmtNum, fmtDate, loading, emptyState, toast, toastError, openModal, confirmDialog, formData, debounce, tagList, parseTags } from '../util.js';
+import { ignoredNote, previewImport } from './importpreview.js';
 
 const TABS = [['applications', 'Applications'], ['endpoints', 'Endpoints'], ['mappings', 'CIDR mappings'], ['labels', 'Labels'], ['core', 'Core services']];
 const CRITICALITY = ['', 'low', 'medium', 'high', 'critical'];
@@ -410,7 +411,8 @@ async function renderLabels(body) {
         <p class="small muted">Rows match servers already in Lohkaus by IP address, else by host name; every other column becomes a label. Rows that match no server are skipped as “unmatched” unless you create the missing servers.</p>
         <form id="lbl-import"><input type="file" name="file" accept=".csv,.json,.ndjson,.jsonl,text/csv,application/json" required>
           <label class="check" style="margin-top:10px"><input type="checkbox" name="create_missing"> Create missing servers (needs an IP address)</label>
-          <div class="form-actions"><button class="btn" type="submit">Import</button></div></form>
+          <label class="check" style="margin-top:6px"><input type="checkbox" name="skip_existing"> Skip servers that are already in Lohkaus</label>
+          <div class="form-actions"><button class="btn" type="submit">Preview changes</button></div></form>
         <div id="lbl-import-result" class="small"></div>
       </div>
     </div>
@@ -451,14 +453,15 @@ async function renderLabels(body) {
     if (!file) { toast('Choose a file', 'error'); return; }
     try {
       const create = e.target.elements.create_missing.checked;
-      const r = await api.upload('/labels/import', file, { create_missing: create });
-      toast(`CMDB imported: ${fmtNum(r.created)} servers created, ${fmtNum(r.matched)} matched, ${fmtNum(r.unmatched)} unmatched`, r.created || r.matched ? 'success' : 'info');
-      invalidate('apps');
-      renderLabels(body).then(() => {
-        const box = body.querySelector('#lbl-import-result');
-        if (box) setHTML(box, html`<p>${fmtNum(r.rows)} rows · ${fmtNum(r.created)} created · ${fmtNum(r.matched)} matched · ${fmtNum(r.updated)} updated · ${fmtNum(r.unmatched)} unmatched</p>
-          ${r.unmatched ? html`<p>Unmatched rows were skipped: no server in Lohkaus has their IP address or host name. ${create ? 'They could not be created because they have no valid IP address.' : 'To add them, choose the file again and tick “Create missing servers”.'}</p>
-            <p class="muted">${r.unmatched_examples.slice(0, 5).join(', ')}${r.unmatched > 5 ? ' …' : ''}</p>` : ''}${r.errors && r.errors.length ? html`<ul>${r.errors.slice(0, 5).map((x) => html`<li>${x}</li>`)}</ul>` : ''}`);
+      await previewImport({
+        path: '/labels/import', file, query: { create_missing: create, skip_existing: e.target.elements.skip_existing.checked },
+        onDone: async (r) => {
+          toast(`CMDB imported: ${fmtNum(r.created)} servers created, ${fmtNum(r.updated)} updated, ${fmtNum(r.unmatched)} rows unmatched`, r.created || r.updated ? 'success' : 'info');
+          invalidate('apps');
+          await renderLabels(body);
+          const box = body.querySelector('#lbl-import-result');
+          if (box) setHTML(box, html`<p>${fmtNum(r.rows)} rows · ${fmtNum(r.created)} created · ${fmtNum(r.updated)} updated · ${fmtNum(r.unchanged)} unchanged · ${fmtNum(r.skipped)} skipped · ${fmtNum(r.unmatched)} unmatched</p>${ignoredNote(r)}`);
+        },
       });
     } catch (err) { toastError(err); }
   };
