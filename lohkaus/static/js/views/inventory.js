@@ -49,9 +49,9 @@ async function renderApps(body) {
     <div class="card-head" style="padding:12px 16px"><h2>${fmtNum(apps.length)} applications</h2><span class="spacer"></span>
       <input type="search" id="app-q" placeholder="Filter…" style="width:180px"><button class="btn primary" id="app-new">+ New application</button></div>
     ${apps.length ? html`<div class="table-wrap"><table class="tbl" id="apps-table"><thead><tr><th>Name</th><th>Zone</th><th>Environment</th><th>Owner</th><th>Criticality</th><th class="num">Endpoints</th><th>Tags</th><th></th></tr></thead>
-      <tbody>${apps.map((a) => html`<tr data-q="${[a.name, a.zone, a.environment, a.owner].join(' ').toLowerCase()}">
+      <tbody>${apps.map((a) => html`<tr data-q="${[a.name, a.zone, a.environment, a.owner, a.dedicated_zone ? 'dedicated' : ''].join(' ').toLowerCase()}">
         <td><b>${a.name}</b>${a.description ? html`<div class="small muted">${a.description}</div>` : ''}</td>
-        <td>${a.zone ? html`<span class="badge accent">${a.zone}</span>` : html`<span class="faint">–</span>`}</td>
+        <td>${a.zone ? html`<span class="badge accent">${a.zone}</span>` : html`<span class="faint">–</span>`}${a.dedicated_zone ? html` <span class="badge warn" title="Requires a dedicated zone: recommendations give it a zone with no other application in it">dedicated</span>` : ''}</td>
         <td>${a.environment || ''}</td><td>${a.owner || ''}</td>
         <td>${a.criticality ? html`<span class="badge ${a.criticality === 'critical' || a.criticality === 'high' ? 'warn' : ''}">${a.criticality}</span>` : ''}</td>
         <td class="num"><a href="#/inventory/endpoints" data-app-endpoints="${a.name}">${fmtNum(a.endpoint_count)}</a></td>
@@ -87,6 +87,8 @@ function appForm(app, zones) {
     <label class="field">Criticality<select name="criticality">${CRITICALITY.map((c) => html`<option value="${c}" ${c === (a.criticality || '') ? 'selected' : ''}>${c || '—'}</option>`)}</select></label>
     <label class="field">Tags<input type="text" name="tags" value="${tagList(a.tags).join(', ')}" placeholder="pci, team=shop"></label>
     <label class="field span-2">Description<input type="text" name="description" value="${a.description || ''}"></label>
+    <label class="check span-2"><input type="checkbox" name="dedicated_zone" ${a.dedicated_zone ? 'checked' : ''}> Requires a dedicated zone</label>
+    <p class="span-2 hint">Recommendations put an application with a dedicated zone into a zone with no other application in it.</p>
     <p class="span-2 hint">Only the name is required. Zone and environment are defaults for servers that don't have their own, so leave Environment empty if the application runs in several.</p>
     <datalist id="zone-list">${zones.map((z) => html`<option value="${z}">`)}</datalist>
     <datalist id="env-list"><option value="production"><option value="staging"><option value="test"><option value="development"></datalist></div>`, {

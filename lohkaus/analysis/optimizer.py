@@ -24,6 +24,10 @@ Pipeline
      (dropped with a violation if that would break another hard constraint).
    * ``separate`` -> cannot-link; ``isolate_application`` -> the app's units may
      only share a subnet with units of the same app.
+   * ``dedicated_zone`` (applications marked in the inventory) -> the app is a partition of its own and
+     its subnets form a zone that holds nothing else. The zone keeps the app's current zone name when no
+     other node uses it, else it is named after the app. Policies that name zones (``deny_flow``,
+     boundaries) keep matching the app's current zone.
    * core services (``analysis/core_services.py``: DNS, AD, NTP, monitoring, jump
      hosts...) only share groups with other core services, and their traffic is left
      out of the objective so it does not pull everything together. Their well-known
@@ -79,7 +83,7 @@ SHARED_PARTITION = "*shared*"
 RESERVED_ADDRESSES = 5
 POLICY_KINDS = {
     "zone_isolation", "separate", "together", "max_hosts", "deny_flow", "isolate_application", "environment_isolation",
-    "server_type_access", "boundary",
+    "server_type_access", "boundary", "dedicated_zone",
 }
 MAX_BOUNDARY_DENY_RULES = 1000
 
@@ -142,6 +146,7 @@ class Unit:
     core: str | None = None  # core service role (shared-services subnet, broad-but-explicit rules)
     labels: dict[str, str] = field(default_factory=dict)  # labels every endpoint of the unit shares
     bnd: dict[int, tuple] = field(default_factory=dict)  # boundary index -> placement signature
+    dedicated: str | None = None  # name of the zone reserved for the unit's application
 
     @property
     def zone(self) -> str:
@@ -385,6 +390,7 @@ class Problem:
         self.separate: list[tuple[int, list[str]]] = []
         self.together: list[tuple[int, list[str]]] = []
         self.isolate: dict[str, str] = {}  # app -> policy name
+        self.dedicated: dict[str, str] = {}  # app -> policy name
         self.deny: list[tuple[str, str, str]] = []  # (policy name, src_zone, dst_zone)
         self.boundaries: list[bnd_model.Boundary] = []
         cap = int(self.options.max_hosts_per_subnet)
@@ -426,6 +432,8 @@ class Problem:
                 app = params.get("application")
                 if app:
                     self.isolate[str(app)] = name
+            elif kind == "dedicated_zone":
+                self.dedicated.update((str(a), name) for a in params.get("applications") or [])
             elif kind == "environment_isolation":
                 envs = params.get("environments") or []
                 if not envs:
@@ -484,8 +492,36 @@ class Problem:
             return f"{env_key}|{part}"
         return part
 
+    def _dedicated_zone_names(self) -> dict[str, str]:
+        """Application -> name of its dedicated zone (never the zone of any other node)."""
+        zones: dict[str, set[str]] = defaultdict(set)  # application -> zones today
+        users: dict[str, set[str]] = defaultdict(set)  # zone -> applications / nodes in it today
+        for nid, n in self.nodes.items():
+            if n.get("type") == "external":
+                continue
+            app = str(n.get("application") or "")
+            for z in {str(n.get("zone") or DEFAULT_ZONE), *map(str, n.get("zones") or [])}:
+                users[z].add(app or nid)
+                if app:
+                    zones[app].add(z)
+        out: dict[str, str] = {}
+        for app in sorted(self.dedicated):
+            own = zones.get(app, set())
+            if len(own) == 1 and own != {DEFAULT_ZONE} and users[next(iter(own))] == {app}:
+                out[app] = next(iter(own))
+        taken = set(users) | {EXTERNAL_ZONE, DEFAULT_ZONE}
+        for app in sorted(set(self.dedicated) - set(out)):
+            name, i = app, 1
+            while name in taken:
+                name = f"{app}-dedicated" + (f"-{i}" if i > 1 else "")
+                i += 1
+            taken.add(name)
+            out[app] = name
+        return out
+
     # -- units
     def _build_units(self) -> None:
+        dedicated = self._dedicated_zone_names()
         self.units: dict[str, Unit] = {}
         self.external: dict[str, dict] = {}
         base: dict[str, Unit] = {}
@@ -518,6 +554,9 @@ class Problem:
             )
             if identity in self.isolate:
                 u.iso = frozenset([identity])
+            if app and identity in dedicated:
+                u.dedicated = dedicated[identity]
+                u.partition = f"dedicated zone {u.dedicated}|{u.partition}"
             u.core = self.core_roles.get(nid)
             u.labels = dict(n.get("labels") or {})
             mixed_envs = [str(e) for e in n.get("environments") or []]
@@ -538,6 +577,9 @@ class Problem:
                 if a not in known:
                     self.notes.append(f"policy {self.policy_names[pidx]!r}: application {a!r} not in graph")
         for app, pname in self.isolate.items():
+            if app not in known:
+                self.notes.append(f"policy {pname!r}: application {app!r} not in graph")
+        for app, pname in sorted(self.dedicated.items()):
             if app not in known:
                 self.notes.append(f"policy {pname!r}: application {app!r} not in graph")
 
@@ -575,7 +617,7 @@ class Problem:
             reason = None
             parts = {u.partition for u in units}
             if len(parts) > 1:
-                reason = f"applications span isolated zones/environments {sorted(parts)}"
+                reason = f"applications span isolated or dedicated zones/environments {sorted(parts)}"
             elif sum(u.size for u in units) > self.capacity:
                 reason = f"combined size {sum(u.size for u in units)} exceeds max {self.capacity} hosts per subnet"
             elif any(u.iso for u in units):
@@ -661,6 +703,7 @@ class Problem:
                     envs=Counter({e: c * frac for e, c in u.envs.items()}),
                     core=u.core,
                     labels=dict(u.labels),
+                    dedicated=u.dedicated,
                 )
                 ip_pos += n_ips
                 self.units[piece.uid] = piece
@@ -1060,6 +1103,9 @@ class Problem:
                 if app in apps and len(apps) > 1:
                     out.append({"policy": pname, "kind": "isolate_application", "subnet": sn,
                                 "detail": f"{app} shares current subnet {sn} with other applications"})
+        out.extend(dedicated_zone_violations(self.dedicated, (
+            (n.get("application"), str(n.get("label") or nid), n.get("subnet"), str(n.get("zone") or DEFAULT_ZONE))
+            for nid, n in self.nodes.items() if nid in subnet_of)))
         return out
 
     # ----------------------------------------------------------------------- naming
@@ -1067,6 +1113,8 @@ class Problem:
     def group_zone(self, lay: Layout, g: int) -> str:
         zones: Counter = Counter()
         for uid in lay.members[g]:
+            if self.units[uid].dedicated:  # nothing else shares its partition
+                return self.units[uid].dedicated
             zones.update(self.units[uid].zones)
         return sorted(zones.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
 
@@ -1113,7 +1161,9 @@ class Problem:
                 dom = sorted(idents.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
             env = self.group_env(lay, g)
             prefix = f"{_slug(env, 12)}-" if self.env_isolated(env) else ""
-            names[g] = unique(f"{prefix}{_slug(zone, 20)}-{_slug(dom, 36)}")
+            dedicated = any(self.units[u].dedicated for u in lay.members[g])
+            stem = _slug(zone) if dedicated and dom == zone else f"{_slug(zone, 20)}-{_slug(dom, 36)}"
+            names[g] = unique(prefix + stem)
         return names
 
     def group_core_roles(self, lay: Layout, g: int) -> list[str]:
@@ -1181,7 +1231,12 @@ class Problem:
                 "units": [u.label for u in units],
                 "rationale": rationales.get(g) or default_rat,
             }
-            if len(zones) > 1:
+            dedicated = units[0].dedicated
+            if dedicated:
+                sn["dedicated_zone"] = True
+                if zones != [dedicated] and g not in rationales:
+                    sn["rationale"] += f" Dedicated zone for {', '.join(apps)} (zone today: {', '.join(zones)})."
+            elif len(zones) > 1:
                 sn["zones"] = zones
             if len(envs) > 1:
                 sn["environments"] = envs
@@ -1353,6 +1408,33 @@ class Problem:
 
 
 # --------------------------------------------------------------------------- helpers
+
+
+def dedicated_zone_violations(
+    dedicated: dict[str, str], rows: Iterable[tuple[Any, str, str | None, str]]
+) -> list[dict[str, Any]]:
+    """Applications of ``dedicated`` (app -> policy name) that share a zone or a subnet.
+
+    ``rows``: (application or None, label, subnet or None, zone) of everything placed in the layout."""
+    if not dedicated:
+        return []
+    users: dict[tuple[str, str], set[str]] = defaultdict(set)  # ("zone" | "subnet", name) -> applications / labels
+    for app, label, subnet, zone in rows:
+        who = str(app or label)
+        users[("zone", zone)].add(who)
+        if subnet:
+            users[("subnet", str(subnet))].add(who)
+    out = []
+    for (what, name), who in sorted(users.items()):
+        for app in sorted(who & set(dedicated)):
+            others = sorted(who - {app})
+            if others:
+                more = f" and {len(others) - 4} more" if len(others) > 4 else ""
+                out.append({"policy": dedicated[app], "kind": "dedicated_zone",
+                            "subnet": name if what == "subnet" else None,
+                            "detail": f"{app} requires a dedicated zone but shares {what} {name} with "
+                                      f"{', '.join(others[:4])}{more}"})
+    return out
 
 
 def _proto(p: Any) -> str:

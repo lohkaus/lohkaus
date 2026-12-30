@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from sqlalchemy import JSON, DateTime, Integer, String, create_engine, event, inspect, text
+from sqlalchemy import JSON, Boolean, DateTime, Integer, String, create_engine, event, inspect, text
 from sqlalchemy.engine import Connection, Dialect, Engine
 from sqlalchemy.types import TypeEngine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -48,6 +48,7 @@ def init_engine(url: str | None = None) -> Engine:
 # Columns added after the first release: (table, column, SQLAlchemy type). ``create_all`` never alters
 # existing tables, so ``migrate`` adds whatever is missing (idempotent; SQLite, PostgreSQL and SQL Server).
 ADDED_COLUMNS: list[tuple[str, str, TypeEngine]] = [
+    ("applications", "dedicated_zone", Boolean()),
     ("cidr_mappings", "environment", String(64)),
     ("cidr_mappings", "server_type", String(64)),
     ("recommendations", "approved_by", String(200)),

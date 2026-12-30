@@ -5,7 +5,8 @@ Both sides are evaluated the same way on the endpoint-level flow graph (see ``an
 
 * **requirements** - every enabled segmentation policy is checked on its own, so each one gets a met /
   not met status with its own findings. Subnet findings come from ``plans._violations`` (mixed zones or
-  environments, apps kept apart or together, isolated apps, subnet size, both sides of a boundary in one
+  environments, apps kept apart or together, isolated apps, apps without the dedicated zone they
+  require, subnet size, both sides of a boundary in one
   subnet). Today, observed *allowed* traffic that a deny rule or a deny-first boundary forbids also counts;
   in the target, that traffic is denied by the generated rulebase, so it is reported as traffic the target
   would block instead.
@@ -41,6 +42,7 @@ KIND_LABELS = {
     "separate": "Keep applications apart",
     "together": "Keep applications together",
     "isolate_application": "Isolate application",
+    "dedicated_zone": "Dedicated zone",
     "max_hosts": "Subnet size limit",
     "deny_flow": "Deny traffic between zones",
     "server_type_access": "Server type access",

@@ -294,3 +294,62 @@ def test_baseline_reports_current_segmentation_violations():
     assert base["violations"][0]["subnet"] == "10.0.0.0/24"
     clean = Problem(graph, [], {"base_cidr": "10.0.0.0/16"}).baseline()
     assert clean["violation_count"] == 0
+
+
+# --------------------------------------------------------------------------- dedicated zones
+def dedicated(*apps):
+    return {"name": "Dedicated zones", "kind": "dedicated_zone", "params": {"applications": list(apps)}}
+
+
+def test_dedicated_zone_holds_only_the_application():
+    res = recommend(two_clusters("app", "app"), [dedicated("a1", "a2")])
+    zones = {z: sorted(a for s in res["subnets"] if s["zone"] == z for a in s["applications"])
+             for z in {s["zone"] for s in res["subnets"]}}
+    assert zones["a1"] == ["a1"] and zones["a2"] == ["a2"]
+    assert len(zones["app"]) == 6
+    assert res["assignments"]["a1"] == "a1"  # not "a1-a1"
+    assert {s["zone"] for s in res["subnets"] if s.get("dedicated_zone")} == {"a1", "a2"}
+    assert {z["zone"] for z in res["zones"]} == {"a1", "a2", "app"}
+    # the traffic that now crosses the zone border has rules
+    assert any("a0->a1" in r["applications"] for r in res["firewall_rules"])
+
+
+def test_dedicated_zone_name():
+    g = two_clusters("app", "app")
+    g["nodes"][0]["zone"] = "vault"  # a0 is alone in its zone today: the name stays
+    g["nodes"][1]["zone"] = "a2"  # a zone named like another application
+    zone = {a: s["zone"] for s in recommend(g, [dedicated("a0", "a2")])["subnets"] for a in s["applications"]}
+    assert zone["a0"] == "vault"
+    assert zone["a2"] == "a2-dedicated" and zone["a1"] != zone["a2"]
+
+
+def test_dedicated_zone_keeps_zone_policies_of_current_zone():
+    g = two_clusters("dmz", "pci")
+    pols = [{"name": "no dmz to pci", "kind": "deny_flow", "params": {"src_zone": "dmz", "dst_zone": "pci"}}]
+    res = recommend(g, [*pols, dedicated("b0")])
+    assert any(v["kind"] == "deny_flow" and "b0" in v["detail"] for v in res["violations"])
+    assert not any("a0->b0" in r["applications"] for r in res["firewall_rules"] if r["action"] == "allow")
+
+
+def test_dedicated_zone_with_environments_split_and_together():
+    nodes = [{"id": f"ip:10.0.0.{i}", "label": f"h{i}", "type": "endpoint", "application": a, "zone": "app",
+              "environment": env, "endpoint_count": 1, "ip": f"10.0.0.{i}", "ips": [f"10.0.0.{i}"]}
+             for i, (a, env) in enumerate([("x", "prod"), ("x", "test"), ("y", "prod"), ("y", "test")], start=1)]
+    env_iso = {"name": "env", "kind": "environment_isolation", "params": {}}
+    res = recommend({"nodes": nodes, "edges": []}, [env_iso, dedicated("x")])
+    x = [s for s in res["subnets"] if s["zone"] == "x"]
+    assert len(x) == 2 and all(s["applications"] == ["x"] for s in x)
+
+    big = {"nodes": [app("x", "app", n=25), app("y", "app")], "edges": [edge("x", "y", 5)]}
+    res = recommend(big, [dedicated("x")], {"max_hosts_per_subnet": 10})
+    assert {s["zone"] for s in res["subnets"] if "x" in s["applications"]} == {"x"}
+
+    res = recommend(two_clusters(), [dedicated("a0"), {"name": "t", "kind": "together", "params": {"applications": ["a0", "a1"]}}])
+    assert any(v["kind"] == "together" for v in res["violations"])
+
+
+def test_dedicated_zone_baseline_violations():
+    g = {"nodes": [app("x", "app", subnet="10.1.0.0/24"), app("y", "app", subnet="10.1.0.0/24"),
+                   app("z", "data", subnet="10.2.0.0/24")], "edges": [edge("x", "y", 5)]}
+    v = [v for v in recommend(g, [dedicated("x", "z")])["metrics"]["baseline"]["violations"] if v["kind"] == "dedicated_zone"]
+    assert [(x["subnet"], "zone app" in x["detail"]) for x in v] == [("10.1.0.0/24", False), (None, True)]

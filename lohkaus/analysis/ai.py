@@ -56,7 +56,8 @@ a graph-partitioning optimizer for an existing environment whose observed applic
 
 Goals, in priority order:
 1. Never break the hard constraints: zone partitions (units in different partitions can never share a \
-subnet), isolate_application, separate, together, core services (units marked core_service only share \
+subnet), isolate_application, dedicated_zone (the application is alone \
+in its zone), separate, together, core services (units marked core_service only share \
 subnets with other core services), boundaries (units on the two sides of a deny boundary never share a \
 subnet) and the per-subnet host capacity. The caller rejects \
 any move that breaks one, so do not propose such moves.
@@ -174,7 +175,7 @@ def build_summary(problem: Problem, layout: Layout, names: dict[int, str]) -> di
         units.append(
             {
                 "unit": uid,
-                "zone": u.zone,
+                "zone": u.dedicated or u.zone,
                 **({"environment": sorted(u.envs, key=lambda e: -u.envs[e])[0]} if u.envs else {}),
                 "partition": u.partition,
                 "endpoints": u.size,
@@ -219,6 +220,7 @@ def build_summary(problem: Problem, layout: Layout, names: dict[int, str]) -> di
         "separate": [apps for _, apps in problem.separate],
         "together": [apps for _, apps in problem.together],
         "isolate_application": sorted(problem.isolate),
+        "dedicated_zone": sorted(problem.dedicated),
         "deny_flow": [{"src_zone": s, "dst_zone": d} for _, s, d in problem.deny],
         "boundaries": [{"name": b.name, "rule": b.describe()} for b in problem.boundaries],
         "core_services": "core service units (DNS, AD, NTP, monitoring, jump hosts...) get shared-services subnets; "

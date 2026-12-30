@@ -35,6 +35,7 @@ def source_out(src: Source, flow_count: int = 0) -> dict[str, Any]:
 def application_out(app: Application, endpoint_count: int = 0) -> dict[str, Any]:
     return {"id": app.id, "name": app.name, "description": app.description, "owner": app.owner,
             "environment": app.environment, "criticality": app.criticality, "zone": app.zone,
+            "dedicated_zone": bool(app.dedicated_zone),
             "tags": app.tags or {}, "endpoint_count": endpoint_count}
 
 

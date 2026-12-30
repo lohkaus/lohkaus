@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from ..analysis import risk
 from ..analysis.plans import PlanError
+from ..analysis.service import dedicated_zone_policies
 from ..analysis.summary import summarize
 from ..config import get_settings
 from ..models import Endpoint, Recommendation, RulesetAnalysis, SegmentationPolicy, SubnetPlan
@@ -118,7 +119,7 @@ def get_summary(
     graph = build_graph(db, level="endpoint", action="allow", include_external=True, facets=False)
     policies = [{"name": p.name, "kind": p.kind, "params": p.params or {}, "enabled": p.enabled,
                  "description": p.description}
-                for p in db.scalars(select(SegmentationPolicy).order_by(SegmentationPolicy.id))]
+                for p in db.scalars(select(SegmentationPolicy).order_by(SegmentationPolicy.id))] + dedicated_zone_policies(db)
     plan = rec = None
     if chosen and chosen["type"] == "plan":
         p = db.get(SubnetPlan, chosen["id"])

@@ -53,10 +53,23 @@ export async function render(el) {
   root = el;
   setHTML(el, html`<div class="page-head"><h1>Segmentation requirements</h1><span class="sub">Constraints the recommended subnet design must satisfy</span>
     <span class="spacer"></span><button class="btn primary" id="pol-new">+ New requirement</button></div>
-    <div class="card flush" id="pol-list">${loading()}</div>`);
+    <div class="card flush" id="pol-list">${loading()}</div>
+    <div id="pol-dedicated"></div>`);
   el.querySelector('#pol-new').onclick = () => policyForm(null);
-  await load();
+  await Promise.all([load(), loadDedicated()]);
   return () => { root = null; };
+}
+
+/** Applications marked in the inventory; they count as a requirement too. */
+async function loadDedicated() {
+  let apps;
+  try { invalidate('apps'); apps = (await getApplications()).filter((a) => a.dedicated_zone); } catch (e) { toastError(e); return; }
+  const box = root && root.querySelector('#pol-dedicated');
+  if (!box) return;
+  setHTML(box, html`<div class="card" style="margin-top:16px"><h2>Dedicated zones</h2>
+    ${apps.length ? html`<p class="muted small">Each of these applications gets a zone with no other application in it.</p>
+      <div class="chips">${apps.map((a) => html`<span class="badge accent">${a.name}</span>`)}</div>` : html`<p class="muted small">No application requires a dedicated zone.</p>`}
+    <p class="small"><a href="#/inventory/applications">Change this per application in Inventory →</a></p></div>`);
 }
 
 async function load() {

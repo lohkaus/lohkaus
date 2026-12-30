@@ -268,3 +268,38 @@ def test_summary_api(client, session):
     assert client.get("/api/v1/summary", params={"target": "none"}).json()["target"] is None
     assert client.get("/api/v1/summary", params={"target": "plan", "target_id": 999}).status_code == 404
     assert client.get("/api/v1/summary", params={"target": "plan"}).status_code == 422
+
+
+def test_dedicated_zone_mark_reaches_recommendation_plan_and_summary(client, session):
+    from lohkaus.models import Application
+    from lohkaus.sample import load_sample
+
+    load_sample(session)
+    names = {a["name"]: a for a in client.get("/api/v1/applications").json()}
+    assert not any(a["dedicated_zone"] for a in names.values())
+    shared = [a for a in names.values() if a["endpoint_count"] and a["zone"]
+              and sum(1 for b in names.values() if b["zone"] == a["zone"]) > 1]
+    a = shared[0]
+    session.query(Application).filter_by(name=a["name"]).update({"dedicated_zone": None})  # row from before the column
+    session.commit()
+
+    def summary_row():
+        return next((r for r in client.get("/api/v1/summary").json()["requirements"] if r["kind"] == "dedicated_zone"), None)
+
+    before = client.post("/api/v1/recommendations", json={"name": "before", "use_ai": False}).json()
+    assert summary_row() is None
+    assert client.patch(f"/api/v1/applications/{a['id']}", json={"dedicated_zone": True}).json()["dedicated_zone"] is True
+    row = summary_row()
+    assert not row["current"]["met"] and not row["target"]["met"]  # that recommendation is older than the mark
+
+    rec = client.post("/api/v1/recommendations", json={"name": "after", "use_ai": False}).json()
+    assert rec["status"] == "completed"
+    own = [s for s in rec["result"]["subnets"] if a["name"] in s["applications"]]
+    zone = own[0]["zone"]
+    assert own and all(s["dedicated_zone"] for s in own)
+    assert [s["applications"] for s in rec["result"]["subnets"] if s["zone"] == zone] == [[a["name"]]] * len(own)
+    assert not any(s["zone"] == zone for s in before["result"]["subnets"])
+    row = summary_row()
+    assert row["target"]["met"] and row["change"] == "fixed"
+    assert client.patch(f"/api/v1/applications/{a['id']}", json={"dedicated_zone": None}).json()["dedicated_zone"] is False
+    assert summary_row() is None
