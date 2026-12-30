@@ -71,7 +71,13 @@ ROLES: dict[str, dict[str, Any]] = {
         "in": [],
         "out": [("tcp", 22), ("tcp", 3389), ("tcp", 5985), ("tcp", 5986)],
     },
-    # no well-known ports: never detected, only marked by hand (antivirus, vCenter, PKI, deployment tools...)
+    # no well-known ports: never detected, only marked by hand. Their ports are either shared with other roles
+    # (SMB on domain controllers, SSH from jump hosts) or too risky to open to every subnet without a decision.
+    "file": {"label": "File server", "in": [], "out": []},
+    "cicd": {"label": "CI/CD agent", "in": [], "out": []},
+    "scanner": {"label": "Security scanner", "in": [], "out": []},
+    "vpn": {"label": "VPN gateway", "in": [], "out": []},
+    # everything else (antivirus, vCenter, PKI...)
     "infra": {"label": "Other infrastructure", "in": [], "out": []},
 }
 ROLE_NAMES = tuple(ROLES)

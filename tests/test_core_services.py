@@ -52,6 +52,21 @@ def test_label_overrides_confirm_and_reject():
     assert core.applied_roles(core.detect(g), "confirmed") == {"app:ntp-box": "ntp"}
 
 
+def test_hand_marked_roles_are_never_detected_and_get_no_broad_rule():
+    g = shop()
+    g["nodes"].append(app("files", "mgmt"))
+    g["edges"] += [edge(f"{grp}{i}", "files", 50, 445) for grp in ("a", "b") for i in range(4)]
+    assert not next(c for c in core.detect(g) if c["label"] == "files")["applied"]
+    for role in ("file", "cicd", "scanner", "vpn"):
+        g["nodes"][-1]["core_service"] = role
+        found = {c["label"]: c for c in core.detect(g)}
+        assert found["files"]["role"] == role and found["files"]["applied"]
+        res = recommend(g, options={"core_services": "auto", "base_cidr": "10.50.0.0/16"})
+        assert res["assignments"]["files"] == res["assignments"]["dns"]
+        smb = [r for r in res["firewall_rules"] if r["port"] == 445 and r["action"] == "allow"]
+        assert smb and all(r["src_subnet"] != "internal" for r in smb)
+
+
 def test_without_core_handling_dns_pulls_clusters_together():
     res = recommend(shop(), options={"core_services": "off"})
     s = res["assignments"]
