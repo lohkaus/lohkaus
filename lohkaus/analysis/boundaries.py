@@ -232,7 +232,7 @@ def server_type_access(params: dict[str, Any] | None) -> dict[str, list[str]]:
 
 def from_server_types(params: dict[str, Any] | None, name: str) -> Boundary:
     """``from`` may open connections to ``to``, never the other way: a one-way boundary ``to`` -> ``from``. Only the
-    MSDTC callback of a SQL server to its own client gets through."""
+    MSDTC connections of a SQL server to an application server get through."""
     p = server_type_access(params)
     return Boundary(name=name, src={"type": p["to"]}, dst={"type": p["from"]}, bidirectional=False, callbacks=True)
 

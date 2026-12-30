@@ -456,7 +456,7 @@ def evaluate(
                     denied = True
                 blocked.update((_proto(sv.get("protocol")), _port(sv.get("port"))) for sv in hits)
             if ports and (exempt or not (denied or core_services.MSDTC in blocked)):
-                msdtc_flows.append({"src_subnet": sa, "dst_subnet": sb, "callback": exempt, "applications": [f"{la}->{lb}"],
+                msdtc_flows.append({"src_subnet": sa, "dst_subnet": sb, "callback": exempt, "msdtc": True, "applications": [f"{la}->{lb}"],
                                     "services": core_services.msdtc_services(ports)})
                 blocked.update((_proto(sv.get("protocol")), _port(sv.get("port"))) for sv in e["services"] if sv not in other)
             if allowed and not denied:

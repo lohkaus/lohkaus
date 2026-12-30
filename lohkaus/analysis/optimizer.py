@@ -1406,7 +1406,7 @@ class Problem:
                 if ca and self.broad_core_rules(a, "out"):
                     broad_out = core_svc.out_services(ca)
             for kind in ("callback", "msdtc"):
-                flows.append({"src_subnet": sa, "dst_subnet": sb, "callback": kind == "callback",
+                flows.append({"src_subnet": sa, "dst_subnet": sb, "callback": kind == "callback", "msdtc": True,
                               "services": core_svc.msdtc_services(rec[kind]),
                               "applications": sorted(f"{s}->{t}" for s, t in rec["pairs"])})
             blocked = rec.get("blocked") or set()

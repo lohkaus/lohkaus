@@ -3,7 +3,8 @@
 * **Risky crossings**: observed allowed traffic on ports ransomware and attackers use to move laterally
   (SMB, RDP, WinRM, SSH, Telnet, RPC, NetBIOS, VNC, FTP) that crosses an environment, zone or subnet
   border, or comes from outside. Each gets a score from the port's weight, the border it crosses, its
-  volume and the destination's known vulnerabilities.
+  volume and the destination's known vulnerabilities. MSDTC (tcp/135 from a SQL server to an application server,
+  ``core_services.msdtc_callbacks``) is how distributed transactions work and is left out.
 * **Host scores** (0-100): vulnerabilities (highest CVSS, critical / high count, from an imported Tenable /
   Qualys scan), lateral exposure (distinct hosts reaching it on risky ports across a border) and internet
   exposure (risky ports reached from outside).
@@ -23,6 +24,8 @@ import ipaddress
 import math
 from collections import defaultdict
 from typing import Any, Iterable
+
+from . import core_services
 
 # (protocol, port) -> (name, weight 1-10)
 RISKY_PORTS: dict[tuple[str, int], tuple[str, int]] = {
@@ -88,8 +91,11 @@ def _node_ips(n: dict) -> list[str]:
     return [str(x) for x in (n.get("ips") or ([n["ip"]] if n.get("ip") else []))]
 
 
-def risky_crossings(graph: dict[str, Any], vulns: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    """Observed allowed traffic on risky ports that crosses a border, highest score first."""
+def risky_crossings(graph: dict[str, Any], vulns: dict[str, dict[str, Any]] | None = None,
+                    msdtc: bool = False) -> list[dict[str, Any]]:
+    """Observed allowed traffic on risky ports that crosses a border, highest score first. ``msdtc``: only the MSDTC
+    connections that are otherwise left out."""
+    expected = core_services.msdtc_callbacks(graph)
     vulns = vulns or {}
     nodes = {str(n["id"]): n for n in graph.get("nodes", [])}
     rows = []
@@ -115,7 +121,7 @@ def risky_crossings(graph: dict[str, Any], vulns: dict[str, dict[str, Any]] | No
             continue
         for sv in e.get("services") or []:
             r = risky(sv.get("protocol"), sv.get("port"))
-            if r is None:
+            if r is None or msdtc != (core_services.is_msdtc(sv) and (str(e["source"]), str(e["target"])) in expected):
                 continue
             name, weight = r
             conns = int(sv.get("connections") or 0)
@@ -340,12 +346,18 @@ def mean_reach(reach: Reach) -> dict[str, float]:
     return {"direct_hosts": round(tot_d / n, 1), "lateral_hosts": round(tot_l / n, 1)}
 
 
+def risky_rules(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Allow rules on a risky port, without the MSDTC rules (see ``risky_crossings``)."""
+    return [r for r in rules if r.get("action") == "allow" and not str(r.get("comment")).startswith("MSDTC")
+            and r.get("port") is not None and risky(r.get("protocol"), r.get("port"))]
+
+
 def recommendation_risk(graph: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     """Risk metrics of a recommendation vs today: risky crossings left open and mean blast radius."""
     crossings = risky_crossings(graph)
     tgt = target_reach(result)
     rules = [r for r in result.get("firewall_rules") or [] if r.get("action") == "allow"]
-    open_risky = [r for r in rules if r.get("port") is not None and risky(r.get("protocol"), r.get("port"))]
+    open_risky = risky_rules(rules)
     return {
         "current_risky_crossings": len(crossings),
         "current_risky_connections": sum(c["connections"] for c in crossings),
