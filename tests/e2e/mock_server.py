@@ -742,6 +742,13 @@ def create_app() -> FastAPI:
                 and (not zone or r["effective_zone"] == zone)]
         return {"total": len(rows), "items": rows[offset: offset + limit]}
 
+    @app.get(V + "/endpoints/names")
+    def endpoint_names():
+        rows = [st.ep_out(e) for e in st.endpoints]
+        return {k: sorted({r[f] for r in rows if r.get(f)} | {a[f2] for a in st.apps if f2 and a.get(f2)})
+                for k, f, f2 in (("environments", "effective_environment", "environment"), ("zones", "effective_zone", "zone"),
+                                 ("subnets", "current_subnet", ""), ("server_types", "server_type", ""))}
+
     @app.patch(V + "/endpoints/{eid}")
     async def ep_patch(eid: int, request: Request):
         e = next((x for x in st.endpoints if x["id"] == eid), None)

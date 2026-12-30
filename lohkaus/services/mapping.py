@@ -21,6 +21,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..models import CidrMapping, Endpoint
+from .names import Names
 
 CHUNK = 500
 
@@ -146,6 +147,7 @@ def apply_mappings(
             for i in range(0, len(ip_list), CHUNK):
                 yield from db.execute(select(*cols).where(Endpoint.ip.in_(ip_list[i : i + CHUNK]))).all()
 
+    names = Names(db)
     changes: list[dict] = []
     for ep_id, ip, app_id, subnet, external, env in rows():
         m = matcher.match(ip) if matcher else MatchResult()
@@ -165,8 +167,9 @@ def apply_mappings(
         elif overwrite and m.matched:
             new_ext = False
         if (new_app, new_subnet, new_ext, new_env) != (app_id, subnet, bool(external), env):
-            changes.append({"id": ep_id, "application_id": new_app, "current_subnet": new_subnet, "external": new_ext,
-                            "environment": new_env})
+            changes.append({"id": ep_id, "application_id": new_app, "external": new_ext,
+                            "subnet_id": names.id("current_subnet", new_subnet),
+                            "environment_id": names.id("environment", new_env)})
     if changes:
         db.execute(update(Endpoint), changes)
     return len(changes)

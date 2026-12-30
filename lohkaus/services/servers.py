@@ -22,6 +22,7 @@ from ..models import Application, Endpoint
 from .formats import _ParseError, parse_records
 from .ingest import normalise_ip
 from .mapping import apply_mappings, load_matcher
+from .names import Names
 
 MAX_ERRORS = 50
 CHUNK = 500
@@ -187,6 +188,7 @@ def import_servers(db: Session, records: Iterable[Any], commit: bool = True) -> 
         for ep in db.scalars(select(Endpoint).where(Endpoint.ip.in_(ip_list[i:i + CHUNK]))):
             existing[ep.ip] = ep
 
+    names = Names(db)
     created = updated = 0
     new_ips: list[str] = []
     for ip, r in rows.items():
@@ -202,7 +204,7 @@ def import_servers(db: Session, records: Iterable[Any], commit: bool = True) -> 
             ep.hostname = r["name"]
         for f in ("server_type", "environment", "zone", "current_subnet"):
             if f in r:
-                setattr(ep, f, r[f])
+                names.set(ep, f, r[f])
         if r.get("application"):
             app = apps[r["application"]]
             ep.application_id = app.id

@@ -388,7 +388,7 @@ class _Importer:
             row = existing.get(ip)
             if row is None:
                 inserts.append({"ip": ip, "hostname": e["hostname"], "application_id": app_id,
-                                "current_subnet": None, "external": False, "tags": {},
+                                "external": False, "tags": {},
                                 "first_seen": e["first"], "last_seen": e["last"]})
             else:
                 updates.append({

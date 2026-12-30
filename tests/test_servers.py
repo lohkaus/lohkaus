@@ -6,13 +6,27 @@ import io
 import json
 
 import pytest
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Column,
+    DateTime,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    create_engine,
+    inspect,
+    select,
+    text,
+)
 
 from lohkaus import db as dbmod
 from lohkaus.analysis.optimizer import Problem, recommend
 from lohkaus.api.policies import validate_policy
 from lohkaus.models import Endpoint
 from lohkaus.services.graph import border_flags
+from lohkaus.services.names import Names
 
 API = "/api/v1"
 
@@ -341,11 +355,60 @@ def test_migration_adds_columns_to_old_db(tmp_path):
     eng.dispose()
     engine = dbmod.init_engine(f"sqlite:///{path}")
     cols = {c["name"] for c in inspect(engine).get_columns("endpoints")}
-    assert {"server_type", "environment", "zone"} <= cols
+    assert {"server_type_id", "environment_id", "zone_id", "subnet_id"} <= cols
     assert dbmod.migrate(engine) == []  # idempotent
     with dbmod.SessionLocal() as s:
         ep = s.query(Endpoint).one()
         assert ep.hostname == "h" and ep.zone is None
-        ep.zone = "dmz"
+        Names(s).set(ep, "zone", "dmz")
         s.commit()
+        assert ep.zone == "dmz"
     engine.dispose()
+
+
+# --------------------------------------------------------------------------- names in their own tables
+
+
+def test_upgrade_moves_names_to_their_tables(app, client):
+    """A database of 0.9.14 (names as text on endpoints) keeps every value; runs on every supported database."""
+    engine = dbmod.get_engine()
+    Endpoint.__table__.drop(engine)
+    rows = [
+        ("10.0.0.1", "Acceptance", "dmz", "10.0.0.0/24", "web"), ("10.0.0.2", "Prod", None, "10.0.0.0/24", "db"),
+        ("10.0.0.3", "prod", " dmz ", None, ""), ("10.0.0.4", None, None, None, None),
+    ]
+    old = MetaData()
+    table = Table("endpoints", old, Column("id", Integer, primary_key=True), Column("ip", String(64), unique=True),
+                  Column("hostname", String(255)), Column("application_id", Integer), Column("external", Boolean),
+                  Column("tags", JSON), Column("first_seen", DateTime(timezone=True)),
+                  Column("last_seen", DateTime(timezone=True)),
+                  *(Column(c, String(64)) for c in ("environment", "zone", "current_subnet", "server_type")))
+    old.create_all(engine)
+    with engine.begin() as c:
+        c.execute(table.insert(), [dict(zip(("ip", "environment", "zone", "current_subnet", "server_type"), r), external=False, tags={})
+                                   for r in rows])
+    assert "endpoints.environment_id" in dbmod.migrate(engine)
+    assert dbmod.migrate(engine) == []
+    got = {ip: (e["environment"], e["zone"], e["current_subnet"], e["server_type"]) for ip, e in eps(client).items()}
+    assert got == {
+        "10.0.0.1": ("Acceptance", "dmz", "10.0.0.0/24", "web"), "10.0.0.2": ("Prod", None, "10.0.0.0/24", "db"),
+        "10.0.0.3": ("prod", "dmz", None, None), "10.0.0.4": (None, None, None, None),
+    }
+    assert set(eps(client, environment="prod")) == {"10.0.0.3"}
+    with engine.connect() as c:  # the previous version still finds its columns after a rollback
+        assert c.execute(select(table.c.environment).where(table.c.ip == "10.0.0.1")).scalar() == "Acceptance"
+
+
+def test_names_cover_every_endpoint(client):
+    """The filter lists used to look at the first 2,000 endpoints only."""
+    lines = [f"10.1.{i // 250}.{i % 250 + 1},Production,web,app,10.1.0.0/16" for i in range(2010)]
+    assert upload(client, "ip,environment,server_type,zone,subnet\n" + "\n".join(lines) + "\n192.168.5.1,Acceptance,db,data,192.168.5.0/24\n").status_code == 200
+    client.post(f"{API}/applications", json={"name": "a", "environment": "Test", "zone": "pci"})
+    assert client.get(f"{API}/endpoints/names").json() == {
+        "environments": ["Acceptance", "Production", "Test"], "zones": ["app", "data", "pci"],
+        "subnets": ["10.1.0.0/16", "192.168.5.0/24"], "server_types": ["db", "web"]}
+    ep = eps(client, environment="Acceptance")["192.168.5.1"]
+    r = client.patch(f"{API}/endpoints/{ep['id']}", json={"environment": " Test ", "server_type": ""}).json()
+    assert (r["environment"], r["server_type"], r["zone"]) == ("Test", None, "data")
+    names = client.get(f"{API}/endpoints/names").json()
+    assert names["environments"] == ["Production", "Test"] and names["server_types"] == ["web"]
