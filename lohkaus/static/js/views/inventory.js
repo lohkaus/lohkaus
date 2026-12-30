@@ -115,7 +115,7 @@ function openEndpoint(query) {
 }
 const BUILTIN_LABELS = ['app', 'env', 'zone', 'type'];
 let epCore = { roles: [], detected: new Map() }; // core service roles and ip -> label of detected ones
-const customLabels = (labels) => Object.entries(labels || {}).filter(([k]) => !BUILTIN_LABELS.includes(k) && k !== 'core_service'); // core_service has its own column
+const customLabels = (labels) => Object.entries(labels || {}).filter(([k]) => !BUILTIN_LABELS.includes(k) && !['core_service', 'domain'].includes(k)); // these have their own columns
 const EP_PAGE = 50;
 
 const SERVER_TYPES = ['web', 'app', 'db', 'lb', 'cache', 'middleware', 'vm', 'k8s-node', 'bastion', 'infra', 'workstation'];
@@ -168,10 +168,11 @@ async function loadEndpoints(body, apps) {
     if (!items.length) { setHTML(box, emptyState('No endpoints', epFilter.q || epFilter.unmapped || epFilter.application || epFilter.environment || epFilter.zone ? 'Nothing matches the filters.' : 'Endpoints appear when flows or a server list are imported.')); return; }
     // value set on the endpoint itself vs inherited from its application
     const eff = (own, effective) => (own ? html`${own}` : effective ? html`<span class="faint" title="inherited from the application">${effective}</span>` : html`<span class="faint">–</span>`);
-    setHTML(box, html`<div class="table-wrap"><table class="tbl" id="ep-tbl"><thead><tr><th>IP</th><th>Hostname</th><th>Type</th><th>Environment</th><th>Zone</th><th>Application</th><th>Core service</th><th>Labels</th><th>Region</th><th>Current subnet</th><th></th></tr></thead>
+    setHTML(box, html`<div class="table-wrap"><table class="tbl" id="ep-tbl"><thead><tr><th>IP</th><th>Hostname</th><th>Domain</th><th>Type</th><th>Environment</th><th>Zone</th><th>Application</th><th>Core service</th><th>Labels</th><th>Region</th><th>Current subnet</th><th></th></tr></thead>
       <tbody>${items.map((ep) => html`<tr>
         <td class="mono nowrap" title="last seen ${fmtDate(ep.last_seen)}">${ep.ip}${ep.external ? html` <span class="badge">external</span>` : ''}</td>
         <td class="nowrap">${ep.hostname || ''}</td>
+        <td class="ep-domain nowrap">${(ep.tags || {}).domain ? ep.domain : ep.domain ? html`<span class="faint" title="from the host name or the application">${ep.domain}</span>` : html`<span class="faint">–</span>`}</td>
         <td>${ep.server_type ? html`<span class="badge">${ep.server_type}</span>` : ''}</td>
         <td class="ep-env">${eff(ep.environment, ep.effective_environment)}</td>
         <td class="ep-zone">${ep.zone || ep.effective_zone ? html`<span class="badge accent">${eff(ep.zone, ep.effective_zone)}</span>` : html`<span class="faint">–</span>`}</td>
@@ -228,12 +229,14 @@ function endpointForm(ep, apps, done) {
     <label class="field">Zone<input type="text" name="zone" list="ep-zone-list" value="${ep.zone || ''}" placeholder="${ep.effective_zone ? `inherited: ${ep.effective_zone}` : 'dmz, app, data…'}"></label>
     <label class="field">Application<select name="application_id">${appOptions(apps, ep.application_id, '— unmapped —')}</select></label>
     <label class="field">Current subnet<input type="text" name="current_subnet" value="${ep.current_subnet || ''}" placeholder="10.0.0.0/24"></label>
-    <p class="span-2 hint">Leave environment / zone empty to inherit them from the application.</p></div>`, {
+    <label class="field">Domain<input type="text" name="domain" maxlength="200" value="${(ep.tags || {}).domain || ''}" placeholder="${!(ep.tags || {}).domain && ep.domain ? `automatic: ${ep.domain}` : 'corp.example.com'}"></label>
+    <p class="span-2 hint">Leave environment / zone empty to inherit them from the application, and domain empty to take it from the host name.</p></div>`, {
     onSubmit: async (form) => {
       const d = formData(form);
       const payload = {
         hostname: d.hostname || null, server_type: d.server_type || null, environment: d.environment || null, zone: d.zone || null,
         application_id: d.application_id ? Number(d.application_id) : null, current_subnet: d.current_subnet || null,
+        domain: d.domain || null,
       };
       await api.patch(`/endpoints/${ep.id}`, payload);
       toast('Endpoint updated', 'success');
@@ -367,7 +370,7 @@ async function renderCore(body) {
         <div class="form-actions"><button class="btn primary" type="submit">Mark</button></div>
       </form>
       <h3 style="margin-top:16px">Well-known ports</h3>
-      <table class="tbl small"><tbody>${roles.map((r) => html`<tr><td>${r.label}</td><td class="mono">${[...r.in.map((x) => 'in ' + x), ...r.out.map((x) => 'out ' + x)].slice(0, 6).join(', ')}${r.in.length + r.out.length > 6 ? ' …' : ''}</td></tr>`)}</tbody></table>
+      <table class="tbl small"><tbody>${roles.map((r) => html`<tr><td>${r.label}</td><td class="mono">${[...r.in.map((x) => 'in ' + x), ...r.out.map((x) => 'out ' + x)].join(', ')}</td></tr>`)}</tbody></table>
     </div>
     <div class="card flush">
       <div class="card-head" style="padding:12px 16px"><h2>${fmtNum(items.filter((i) => i.applied).length)} core services</h2>

@@ -42,6 +42,7 @@ const SERVER_COLUMNS = [
   ['server_type', 'type, role', 'web, db, app, lb, vm, k8s-node…'],
   ['environment', 'env', 'prod, test, dev…'],
   ['zone', 'security_zone, segment', 'Security zone'],
+  ['domain', 'ad_domain, dns_domain, os_domain', 'DNS / Active Directory domain; empty = taken from a full host name'],
   ['application', 'app', 'Created if missing; endpoint is assigned to it'],
   ['owner, description, tags', '', 'Optional; tags as "pci;team=x"'],
 ];

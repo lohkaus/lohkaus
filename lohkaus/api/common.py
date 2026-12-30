@@ -43,7 +43,7 @@ def endpoint_out(ep: Endpoint, app_name: str | None = None, region: str | None =
     if app_name is None and ep.application_id is not None and ep.application is not None:
         app_name = ep.application.name
     app = ep.application if ep.application_id is not None else None
-    return {"id": ep.id, "ip": ep.ip, "hostname": ep.hostname, "application_id": ep.application_id,
+    out = {"id": ep.id, "ip": ep.ip, "hostname": ep.hostname, "application_id": ep.application_id,
             "application": app_name, "current_subnet": ep.current_subnet, "region": region,
             "external": bool(ep.external),
             "server_type": ep.server_type, "environment": ep.environment, "zone": ep.zone,
@@ -53,7 +53,10 @@ def endpoint_out(ep: Endpoint, app_name: str | None = None, region: str | None =
             "labels": labels.effective(
                 {"app": app_name, "environment": ep.environment or (app.environment if app is not None else None),
                  "zone": ep.zone or (app.zone if app is not None else None), "server_type": ep.server_type,
+                 "hostname": ep.hostname, "external": ep.external,
                  "tags": ep.tags}, app.tags if app is not None else None)}
+    out["domain"] = out["labels"].get("domain")
+    return out
 
 
 def mapping_out(m: CidrMapping, region: str | None, ip_count: int) -> dict[str, Any]:

@@ -7,6 +7,9 @@ Labels generalise the fixed inventory fields. Every endpoint has the built-in la
 * ``zone`` - its effective security zone,
 * ``type`` - its server type,
 
+* ``domain`` - its DNS / Active Directory domain: the ``domain`` tag, else the domain part of its host name
+  (``web01.corp.example.com`` -> ``corp.example.com``), else the application's ``domain`` tag,
+
 plus any number of custom labels (``role``, ``tier``, ``location``, ``owner``, ``core_service``...) stored
 in the endpoint's (and application's) ``tags``. Endpoint tags win over application tags. Flag tags
 (``{"pci": true}``) become ``pci=true``. ``description`` is not a label.
@@ -28,6 +31,7 @@ import re
 from collections import Counter, defaultdict
 from typing import Any, Iterable
 
+_FQDN = re.compile(r"^[a-z0-9_-]+\.((?:[a-z0-9_-]+\.)+[a-z][a-z0-9-]*)\.?$")
 BUILTIN = ("app", "env", "zone", "type")
 FIELD_OF = {"app": "application", "env": "environment", "zone": "zone", "type": "server_type"}
 NOT_LABELS = {"description"}
@@ -78,6 +82,18 @@ def label_value(v: Any) -> str | None:
     return s[:MAX_VALUE] if s else None
 
 
+def norm_domain(v: Any) -> str | None:
+    """Domain names compare case-insensitively and without a trailing dot."""
+    s = label_value(v)
+    return (s.lower().strip(".") or None) if s else None
+
+
+def domain_from_name(hostname: Any) -> str | None:
+    """Domain part of a fully qualified host name; None for short names and addresses."""
+    m = _FQDN.match(str(hostname or "").strip().lower())
+    return m.group(1) if m else None
+
+
 def from_tags(tags: Any) -> dict[str, str]:
     out: dict[str, str] = {}
     if not isinstance(tags, dict):
@@ -95,7 +111,14 @@ def from_tags(tags: Any) -> dict[str, str]:
 def effective(ep: dict[str, Any], app_tags: Any = None) -> dict[str, str]:
     """Labels of one endpoint index entry (``services.graph.load_endpoint_index`` shape + ``tags``)."""
     out = from_tags(app_tags)
-    out.update(from_tags(ep.get("tags")))
+    own = from_tags(ep.get("tags"))
+    if not ep.get("external") and (dom := domain_from_name(ep.get("hostname"))):
+        out["domain"] = dom
+    out.update(own)
+    if "domain" in out:
+        out["domain"] = norm_domain(out["domain"]) or ""
+        if not out["domain"]:
+            del out["domain"]
     for key, field in (("app", "app"), ("env", "environment"), ("zone", "zone"), ("type", "server_type")):
         if ep.get(field):
             out[key] = str(ep[field])
@@ -270,6 +293,8 @@ CMDB_ALIASES = {
     "location": "location", "location_name": "location", "site": "location", "datacenter": "location",
     "support_group": "owner", "owned_by": "owner", "managed_by": "owner", "assignment_group": "owner",
     "os": "os", "operating_system": "os", "classification": "role", "u_role": "role", "server_role": "role",
+    "os_domain": "domain", "dns_domain": "domain", "ad_domain": "domain", "windows_domain": "domain",
+    "domain_name": "domain",
     "zone": "zone", "security_zone": "zone", "server_type": "type", "type": "type",
 }
 
@@ -313,6 +338,10 @@ def cmdb_rows(records: Iterable[dict[str, Any]]) -> tuple[list[dict[str, Any]], 
             val = label_value(v)
             if key and val is not None:
                 labels.setdefault(key, val)
+        if "domain" not in labels and not domain_from_name(hostname):  # a short name next to an FQDN column
+            dom = next((d for k in NAME_KEYS if (d := domain_from_name(low.get(k)))), None)
+            if dom:
+                labels["domain"] = dom
         if not ips and not hostname:
             errors.append(f"row {i}: no IP address or host name")
             continue

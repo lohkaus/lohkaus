@@ -28,7 +28,8 @@ from collections import Counter, defaultdict
 from typing import Any, Iterable
 
 from . import boundaries as bnd_model
-from . import firewall
+from . import core_services, firewall
+from .ad_domains import AdDomains
 from .optimizer import (
     DEFAULT_ZONE,
     EXTERNAL_ZONE,
@@ -284,7 +285,8 @@ def _zone(ep: dict[str, Any] | None) -> str:
     return str(ep.get("zone") or DEFAULT_ZONE)
 
 
-def _violations(lay: Layout, index: dict[str, dict[str, Any]], prob: Problem) -> list[dict[str, Any]]:
+def _violations(lay: Layout, index: dict[str, dict[str, Any]], prob: Problem,
+                ad: AdDomains | None = None) -> list[dict[str, Any]]:
     members: dict[str, list[str]] = defaultdict(list)
     for ip, sn in lay.subnet_of.items():
         if lay.kind.get(sn) != "host":
@@ -327,6 +329,9 @@ def _violations(lay: Layout, index: dict[str, dict[str, Any]], prob: Problem) ->
             if pair:
                 out.append({"policy": b.name, "kind": "boundary", "subnet": sn,
                             "detail": f"{sn} holds both sides of the boundary ({sides[pair[0]]} and {sides[pair[1]]})"})
+        mixed = ad.mixed_subnet(sn, [index[ip]["node"] for ip in ips]) if ad else None
+        if mixed:
+            out.append(mixed)
         if prob.capacity < UNLIMITED and len(ips) > prob.capacity:
             out.append({"policy": "max_hosts", "kind": "max_hosts", "subnet": sn,
                         "detail": f"{sn} has {len(ips)} endpoints, more than the limit of {prob.capacity}"})
@@ -395,6 +400,7 @@ def evaluate(
     ``pair_acc`` (optional) collects per application-pair crossing traffic for :func:`compare`.
     """
     nodes = {str(n["id"]): n for n in graph.get("nodes", [])}
+    ad = AdDomains(nodes, core_services.applied_roles(core_services.detect(graph)))
     ip_of = {ep["node"]: ip for ip, ep in index.items()}
     intra = inter = external = 0.0
     sub_intra: dict[str, float] = defaultdict(float)
@@ -437,6 +443,11 @@ def evaluate(
                         blocked.update((_proto(sv.get("protocol")), _port(sv.get("port")))
                                        for sv in e.get("services") or []
                                        if bd.blocks_service(sv.get("protocol"), sv.get("port")))
+            if allowed:
+                hits = ad.blocked(s, t, e.get("services") or [], c)
+                if hits and not e.get("services"):
+                    denied = True
+                blocked.update((_proto(sv.get("protocol")), _port(sv.get("port"))) for sv in hits)
             if allowed and not denied:
                 rec = fw.setdefault((sa, sb), {"services": Counter(), "pairs": set(), "ext": set()})
                 rec["pairs"].add(f"{la}->{lb}")
@@ -510,7 +521,7 @@ def evaluate(
             "applications": [k for k, _ in link["pairs"].most_common(10)],
         })
 
-    violations = _violations(lay, index, prob)
+    violations = _violations(lay, index, prob, ad) + ad.violations()
     total = intra + inter
     used = [s for s in subnets if s["endpoint_count"]]
     return {

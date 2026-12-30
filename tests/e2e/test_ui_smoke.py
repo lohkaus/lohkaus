@@ -327,6 +327,7 @@ def test_inventory_endpoint_attributes(page):
     page.select_option("#ep-zone", "pci")
     page.wait_for_function("() => document.querySelectorAll('#ep-tbl tbody tr').length === 5")
     page.click("#ep-tbl [data-ep-edit]")
+    page.fill("dialog input[name=domain]", "corp.example.com")
     page.fill("dialog input[name=environment]", "staging")
     page.fill("dialog input[name=server_type]", "hsm")
     page.click("dialog button[type=submit]")

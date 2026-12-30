@@ -212,7 +212,9 @@ class Store:
                "effective_environment": self.effective(e, "environment")}
         out["labels"] = label_model.effective({"app": out["application"], "environment": out["effective_environment"],
                                                "zone": out["effective_zone"], "server_type": e.get("server_type"),
+                                               "hostname": e.get("hostname"), "external": e.get("external"),
                                                "tags": e.get("tags")}, a.get("tags") if a else None)
+        out["domain"] = out["labels"].get("domain")
         out["region"] = RegionMatcher(self.regions).region_of(e["ip"])
         return out
 
@@ -802,7 +804,12 @@ def create_app() -> FastAPI:
         e = next((x for x in st.endpoints if x["id"] == eid), None)
         if not e:
             raise HTTPException(404, "not found")
-        e.update(await request.json())
+        body = await request.json()
+        if "domain" in body:
+            tags = {k: v for k, v in (e.get("tags") or {}).items() if k != "domain"}
+            domain = body.pop("domain")
+            e["tags"] = {**tags, **({"domain": domain} if domain else {})}
+        e.update(body)
         return st.ep_out(e)
 
     @app.post(V + "/endpoints/bulk-assign")
@@ -1225,7 +1232,7 @@ def _add_core_routes(app: FastAPI, st: Store, V: str) -> None:
     def core_list(min_clients: int = 3, min_share: float = 0.1):
         g = st.graph(level="endpoint", action="allow", include_external=False)
         return {"level": "endpoint", "items": core.detect(g, min_clients=min_clients, min_share=min_share),
-                "roles": [{"role": r, "label": d["label"], "in": [f"{p}/{x}" for p, x in d["in"]],
+                "roles": [{"role": r, "label": d["label"], "in": [f"{p}/{x}" for p, x in core.role_ports(r)[0]],
                            "out": [f"{p}/{x}" for p, x in d["out"]]} for r, d in core.ROLES.items()]}
 
     @app.put(V + "/core-services")

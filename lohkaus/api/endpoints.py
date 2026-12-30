@@ -27,6 +27,7 @@ class EndpointPatch(BaseModel):
     server_type: str | None = Field(default=None, max_length=64)
     environment: str | None = Field(default=None, max_length=64)
     zone: str | None = Field(default=None, max_length=64)
+    domain: str | None = Field(default=None, max_length=200)  # stored as the tag "domain"
     tags: dict[str, Any] | None = None
 
 
@@ -124,6 +125,12 @@ def update_endpoint(endpoint_id: int, body: EndpointPatch, db: Session = DB) -> 
             data["current_subnet"] = str(ipaddress.ip_network(data["current_subnet"], strict=False))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=f"invalid current_subnet: {exc}") from exc
+    if "domain" in data:
+        tags = dict((data["tags"] if "tags" in data else ep.tags) or {})
+        tags.pop("domain", None)
+        if domain := labels.norm_domain(data.pop("domain")):
+            tags["domain"] = domain
+        data["tags"] = tags
     names = Names(db)
     for k, v in data.items():
         if k == "tags" and v is None:

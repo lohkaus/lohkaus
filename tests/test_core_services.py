@@ -67,6 +67,37 @@ def test_hand_marked_roles_are_never_detected_and_get_no_broad_rule():
         assert smb and all(r["src_subnet"] != "internal" for r in smb)
 
 
+def test_domain_controller_role_covers_dns_and_smb():
+    g = shop()
+    clients = [f"{grp}{i}" for grp in ("a", "b") for i in range(4)]
+    g["nodes"] += [app("dc", "mgmt"), app("files", "mgmt")]
+    for i, c in enumerate(clients):
+        g["edges"] += [edge(c, "dc", 500, 53, "udp"), edge(c, "dc", 50, 445), edge(c, "files", 50, 445)]
+        if i < 4:  # fewer LDAP than DNS clients: still a domain controller, not a DNS server
+            g["edges"].append(edge(c, "dc", 20, 389))
+    found = {c["label"]: c for c in core.detect(g)}
+    assert found["dc"]["role"] == "directory" and found["dc"]["clients"] == 16
+    assert found["dc"]["services"] == ["tcp/389", "tcp/445", "udp/53"]
+    assert found["dns"]["role"] == "dns"
+    assert found["files"]["role"] == core.GENERIC and not found["files"]["applied"]
+
+    rules = [r for r in recommend(g, options={"core_services": "auto", "base_cidr": "10.50.0.0/16"})["firewall_rules"]
+             if r["action"] == "allow"]
+    to_dc = [r for r in rules if any(a.endswith("->dc") for a in r["applications"])]
+    assert {r["port"] for r in to_dc} == {53, 389, 445} and all(r["src_subnet"] == "internal" for r in to_dc)
+
+
+def test_dns_and_smb_alone_never_make_a_domain_controller():
+    g = shop()
+    g["nodes"].append(app("box", "mgmt"))
+    for grp in ("a", "b"):
+        for i in range(4):
+            g["edges"] += [edge(f"{grp}{i}", "box", 50, 53, "udp"), edge(f"{grp}{i}", "box", 50, 445)]
+    g["edges"].append(edge("a0", "box", 5, 389))  # below the detection threshold
+    box = next(c for c in core.detect(g) if c["label"] == "box")
+    assert box["role"] == "dns" and box["services"] == ["udp/53"]
+
+
 def test_without_core_handling_dns_pulls_clusters_together():
     res = recommend(shop(), options={"core_services": "off"})
     s = res["assignments"]
@@ -110,6 +141,8 @@ def test_api_lists_and_marks_core_services(client):
     item = next(x for x in body["items"] if x["ips"] == ["10.9.0.53"])
     assert item["role"] == "dns" and item["source"] == "detected"
     assert any(r["role"] == "jump" for r in body["roles"])
+    directory = next(r for r in body["roles"] if r["role"] == "directory")
+    assert {"udp/53", "tcp/53", "tcp/445", "tcp/389"} <= set(directory["in"])
 
     r = client.put("/api/v1/core-services", json={"ips": ["10.9.0.53", "10.9.9.9"], "role": "none"})
     assert r.status_code == 200 and r.json()["updated"] == 1 and r.json()["missing"] == ["10.9.9.9"]
@@ -117,3 +150,85 @@ def test_api_lists_and_marks_core_services(client):
     assert item["override"] == "none" and not item["applied"]
     assert client.put("/api/v1/core-services", json={"ips": ["10.9.0.53"], "role": "bogus"}).status_code == 422
     assert client.put("/api/v1/core-services", json={"ips": ["10.9.0.53"], "role": None}).json()["updated"] == 1
+
+
+# --------------------------------------------------------------------------- Active Directory domains
+AD_PORTS = {53, 88, 389, 445}
+
+
+def two_domains(level="application"):
+    """Four clients per domain and two without; every client also uses the other domain's controller."""
+    nodes, edges = [app("mon", "mgmt", core_service="monitoring"), app("resolver", "mgmt", core_service="dns")], []
+    for d in ("corp.example", "lab.example"):
+        nodes.append(app(f"dc-{d[:3]}", "mgmt", core_service="directory", labels={"domain": d}))
+        nodes += [app(f"{d[:3]}{i}", labels={"domain": d}) for i in range(4)]
+    nodes += [app("linux0"), app("linux1")]
+    for c in [f"cor{i}" for i in range(4)] + [f"lab{i}" for i in range(4)] + ["linux0", "linux1"]:
+        for dc in ("dc-cor", "dc-lab"):
+            edges += [edge(c, dc, 10, 53, "udp"), edge(c, dc, 10, 88), edge(c, dc, 10, 389), edge(c, dc, 10, 445)]
+            edges.append(edge(c, dc, 10, 8443))  # not an AD port: not limited to the domain
+        edges.append(edge(c, "resolver", 10, 53, "udp"))
+        edges.append(edge("cor0", c, 100, 443))  # traffic that would pull the domains into one subnet
+    edges.append(edge("dc-cor", "dc-lab", 10, 389))
+    return {"level": level, "nodes": nodes, "edges": edges}
+
+
+def _domains(res, g):
+    dom = {n["label"]: (n.get("labels") or {}).get("domain") for n in g["nodes"]}
+    out = {}
+    for name, sn in res["assignments"].items():
+        out.setdefault(sn, set()).add(dom[name])
+    return out
+
+
+def test_ad_ports_only_from_the_same_domain():
+    for mode in ("auto", "confirmed", "off"):
+        g = two_domains()
+        res = recommend(g, options={"core_services": mode, "base_cidr": "10.50.0.0/16"})
+        doms, where = _domains(res, g), res["assignments"]
+        assert all(len(d) == 1 for d in doms.values())
+        for dc, d in (("dc-cor", "corp.example"), ("dc-lab", "lab.example")):
+            assert [n for n, sn in where.items() if sn == where[dc]] == [dc]
+            rules = [r for r in res["firewall_rules"] if r["dst_subnet"] == where[dc] and r["action"] == "allow"]
+            ad = [r for r in rules if r["port"] in AD_PORTS]
+            assert {r["port"] for r in ad} == AD_PORTS
+            assert all(doms[r["src_subnet"]] == {d} for r in ad)
+            assert {d for r in rules if r["port"] == 8443 for d in doms[r["src_subnet"]]} == {
+                "corp.example", "lab.example", None}
+        found = [v["detail"] for v in res["violations"] if v["kind"] == "ad_domain"]
+        assert len(found) == 4  # each DC: the other domain, and the clients without a domain
+        assert any("without a known" in x and "linux0" in x for x in found)
+        if mode != "off":  # a plain DNS server still serves everyone
+            dns = [r for r in res["firewall_rules"] if r["dst_subnet"] == where["resolver"] and r["port"] == 53]
+            assert [r["src_subnet"] for r in dns] == ["internal"]
+
+
+def test_dc_without_domain_is_noted_and_not_limited():
+    g = two_domains()
+    for n in g["nodes"]:
+        n.pop("labels", None)
+    res = recommend(g, options={"core_services": "auto", "base_cidr": "10.50.0.0/16"})
+    assert not [v for v in res["violations"] if v["kind"] == "ad_domain"]
+    assert any("dc-cor, dc-lab" in x for x in res["notes"])
+    dc = res["assignments"]["dc-cor"]
+    assert {r["src_subnet"] for r in res["firewall_rules"] if r["dst_subnet"] == dc and r["port"] == 88} == {"internal"}
+
+
+def test_plan_evaluation_limits_ad_ports_to_the_domain():
+    from lohkaus.analysis.plans import compare
+
+    def ep(ip, domain, subnet, **extra):
+        return {"id": f"ip:{ip}", "label": ip, "type": "endpoint", "ip": ip, "ips": [ip], "endpoint_count": 1,
+                "subnet": subnet, "labels": {"domain": domain} if domain else {}, **extra}
+
+    nodes = [ep("10.0.0.1", "corp.example", "10.0.0.0/24", core_service="directory"),
+             ep("10.0.1.1", "corp.example", "10.0.1.0/24"), ep("10.0.2.1", "lab.example", "10.0.2.0/24"),
+             ep("10.0.3.1", None, "10.0.3.0/24"), ep("10.0.3.2", "corp.example", "10.0.3.0/24")]
+    edges = [{"source": f"ip:{c}", "target": "ip:10.0.0.1", "connections": 5, "actions": ["allow"],
+              "services": [{"protocol": "tcp", "port": 389, "connections": 5}]}
+             for c in ("10.0.1.1", "10.0.2.1", "10.0.3.1")]
+    cur = compare({"nodes": nodes, "edges": edges}, [], None)["layouts"]["current"]
+    allowed = {r["src_subnet"] for r in cur["firewall_rules"] if r["action"] == "allow"}
+    assert allowed == {"10.0.1.0/24"}
+    bad = [v for v in cur["violations"] if v["kind"] == "ad_domain"]
+    assert [v["subnet"] for v in bad if v.get("subnet")] == ["10.0.3.0/24"] and len(bad) == 3

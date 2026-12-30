@@ -74,6 +74,7 @@ import networkx as nx
 
 from . import boundaries as bnd_model
 from . import core_services as core_svc
+from .ad_domains import AdDomains
 from . import labels as label_model
 from . import firewall
 
@@ -474,6 +475,10 @@ class Problem:
                 self.graph, min_clients=self.options.core_min_clients, min_share=self.options.core_min_share
             )
         self.core_roles: dict[str, str] = core_svc.applied_roles(self.core_candidates, mode)
+        # "off" only stops the special placement: servers marked as domain controllers by hand keep their domain rules
+        dcs = self.core_roles if mode != "off" else core_svc.applied_roles(core_svc.detect(self.graph), "confirmed")
+        self.ad = AdDomains(self.nodes, dcs)
+        self.notes.extend(self.ad.notes())
 
     @property
     def env_isolation(self) -> bool:
@@ -557,6 +562,8 @@ class Problem:
             if app and identity in dedicated:
                 u.dedicated = dedicated[identity]
                 u.partition = f"dedicated zone {u.dedicated}|{u.partition}"
+            if self.ad.active:
+                u.partition += f"|{self.ad.segment(nid)}"
             u.core = self.core_roles.get(nid)
             u.labels = dict(n.get("labels") or {})
             mixed_envs = [str(e) for e in n.get("environments") or []]
@@ -617,7 +624,7 @@ class Problem:
             reason = None
             parts = {u.partition for u in units}
             if len(parts) > 1:
-                reason = f"applications span isolated or dedicated zones/environments {sorted(parts)}"
+                reason = f"applications span isolated or dedicated zones/environments/domains {sorted(parts)}"
             elif sum(u.size for u in units) > self.capacity:
                 reason = f"combined size {sum(u.size for u in units)} exceeds max {self.capacity} hosts per subnet"
             elif any(u.iso for u in units):
@@ -777,6 +784,11 @@ class Problem:
                     hit = bnd_hits.setdefault((b.name, s, t), {"connections": 0.0, "services": set()})
                     hit["connections"] += sum(float(sv.get("connections") or 0) for sv in hit_svcs)
                     hit["services"].update(_svc_label(sv.get("protocol"), sv.get("port")) for sv in hit_svcs)
+            if allowed and s != t:
+                ad = self.ad.blocked(s, t, services, conns)
+                if ad and not services:
+                    blocked.add("*")
+                blocked.update((_proto(sv.get("protocol")), _port(sv.get("port"))) for sv in ad)
             for su, sf in self.node_units[s]:
                 for tu, tf in self.node_units[t]:
                     f = sf * tf
@@ -823,6 +835,8 @@ class Problem:
                     ),
                 }
             )
+
+        self.violations.extend(self.ad.violations())
 
         # undirected weighted adjacency between placed units (no self-loops, no externals)
         self.adj: dict[str, dict[str, float]] = defaultdict(dict)
@@ -1087,6 +1101,9 @@ class Problem:
                 if len(shared) >= 2:
                     out.append({"policy": self.policy_names[idx], "kind": "separate", "subnet": sn,
                                 "detail": f"{', '.join(shared)} share current subnet {sn}"})
+            mixed = self.ad.mixed_subnet(f"current subnet {sn}", nids)
+            if mixed:
+                out.append({**mixed, "subnet": sn})
             for b in self.boundaries:
                 sides: dict[tuple, str] = {}
                 for nid in nids:
@@ -1293,9 +1310,12 @@ class Problem:
     def broad_core_rules(self, uid: str, direction: str) -> bool:
         """May a core unit's role services get one broad rule (every internal subnet) instead of one per subnet?
 
-        Not when a deny policy names the core unit's zone on that side: the broad rule would open it."""
+        Not when a deny policy names the core unit's zone on that side: the broad rule would open it. Nor for
+        domain controllers with a known domain, which only serve the subnets of that domain."""
         zone = self.units[uid].zone
         if direction == "in":
+            if any(nid in self.ad.dcs for nid in self.units[uid].nodes):
+                return False
             return not any(d == zone for _, _, d in self.deny)
         return not any(s == zone for _, s, _ in self.deny)
 

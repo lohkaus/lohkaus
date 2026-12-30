@@ -13,6 +13,11 @@ enough distinct internal hosts on the role's ``out`` ports (fan-out: jump hosts 
 monitoring polling agents, backup servers pulling data). "Enough" is
 ``max(min_clients, ceil(min_share * internal hosts))``.
 
+A role's ``shared`` ports are fan-in ports it has in common with other servers (DNS and SMB on domain
+controllers). They belong to the role once a node has it (services, clients, broad firewall rule), but never
+make a node a candidate. A node that qualifies for such a role is not a candidate for the role that owns the
+shared port: a domain controller that serves DNS is ``directory``, not ``dns``.
+
 Nodes with a high fan-in on some other single service are reported as ``generic`` suggestions (role
 ``shared``); they are never applied automatically.
 
@@ -32,7 +37,8 @@ from typing import Any, Iterable
 NONE = "none"
 GENERIC = "shared"
 
-# role -> label, fan-in ports (clients connect to the service), fan-out ports (the service connects out)
+# role -> label, fan-in ports (clients connect to the service), fan-out ports (the service connects out),
+# shared = more fan-in ports of the role that do not identify it (see "Detection" above)
 ROLES: dict[str, dict[str, Any]] = {
     "dns": {"label": "DNS", "in": [("udp", 53), ("tcp", 53)], "out": []},
     "directory": {
@@ -40,6 +46,7 @@ ROLES: dict[str, dict[str, Any]] = {
         "in": [("tcp", 88), ("udp", 88), ("tcp", 389), ("udp", 389), ("tcp", 636), ("tcp", 3268), ("tcp", 3269),
                ("tcp", 464), ("udp", 464)],
         "out": [],
+        "shared": [("udp", 53), ("tcp", 53), ("tcp", 445)],  # AD-integrated DNS, SYSVOL / NETLOGON
     },
     "ntp": {"label": "NTP", "in": [("udp", 123)], "out": []},
     "dhcp": {"label": "DHCP", "in": [("udp", 67)], "out": []},
@@ -84,6 +91,7 @@ ROLE_NAMES = tuple(ROLES)
 MODES = ("auto", "confirmed", "off")
 
 _IN: dict[tuple[str, int], str] = {svc: role for role, d in ROLES.items() for svc in d["in"]}
+_SHARED: set[tuple[str, int]] = {svc for d in ROLES.values() for svc in d.get("shared", [])}
 _OUT: dict[tuple[str, int], str] = {svc: role for role, d in ROLES.items() for svc in d["out"]}
 
 
@@ -101,8 +109,15 @@ def _svc(sv: dict) -> tuple[str, int] | None:
     return (str(sv.get("protocol") or "").lower(), port)
 
 
+def role_ports(role: str) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
+    """(fan-in ports including the shared ones, fan-out ports) of ``role``."""
+    d = ROLES.get(role, {})
+    return [*d.get("in", []), *d.get("shared", [])], list(d.get("out", []))
+
+
 def in_services(role: str) -> set[tuple[str, int]]:
-    return set(ROLES.get(role, {}).get("in", []))
+    """Every fan-in port of ``role``, also the shared ones."""
+    return set(role_ports(role)[0])
 
 
 def out_services(role: str) -> set[tuple[str, int]]:
@@ -134,6 +149,7 @@ def detect(
     # (node, role, direction) -> {"peers": set, "services": set}
     hits: dict[tuple[str, str, str], dict[str, set]] = defaultdict(lambda: {"peers": set(), "services": set()})
     generic: dict[tuple[str, tuple[str, int]], set] = defaultdict(set)
+    shared: dict[tuple[str, tuple[str, int]], set] = defaultdict(set)  # clients on the shared ports of any role
     for e in graph.get("edges", []):
         s, t = str(e["source"]), str(e["target"])
         if s == t or s not in internal or t not in internal:
@@ -145,6 +161,8 @@ def detect(
             key = _svc(sv)
             if key is None:
                 continue
+            if key in _SHARED:
+                shared[(t, key)].add(s)
             role = _IN.get(key)
             if role:
                 h = hits[(t, role, "in")]
@@ -157,6 +175,20 @@ def detect(
                 h = hits[(s, role, "out")]
                 h["peers"].add(t)
                 h["services"].add(key)
+
+    # a node that qualifies on its own ports also gets the role's shared ports, and is not a candidate for their owner
+    for nid, role, direction in list(hits):
+        ports = ROLES[role].get("shared")
+        if not ports or direction != "in":
+            continue
+        h = hits[(nid, role, direction)]
+        if sum(size[p] for p in h["peers"]) < need:
+            continue
+        for key in ports:
+            if (nid, key) in shared:
+                h["peers"] |= shared[(nid, key)]
+                h["services"].add(key)
+                hits.pop((nid, _IN.get(key, ""), "in"), None)
 
     best: dict[str, dict[str, Any]] = {}
     for (nid, role, direction), h in hits.items():
@@ -193,9 +225,9 @@ def detect(
             cur["source"] = "confirmed"
             cur["override"] = ov
         else:
-            d = ROLES.get(ov, {})
-            best[nid] = {"role": ov, "direction": "out" if d.get("out") and not d.get("in") else "in",
-                         "services": set(d.get("in") or d.get("out") or []),
+            ports_in, ports_out = role_ports(ov)
+            best[nid] = {"role": ov, "direction": "out" if ports_out and not ports_in else "in",
+                         "services": set(ports_in or ports_out),
                          "clients": (cur or {}).get("clients", 0), "source": "confirmed", "override": ov}
 
     out = []

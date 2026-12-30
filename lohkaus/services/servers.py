@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from ..analysis.labels import domain_from_name, norm_domain
 from ..models import Application, Endpoint
 from .formats import _ParseError, parse_records
 from .imports import FileRows, IgnoredIps, change, preview_items
@@ -45,6 +46,7 @@ for canonical, names in {
     "description": ["description", "desc", "comment", "comments", "notes", "note"],
     "current_subnet": ["current_subnet", "subnet", "network", "vlan_subnet"],
     "tags": ["tags", "labels"],
+    "domain": ["domain", "ad_domain", "dns_domain", "windows_domain", "os_domain", "domain_name"],  # stored as a tag
 }.items():
     for n in names:
         ALIASES[n] = canonical
@@ -61,6 +63,7 @@ def _norm_key(key: Any) -> str:
 def canonicalise(raw: dict[str, Any]) -> dict[str, Any]:
     """Map aliased keys to canonical server fields; unknown keys are dropped."""
     out: dict[str, Any] = {}
+    fqdn_domain: str | None = None
     for k, v in raw.items():
         canon = ALIASES.get(_norm_key(k))
         if canon is None or v is None or (isinstance(v, str) and not v.strip()):
@@ -69,6 +72,10 @@ def canonicalise(raw: dict[str, Any]) -> dict[str, Any]:
             out["ip"] = [*_ip_list(out["ip"]), *_ip_list(v)]
             continue
         out.setdefault(canon, v)
+        if canon == "name":
+            fqdn_domain = fqdn_domain or domain_from_name(v)
+    if fqdn_domain and "domain" not in out and not domain_from_name(out["name"]):
+        out["domain"] = fqdn_domain  # a short name next to an FQDN column
     return out
 
 
@@ -207,6 +214,8 @@ def import_servers(db: Session, records: Iterable[Any], commit: bool = True, dry
         if subnet:
             attrs["current_subnet"] = subnet
         tags = parse_tags(rec.get("tags"))
+        if domain := norm_domain(rec.get("domain")):
+            tags["domain"] = domain
         for ip in ips:
             file_rows.add(ip, idx, {**attrs, "tags": tags})
     file_rows.check_picks()
