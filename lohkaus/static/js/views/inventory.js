@@ -1,4 +1,4 @@
-// Inventory: applications CRUD, endpoints (assign to app, bulk by CIDR), CIDR mappings.
+// Inventory: applications CRUD, endpoints (assign to app), CIDR mappings.
 import { api, getApplications, invalidate } from '../api.js';
 import { html, setHTML, fmtNum, fmtDate, loading, emptyState, toast, toastError, openModal, confirmDialog, formData, debounce, tagList, parseTags } from '../util.js';
 import { ignoredNote, previewImport, rowsNote } from './importpreview.js';
@@ -132,27 +132,17 @@ async function renderEndpoints(body) {
   const { environments: envs, zones } = names;
   const types = Array.from(new Set([...SERVER_TYPES, ...names.server_types]));
   const opt = (list, sel) => list.map((v) => html`<option ${v === sel ? 'selected' : ''}>${v}</option>`);
-  setHTML(body, html`<div class="grid side">
-    <div class="card">
-      <h2>Bulk assign</h2>
-      <p class="small muted">Assign every endpoint in a CIDR (or a list of IPs) to an application.</p>
-      <form id="bulk">
-        <label class="field">CIDR or IP list<textarea name="target" rows="3" placeholder="10.20.0.0/24&#10;or 10.1.1.5, 10.1.1.6"></textarea></label>
-        <label class="field" style="margin-top:10px">Application<select name="application_id" required>${appOptions(apps, '', '— choose —')}</select></label>
-        <div class="form-actions"><button class="btn primary" type="submit">Assign</button></div>
-      </form>
+  setHTML(body, html`<div class="card flush">
+    <div class="toolbar" style="padding:12px 16px;border-bottom:1px solid var(--border)">
+      <label class="field">Search<input type="search" id="ep-q" placeholder="IP or hostname" value="${epFilter.q}"></label>
+      <label class="field">Application<select id="ep-app"><option value="">all</option>${apps.map((a) => html`<option ${a.name === epFilter.application ? 'selected' : ''}>${a.name}</option>`)}</select></label>
+      <label class="field">Environment<select id="ep-env"><option value="">all</option>${opt(envs, epFilter.environment)}</select></label>
+      <label class="field">Zone<select id="ep-zone"><option value="">all</option>${opt(zones, epFilter.zone)}</select></label>
+      <label class="field">Label<input type="search" id="ep-label" placeholder="role=web" value="${epFilter.label}" style="width:130px"></label>
+      <label class="check" style="padding-bottom:6px"><input type="checkbox" id="ep-unmapped" ${epFilter.unmapped ? 'checked' : ''}> Unmapped only</label>
     </div>
-    <div class="card flush">
-      <div class="toolbar" style="padding:12px 16px;border-bottom:1px solid var(--border)">
-        <label class="field">Search<input type="search" id="ep-q" placeholder="IP or hostname" value="${epFilter.q}"></label>
-        <label class="field">Application<select id="ep-app"><option value="">all</option>${apps.map((a) => html`<option ${a.name === epFilter.application ? 'selected' : ''}>${a.name}</option>`)}</select></label>
-        <label class="field">Environment<select id="ep-env"><option value="">all</option>${opt(envs, epFilter.environment)}</select></label>
-        <label class="field">Zone<select id="ep-zone"><option value="">all</option>${opt(zones, epFilter.zone)}</select></label>
-        <label class="field">Label<input type="search" id="ep-label" placeholder="role=web" value="${epFilter.label}" style="width:130px"></label>
-        <label class="check" style="padding-bottom:6px"><input type="checkbox" id="ep-unmapped" ${epFilter.unmapped ? 'checked' : ''}> Unmapped only</label>
-      </div>
-      <div id="ep-table">${loading()}</div>
-    </div></div>
+    <div id="ep-table">${loading()}</div>
+  </div>
     <datalist id="ep-env-list">${envs.map((v) => html`<option value="${v}">`)}</datalist>
     <datalist id="ep-zone-list">${zones.map((v) => html`<option value="${v}">`)}</datalist>
     <datalist id="ep-type-list">${types.map((v) => html`<option value="${v}">`)}</datalist>`);
@@ -163,21 +153,6 @@ async function renderEndpoints(body) {
   body.querySelector('#ep-label').oninput = debounce((e) => { epFilter.label = e.target.value.trim(); epFilter.offset = 0; reload(); }, 400);
   body.querySelector('#ep-app').onchange = (e) => { epFilter.application = e.target.value; epFilter.offset = 0; reload(); };
   body.querySelector('#ep-unmapped').onchange = (e) => { epFilter.unmapped = e.target.checked; epFilter.offset = 0; reload(); };
-  body.querySelector('#bulk').onsubmit = async (e) => {
-    e.preventDefault();
-    const d = formData(e.target);
-    const t = d.target.trim();
-    if (!t) { toast('Enter a CIDR or IP list', 'error'); return; }
-    const payload = { application_id: Number(d.application_id) };
-    if (t.includes('/') && !/[\s,]/.test(t)) payload.cidr = t;
-    else payload.ips = t.split(/[\s,;]+/).filter(Boolean);
-    try {
-      const r = await api.post('/endpoints/bulk-assign', payload);
-      toast(`Updated ${fmtNum(r.updated)} endpoints`, 'success');
-      invalidate('apps');
-      reload();
-    } catch (err) { toastError(err); }
-  };
   reload();
 }
 
