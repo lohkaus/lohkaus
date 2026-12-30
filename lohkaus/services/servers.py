@@ -23,7 +23,7 @@ from .formats import _ParseError, parse_records
 from .imports import IgnoredIps, change, preview_items
 from .ingest import normalise_ip
 from .mapping import apply_mappings, load_matcher
-from .names import Names
+from .names import Apps, Names
 
 MAX_ERRORS = 50
 CHUNK = 500
@@ -125,7 +125,7 @@ def _wanted_tags(ep: Endpoint | None, row: dict[str, Any]) -> dict[str, Any]:
     return tags
 
 
-def _diff(ep: Endpoint | None, row: dict[str, Any]) -> list[dict[str, Any]]:
+def _diff(ep: Endpoint | None, row: dict[str, Any], apps: Apps) -> list[dict[str, Any]]:
     """What ``row`` changes on ``ep`` (None = new endpoint): ``[{field, old, new}]``."""
     old: dict[str, Any] = {}
     if ep is not None:
@@ -133,7 +133,8 @@ def _diff(ep: Endpoint | None, row: dict[str, Any]) -> list[dict[str, Any]]:
                **{f: getattr(ep, f) for f in ("server_type", "environment", "zone", "current_subnet")}}
     out = [change(f, old.get(f), row[f])
            for f in ("name", "server_type", "environment", "zone", "application", "current_subnet")
-           if f in row and row[f] != old.get(f)]
+           if f in row and row[f] != old.get(f)
+           and not (f == "application" and apps.key(row[f]) == apps.key(old.get(f)))]
     tags = (ep.tags or {}) if ep is not None else {}
     out += [change(k, tags.get(k), v) for k, v in _wanted_tags(ep, row).items() if k not in tags or tags[k] != v]
     return out
@@ -210,17 +211,16 @@ def import_servers(db: Session, records: Iterable[Any], commit: bool = True, dry
         wanted = [ip for ip in wanted if ip not in existing]
     skipped = len(rows) - len(wanted)
     rows = {ip: rows[ip] for ip in wanted}
-    creates = {ip: _diff(None, r) for ip, r in rows.items() if ip not in existing}
-    updates = {ip: d for ip, r in rows.items() if ip in existing and (d := _diff(existing[ip], r))}
+    apps = Apps(db)
+    creates = {ip: _diff(None, r, apps) for ip, r in rows.items() if ip not in existing}
+    updates = {ip: d for ip, r in rows.items() if ip in existing and (d := _diff(existing[ip], r, apps))}
     result = {"received": received, "created": len(creates), "updated": len(updates),
               "unchanged": len(rows) - len(creates) - len(updates), "skipped": skipped, "failed": failed,
               "errors": errors, **ignored.result()}
 
-    apps: dict[str, Application] = {}
     app_names = sorted({r["application"] for r in rows.values() if r.get("application")})
     for i in range(0, len(app_names), CHUNK):
-        for app in db.scalars(select(Application).where(Application.name.in_(app_names[i:i + CHUNK]))):
-            apps[app.name] = app
+        apps.add(db.scalars(select(Application).where(Application.name.in_(app_names[i:i + CHUNK]))))
     if dry_run:
         names_of = {ip: r.get("name") or (existing[ip].hostname if ip in existing else None) for ip, r in rows.items()}
         return {**result, "dry_run": True, "new_applications": [n for n in app_names if n not in apps],

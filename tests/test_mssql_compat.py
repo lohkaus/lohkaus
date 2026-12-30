@@ -113,6 +113,8 @@ def param_counter(app):
 
     def count(conn, cursor, statement, parameters, context, executemany):
         rows = parameters if executemany else [parameters]
+        if executemany and rows and not isinstance(rows[0], (tuple, list, dict)):
+            rows = [rows]  # SQL Server: insertmanyvalues passes one flat tuple
         for row in rows or [()]:
             seen.append((len(row or ()), statement.split("\n")[0][:80]))
 

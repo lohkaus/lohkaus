@@ -6,12 +6,14 @@ writing goes through ``Names``, which adds names that are not in the table yet.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy import insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..dbcompat import dialect_name
 from ..models import Application, CidrMapping, Endpoint, Environment, ServerType, Subnet, Zone
 
 # endpoint field -> (table, relationship, foreign key)
@@ -21,6 +23,35 @@ FIELDS: dict[str, tuple[Any, str, Any]] = {
     "current_subnet": (Subnet, "subnet_ref", Endpoint.subnet_id),
     "server_type": (ServerType, "server_type_ref", Endpoint.server_type_id),
 }
+
+
+class Apps(dict):
+    """Application name -> row. SQL Server compares these names case-insensitively, so there "Shop" finds "shop"
+    (adding it as a second application would break the unique index)."""
+
+    def __init__(self, db: Session):
+        super().__init__()
+        self._fold = dialect_name(db) == "mssql"
+
+    def key(self, name: str | None) -> str | None:
+        return name.lower() if self._fold and name else name
+
+    def add(self, rows: Iterable[Application]) -> Apps:
+        for a in rows:
+            self[a.name] = a
+        return self
+
+    def __setitem__(self, name: str, app: Application) -> None:
+        super().__setitem__(self.key(name), app)
+
+    def __getitem__(self, name: str) -> Application:
+        return super().__getitem__(self.key(name))
+
+    def __contains__(self, name: object) -> bool:
+        return super().__contains__(self.key(name))
+
+    def get(self, name: str, default: Any = None) -> Any:
+        return super().get(self.key(name), default)
 
 
 class Names:

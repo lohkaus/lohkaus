@@ -23,7 +23,7 @@ from ..services.graph import load_endpoint_index
 from ..services.imports import IgnoredIps, change, preview_items, read_upload
 from ..services.ingest import normalise_ip
 from ..services.mapping import apply_mappings
-from ..services.names import Names
+from ..services.names import Apps, Names
 from .common import DB
 
 router = APIRouter(prefix="/api/v1/labels", tags=["labels"])
@@ -31,12 +31,12 @@ router = APIRouter(prefix="/api/v1/labels", tags=["labels"])
 MAX_IPS = 20000
 
 
-def _apps(db: Session) -> dict[str, Application]:
-    return {a.name: a for a in db.scalars(select(Application))}
+def _apps(db: Session) -> Apps:
+    return Apps(db).add(db.scalars(select(Application)))
 
 
 def apply_labels(db: Session, ep: Endpoint, set_: dict[str, Any], remove: list[str],
-                 apps: dict[str, Application], names: Names) -> bool:
+                 apps: Apps, names: Names) -> bool:
     """Set / remove labels on one endpoint; built-in keys write the inventory fields. Returns True if changed."""
     changed = False
     tags = dict(ep.tags or {})
@@ -202,12 +202,14 @@ async def import_labels(
     return result
 
 
-def _label_diff(ep: Endpoint, labels: dict[str, str]) -> list[dict[str, Any]]:
+def _label_diff(ep: Endpoint, labels: dict[str, str], apps: Apps) -> list[dict[str, Any]]:
     """The labels in ``labels`` that differ from what ``ep`` has: ``[{field, old, new}]``."""
     out = []
     for key, val in labels.items():
         if key == "app":
             old, val = ep.application.name if ep.application else None, val[:200]
+            if apps.key(old) == apps.key(val):
+                continue
         elif key in core.BUILTIN:
             old, val = getattr(ep, core.FIELD_OF[key]), val[:64].strip()
         else:
@@ -257,18 +259,18 @@ def _import_rows(db: Session, raw: list[Any], create_missing: bool, skip_existin
             wanted.setdefault(ip, {}).update(row["labels"])
         if use:
             keys.update(row["labels"].keys())
-    creates = {ip: [*([change("name", None, new[ip].hostname)] if new[ip].hostname else []), *_label_diff(new[ip], lb)]
+    apps = _apps(db)
+    creates = {ip: [*([change("name", None, new[ip].hostname)] if new[ip].hostname else []), *_label_diff(new[ip], lb, apps)]
                for ip, lb in wanted.items() if ip in new}
-    updates = {ip: d for ip, lb in wanted.items() if ip not in new and (d := _label_diff(by_ip[ip], lb))}
+    updates = {ip: d for ip, lb in wanted.items() if ip not in new and (d := _label_diff(by_ip[ip], lb, apps))}
     matched = len(wanted) - len(creates)
     result = {"rows": len(rows), "created": len(creates), "matched": matched, "updated": len(updates),
               "unchanged": matched - len(updates), "skipped": len(skipped), "unmatched": len(unmatched),
               "unmatched_examples": unmatched[:20], "errors": errors[:50], "keys": dict(keys.most_common()),
               **ignored.result()}
-    apps = _apps(db)
     if dry_run:
         used = {f["new"] for d in (*creates.values(), *updates.values()) for f in d if f["field"] == "app"}
-        return {**result, "dry_run": True, "new_applications": sorted(used - set(apps)),
+        return {**result, "dry_run": True, "new_applications": sorted(n for n in used if n not in apps),
                 "changes": preview_items(updates, creates, {ip: by_ip[ip].hostname for ip in wanted})}
     db.add_all([new[ip] for ip in creates])
     db.flush()

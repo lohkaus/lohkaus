@@ -205,6 +205,19 @@ def test_skip_existing_and_single_servers(client):
     assert "ghost" not in {a["name"] for a in client.get(f"{API}/applications").json()}
 
 
+def test_application_name_in_another_case(client):
+    """SQL Server treats "Shop" and "shop" as one application, the other databases as two; neither may fail."""
+    upload(client, "ip,application\n10.0.0.1,shop\n")
+    one = dbmod.get_engine().dialect.name == "mssql"
+    body = "ip,application\n10.0.0.1,Shop\n10.0.0.2,Shop\n"
+    r = upload(client, body, dry_run=True).json()
+    assert (r["updated"], r["new_applications"]) == ((0, []) if one else (1, ["Shop"]))
+    assert upload(client, body).status_code == 200
+    r = client.post(f"{API}/labels/import", content="ip,application\n10.0.0.2,SHOP\n", headers={"content-type": "text/csv"})
+    assert r.status_code == 200 and r.json()["updated"] == (0 if one else 1)
+    assert len(client.get(f"{API}/applications").json()) == (1 if one else 3)
+
+
 def test_cli_import_servers(tmp_path, capsys):
     from lohkaus.cli import main
 
