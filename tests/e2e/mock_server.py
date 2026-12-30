@@ -654,10 +654,12 @@ def create_app() -> FastAPI:
 
     @app.post(V + "/servers/import")
     async def servers_import(request: Request, format: str = "", dry_run: bool = False, skip_existing: bool = False):
-        skip = str((await request.form()).get("skip") or "").split()
-        return await _previewable(st, dry_run, lambda: _servers_import(request, format, skip, skip_existing))
+        form = await request.form()
+        skip = str(form.get("skip") or "").split()
+        picks = dict(x.split("=") for x in str(form.get("rows") or "").split())
+        return await _previewable(st, dry_run, lambda: _servers_import(request, format, skip, skip_existing, picks))
 
-    async def _servers_import(request: Request, format: str, skip: list, skip_existing: bool):
+    async def _servers_import(request: Request, format: str, skip: list, skip_existing: bool, picks: dict):
         ctype = request.headers.get("content-type", "")
         if "multipart" in ctype:
             up = (await request.form()).get("file")
@@ -679,6 +681,8 @@ def create_app() -> FastAPI:
         touched = set()
         ignored_ips = []
         errors = []
+        seen = defaultdict(list)
+        start = {e["ip"]: dict(e) for e in st.endpoints}
         for i, r in enumerate(records, start=1):
             r = {SERVER_ALIASES.get(k.strip().lower().replace(" ", "_"), k.strip().lower().replace(" ", "_")): (v.strip() if isinstance(v, str) else v) for k, v in r.items() if k}
             ips = [x for x in str(r.get("ip") or "").replace("|", ";").split(";") if x.strip()]
@@ -695,6 +699,11 @@ def create_app() -> FastAPI:
             left = [ip for ip in ips if ip not in bad and (ip in skip or (skip_existing and ip in known))]
             skipped += len(left)
             ips = [ip for ip in ips if ip not in bad and ip not in left]
+            for ip in ips:
+                old = start.get(ip, {})
+                fields = [{"field": k, "old": old.get(o), "new": r[k]} for k, o in (("name", "hostname"), ("zone", "zone")) if r.get(k) and r[k] != old.get(o)]
+                seen[ip].append({"row": i, "name": r.get("name"), "fields": fields})
+            ips = [ip for ip in ips if picks.get(ip, str(i)) == str(i)]
             if not ips:
                 continue
             app_id = None
@@ -721,6 +730,9 @@ def create_app() -> FastAPI:
                 if app_id:
                     e["application_id"] = app_id
         return {"received": len(records), "created": created, "touched": len(touched), "skipped": skipped, "failed": len(errors), "errors": errors,
+                "repeated_rows": sum(len(v) - 1 for v in seen.values()),
+                "repeated": [{"ip": ip, "name": v[-1]["name"], "action": "update" if ip in start else "create", "rows": v}
+                             for ip, v in seen.items() if any(x["fields"] != v[0]["fields"] for x in v)],
                 "ignored_ips": len(ignored_ips), "ignored_examples": ignored_ips}
 
     @app.get(V + "/servers/export")
@@ -1169,7 +1181,7 @@ def _add_label_routes(app: FastAPI, st: Store, V: str) -> None:
                 created += 1
             elif not hit:
                 unmatched.append(row["hostname"])
-        return {"rows": len(rows), "created": created, "matched": matched, "touched": matched, "skipped": 0,
+        return {"received": len(rows) + len(errors), "rows": len(rows), "failed": len(errors), "repeated_rows": 0, "created": created, "matched": matched, "touched": matched, "skipped": 0,
                 "ignored_ips": 0, "ignored_examples": [],
                 "unmatched": len(unmatched), "unmatched_examples": unmatched, "errors": errors, "keys": {}}
 

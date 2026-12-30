@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from ..models import Application, Endpoint
 from .formats import _ParseError, parse_records
-from .imports import IgnoredIps, change, preview_items
+from .imports import FileRows, IgnoredIps, change, preview_items
 from .ingest import normalise_ip
 from .mapping import apply_mappings, load_matcher
 from .names import Apps, Names
@@ -140,16 +140,27 @@ def _diff(ep: Endpoint | None, row: dict[str, Any], apps: Apps) -> list[dict[str
     return out
 
 
+def _combine(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """One set of attributes from the rows of an address; later rows win."""
+    out: dict[str, Any] = {"tags": {}}
+    for r in rows:
+        out = {**out, **r, "tags": {**out["tags"], **r["tags"]}}
+    return out
+
+
 def import_servers(db: Session, records: Iterable[Any], commit: bool = True, dry_run: bool = False,
-                   skip_existing: bool = False, skip: Iterable[str] = ()) -> dict[str, Any]:
+                   skip_existing: bool = False, skip: Iterable[str] = (),
+                   picks: dict[str, int] | None = None) -> dict[str, Any]:
     """Upsert endpoints from server records.
 
     ``skip_existing`` leaves endpoints that are already in the inventory alone, ``skip`` the given addresses.
-    ``dry_run`` writes nothing and adds ``changes`` (what every endpoint would get) and ``new_applications``."""
+    An address on several rows gets the values of all of them (later rows win), or of the row ``picks`` names.
+    ``dry_run`` writes nothing and adds ``changes`` (what every endpoint would get), ``repeated`` (addresses whose
+    rows differ) and ``new_applications``."""
     ignored = IgnoredIps(db)
-    received = failed = 0
+    received = failed = ignored_rows = 0
     errors: list[str] = []
-    rows: dict[str, dict[str, Any]] = {}  # ip -> merged attributes (later rows win)
+    file_rows = FileRows(picks)
 
     def fail(idx: int, msg: str) -> None:
         nonlocal failed
@@ -179,6 +190,7 @@ def import_servers(db: Session, records: Iterable[Any], commit: bool = True, dry
             continue
         ips = ignored.split(dict.fromkeys(ips), _text(rec.get("name"), "name"))
         if not ips:
+            ignored_rows += 1
             continue
         subnet = None
         if rec.get("current_subnet"):
@@ -196,9 +208,9 @@ def import_servers(db: Session, records: Iterable[Any], commit: bool = True, dry
             attrs["current_subnet"] = subnet
         tags = parse_tags(rec.get("tags"))
         for ip in ips:
-            cur = rows.setdefault(ip, {"tags": {}})
-            cur.update(attrs)
-            cur["tags"].update(tags)
+            file_rows.add(ip, idx, {**attrs, "tags": tags})
+    file_rows.check_picks()
+    rows = {ip: _combine(file_rows.chosen(ip)) for ip in file_rows.by_ip}
 
     skip = set(skip)
     wanted = [ip for ip in rows if ip not in skip]
@@ -216,14 +228,18 @@ def import_servers(db: Session, records: Iterable[Any], commit: bool = True, dry
     updates = {ip: d for ip, r in rows.items() if ip in existing and (d := _diff(existing[ip], r, apps))}
     result = {"received": received, "created": len(creates), "updated": len(updates),
               "unchanged": len(rows) - len(creates) - len(updates), "skipped": skipped, "failed": failed,
-              "errors": errors, **ignored.result()}
+              "errors": errors, "repeated_rows": file_rows.repeated_rows,
+              "ignored_rows": ignored_rows, **ignored.result()}
 
     app_names = sorted({r["application"] for r in rows.values() if r.get("application")})
     for i in range(0, len(app_names), CHUNK):
         apps.add(db.scalars(select(Application).where(Application.name.in_(app_names[i:i + CHUNK]))))
     if dry_run:
         names_of = {ip: r.get("name") or (existing[ip].hostname if ip in existing else None) for ip, r in rows.items()}
+        repeated = file_rows.repeated(rows, lambda ip, r: {"name": r.get("name"), "fields": _diff(existing.get(ip), r, apps)})
         return {**result, "dry_run": True, "new_applications": [n for n in app_names if n not in apps],
+                "repeated": [{**x, "name": names_of[x["ip"]], "action": "update" if x["ip"] in existing else "create"}
+                             for x in repeated],
                 "changes": preview_items(updates, creates, names_of)}
     for name in app_names:
         if name not in apps:

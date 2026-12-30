@@ -51,7 +51,7 @@ def test_cmdb_rows_servicenow_columns():
          "sys_id": "abc", "used_for": "Production", "support_group": "web-team"},
         {"foo": "bar"},
     ])
-    assert rows == [{"ips": ["10.0.0.1"], "hostname": "web01",
+    assert rows == [{"row": 1, "ips": ["10.0.0.1"], "hostname": "web01",
                      "labels": {"tier": "frontend", "location": "Helsinki", "env": "Production", "owner": "web-team"}}]
     assert errors == ["row 2: no IP address or host name"]
 
@@ -179,3 +179,23 @@ def test_cmdb_import_preview_skip_and_ignored_addresses(client):
     assert len(items) == before["total"] + 1 and "location" not in items["10.0.0.9"]["labels"]
     assert post()["updated"] == 1
     assert post(dry_run=True)["changes"] == []
+
+
+def test_cmdb_import_choose_between_repeated_rows(client):
+    _seed(client)
+    cmdb = ("name,ip,location\nshop-01,10.0.0.9,hel\nshop-01,,tku\nnew-01,10.8.0.5,hel\nnew-02,10.8.0.5,tku\n"
+            "same,10.8.0.6,hel\nsame,10.8.0.6,hel\n")
+    post = lambda rows="", **params: client.post(f"{API}/labels/import", params={"create_missing": True, **params},  # noqa: E731
+                                                 files={"file": ("c.csv", cmdb.encode())}, data={"rows": rows})
+    r = post(dry_run=True).json()
+    assert (r["rows"], r["created"], r["updated"], r["repeated_rows"]) == (6, 2, 1, 3)
+    rep = {x["ip"]: x for x in r["repeated"]}
+    assert {ip: (x["action"], [y["row"] for y in x["rows"]]) for ip, x in rep.items()} == {
+        "10.0.0.9": ("update", [1, 2]), "10.8.0.5": ("create", [3, 4])}
+    assert rep["10.8.0.5"]["rows"][1] == {"row": 4, "name": "new-02", "fields": [
+        {"field": "name", "old": None, "new": "new-02"}, {"field": "location", "old": None, "new": "tku"}]}
+    assert post("10.8.0.5=1").status_code == 422
+    assert post("10.0.0.9=1 10.8.0.5=4").status_code == 200
+    items = {e["ip"]: e for e in client.get(f"{API}/endpoints", params={"limit": 1000}).json()["items"]}
+    assert items["10.0.0.9"]["labels"]["location"] == "hel"
+    assert (items["10.8.0.5"]["hostname"], items["10.8.0.5"]["labels"]["location"]) == ("new-02", "tku")

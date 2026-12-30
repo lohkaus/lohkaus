@@ -205,6 +205,37 @@ def test_skip_existing_and_single_servers(client):
     assert "ghost" not in {a["name"] for a in client.get(f"{API}/applications").json()}
 
 
+def test_choose_between_repeated_rows(client):
+    upload(client, "name,ip,zone\nold,10.0.0.1,dmz\n")
+    body = ("name,ip,zone,application,tags\nweb01,10.0.0.1,dmz,shop,a\nold,10.0.0.1,dmz,,\ndb01,10.0.0.2,data,crm,\n"
+            "db02,10.0.0.2 10.0.0.3,,erp,\nsame,10.0.0.4,,,\nsame,10.0.0.4,,,\n")
+    r = upload(client, body, dry_run=True).json()
+    assert (r["received"], r["created"], r["updated"], r["repeated_rows"]) == (6, 3, 1, 3)
+    assert [(x["ip"], x["action"], [y["row"] for y in x["rows"]]) for x in r["repeated"]] == [
+        ("10.0.0.1", "update", [1, 2]), ("10.0.0.2", "create", [3, 4])]
+    assert r["repeated"][0]["rows"][1] == {"row": 2, "name": "old", "fields": []}
+    assert {"field": "zone", "old": None, "new": "data"} in r["repeated"][1]["rows"][0]["fields"]
+    post = lambda rows: client.post(f"{API}/servers/import", files={"file": ("s.csv", body.encode())}, data={"rows": rows})  # noqa: E731
+    for bad in ("10.0.0.1", "10.0.0.1=x", "nope=1", "10.0.0.1=3", "10.9.9.9=1"):
+        assert post(bad).status_code == 422
+    r = post("10.0.0.1=2 10.0.0.2=3").json()
+    assert (r["created"], r["updated"], r["unchanged"], r["repeated_rows"]) == (3, 0, 1, 3)
+    e = eps(client)
+    assert (e["10.0.0.1"]["hostname"], e["10.0.0.2"]["hostname"], e["10.0.0.2"]["zone"], e["10.0.0.3"]["hostname"]) == ("old", "db01", "data", "db02")
+    assert {a["name"] for a in client.get(f"{API}/applications").json()} == {"crm", "erp"}
+    # without a choice the rows are combined and the last one wins
+    upload(client, body)
+    e = eps(client)
+    assert (e["10.0.0.2"]["hostname"], e["10.0.0.2"]["zone"], e["10.0.0.1"]["hostname"]) == ("db02", "data", "old")
+
+
+def test_every_row_of_the_file_is_accounted_for(client):
+    body = "name,ip\na,10.0.0.1\nb,10.0.0.1\nc,\nd,nope\ne,169.254.1.1\nf,10.0.0.2\n"
+    for dry_run in (True, False):
+        r = upload(client, body, dry_run=dry_run).json()
+        assert (r["received"], r["created"], r["repeated_rows"], r["failed"], r["ignored_rows"]) == (6, 2, 1, 2, 1)
+
+
 def test_application_name_in_another_case(client):
     """SQL Server treats "Shop" and "shop" as one application, the other databases as two; neither may fail."""
     upload(client, "ip,application\n10.0.0.1,shop\n")
