@@ -655,6 +655,25 @@ def create_app() -> FastAPI:
         ignored[:] = [r for r in ignored if r["id"] != rid]
         return Response(status_code=204)
 
+    st.sql_ports = []
+
+    @app.get(V + "/settings/sql-ports")
+    def sql_list():
+        return [{"id": None, "protocol": "tcp", "port": 1433, "description": "Default instance", "builtin": True, "created_by": None,
+                 "created_at": None}, *st.sql_ports]
+
+    @app.post(V + "/settings/sql-ports", status_code=201)
+    async def sql_add(request: Request):
+        body = await request.json()
+        st.sql_ports.append({"id": body["port"], "protocol": "tcp", "port": body["port"], "description": body.get("description"),
+                             "builtin": False, "created_by": "anonymous", "created_at": datetime.now(timezone.utc).isoformat()})
+        return st.sql_ports[-1]
+
+    @app.delete(V + "/settings/sql-ports/{pid}", status_code=204)
+    def sql_delete(pid: int):
+        st.sql_ports[:] = [p for p in st.sql_ports if p["id"] != pid]
+        return Response(status_code=204)
+
     @app.post(V + "/servers/import")
     async def servers_import(request: Request, format: str = "", dry_run: bool = False, skip_existing: bool = False):
         form = await request.form()

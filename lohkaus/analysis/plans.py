@@ -367,7 +367,7 @@ def _boundary_denies(lay: Layout, index: dict[str, dict[str, Any]], prob: Proble
                     continue
                 for proto, lo, hi in b.services or [("any", None, None)]:
                     out.append({"src_subnet": sa, "dst_subnet": sb, "protocol": proto, "port": lo,
-                                "port_end": hi if hi != lo else None, "comment": f"boundary {b.name}: {b.describe()}"})
+                                "port_end": hi if hi != lo else None, "callbacks": b.callbacks, "comment": f"boundary {b.name}: {b.describe()}"})
     return out[:1000]
 
 
@@ -401,6 +401,8 @@ def evaluate(
     """
     nodes = {str(n["id"]): n for n in graph.get("nodes", [])}
     ad = AdDomains(nodes, core_services.applied_roles(core_services.detect(graph)))
+    msdtc = core_services.msdtc_callbacks(graph)
+    callbacks: list[dict[str, Any]] = []
     ip_of = {ep["node"]: ip for ip, ep in index.items()}
     intra = inter = external = 0.0
     sub_intra: dict[str, float] = defaultdict(float)
@@ -436,6 +438,11 @@ def evaluate(
             denied = any(a == _zone(sep) and b == _zone(tep) for _n, a, b in prob.deny)
             blocked: set = set()
             if sep is not None and tep is not None:
+                if allowed and not denied and (s, t) in msdtc and bnd_model.allows_callback(
+                        prob.boundaries, sep.get("labels") or {}, tep.get("labels") or {}):
+                    callbacks.append({"src_subnet": sa, "dst_subnet": sb, "callback": True, "applications": [f"{la}->{lb}"],
+                                      "services": [sv for sv in e["services"] if core_services.is_msdtc(sv)]})
+                    blocked.add(core_services.MSDTC)
                 for bd in prob.boundaries:
                     if bd.blocks_pair(sep.get("labels") or {}, tep.get("labels") or {}):
                         if not bd.services or not e.get("services"):
@@ -486,7 +493,7 @@ def evaluate(
     ]
     cidrs = {k: v for k, v in lay.cidrs.items() if v}
     flows = [f for f in flows if f["services"]]
-    rules = firewall.build_rules(flows, cidrs, deny=_boundary_denies(lay, index, prob))
+    rules = firewall.build_rules(flows + callbacks, cidrs, deny=_boundary_denies(lay, index, prob))
 
     counts: Counter = Counter(lay.subnet_of.values())
     subnets = []

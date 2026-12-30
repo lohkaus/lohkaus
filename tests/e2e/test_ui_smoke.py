@@ -520,6 +520,21 @@ def test_admin_ignored_ranges(page):
     no_errors(page)
 
 
+def test_admin_sql_ports(page):
+    goto(page, "admin")
+    page.wait_for_selector("#sql-table >> text=tcp/1433")
+    assert page.locator("#sql-table [data-sql]").count() == 0  # default ports stay
+    page.click("#sql-new")
+    page.fill("dialog input[name=port]", "14330")
+    page.fill("dialog input[name=description]", "FINANCE")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#sql-table tr:has-text('FINANCE') >> text=tcp/14330")
+    page.click("#sql-table [data-sql]")
+    page.click("dialog [data-yes]")
+    page.wait_for_function("() => !document.querySelector('#sql-table').innerText.includes('14330')")
+    no_errors(page)
+
+
 def test_admin_tokens_and_audit(page):
     goto(page, "admin")
     page.wait_for_selector("#tok-table tbody tr")

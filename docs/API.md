@@ -102,6 +102,12 @@ Addresses the server list and CMDB imports leave out. `0.0.0.0/32` and `169.254.
 - `POST /api/v1/settings/ignored-ranges` `{"cidr": "192.168.122.0/24", "description": "libvirt"}` -> 201; 409 when already listed, 422 for an invalid range
 - `DELETE /api/v1/settings/ignored-ranges/{id}` -> 204
 
+### SQL Server ports (admin)
+Ports that identify the core service `mssql` ([SQL Server](#core-services)). `tcp/1433`, `udp/1434` and `tcp/135` (MSDTC) are built in; admins add the static TCP ports of other instances. UI: "Admin → SQL Server ports".
+- `GET /api/v1/settings/sql-ports` -> `[{"id", "protocol", "port", "description", "builtin", "created_by", "created_at"}]` (`id` is null for the built-in ports)
+- `POST /api/v1/settings/sql-ports` `{"port": 14330, "description": "SQL01\\FINANCE"}` -> 201; 409 when it is already listed or a port of another core service, 422 for an invalid port
+- `DELETE /api/v1/settings/sql-ports/{id}` -> 204
+
 ### Applications
 - `GET /api/v1/applications` -> `[Application]` = `{id, name, description, owner, environment, criticality, zone, dedicated_zone, tags, endpoint_count}`
   `tags` is a JSON object (dict), e.g. `{"pci": true, "team": "shop"}`.
@@ -206,10 +212,16 @@ Graph nodes carry `labels` (endpoint: its labels; application: the labels all it
   `rows` sorted by connections; `services` / `applications` = top 5 (`applications` are `src->dst` app names, hostname or IP for unmapped endpoints).
 
 ### Core services
-Shared infrastructure that most systems talk to: DNS, Active Directory / LDAP / Kerberos, NTP, DHCP, logging / SIEM, monitoring, backup, patching / configuration management, web proxy, mail relay, jump hosts, file servers, CI/CD agents, security scanners and VPN gateways (`analysis/core_services.py`).
+Shared infrastructure that most systems talk to: DNS, Active Directory / LDAP / Kerberos, NTP, DHCP, logging / SIEM, monitoring, backup, patching / configuration management, web proxy, mail relay, jump hosts, SQL servers, file servers, CI/CD agents, security scanners and VPN gateways (`analysis/core_services.py`).
 - `GET /api/v1/core-services?level=endpoint|application&min_clients=3&min_share=0.1&source=` -> `{level, items, roles}`. A node is detected for a role when at least `max(min_clients, ceil(min_share * internal hosts))` distinct internal client hosts reach it on one of the role's fan-in ports (e.g. `udp/53`, `tcp/389`, `udp/123`, `udp/514`), or it reaches that many hosts on the role's fan-out ports (jump hosts on `tcp/22`, `tcp/3389`, `tcp/5985`; monitoring on `tcp/10050`, `tcp/9100`, `udp/161`; backup agents). DNS (`udp/53`, `tcp/53`) and SMB (`tcp/445`) also belong to the `directory` role (Active Directory), but do not identify it: a server that is detected on the AD ports (e.g. `tcp/88`, `tcp/389`) or marked as `directory` has them covered by the role and is not listed as DNS, while SMB to any other server is never detected as a core service. Other services with a fan-in of at least 25% of the hosts are listed as `shared` suggestions and never applied automatically.
   Item: `{node, label, application, ips, endpoint_count, zone, environment, role, role_label, direction (in | out), services, clients, share, source (detected | confirmed | generic), override, applied}`. `roles`: `[{role, label, in: ["udp/53"], out: [...]}]`.
 - `PUT /api/v1/core-services` `{"ips": [...], "role": "dns"}` sets the endpoint label `core_service`: a role confirms (applied even when not detected), `"none"` rejects a detection, `null` clears the mark. -> `{updated, matched, missing, role}`. At application level an application carries the mark when at least half of its endpoints do. The roles `file` (file server), `cicd` (CI/CD agent), `scanner` (security scanner), `vpn` (VPN gateway) and `infra` (other infrastructure) have no well-known ports: they are never detected, only marked by hand, and get per-subnet firewall rules instead of a broad one. In a server list, use the tag `core_service=<role>` or the server type `infra`.
+
+**SQL Server** (`mssql`): detected by `tcp/1433`, `udp/1434` and the [static ports of an admin](#sql-server-ports-admin). SQL servers get shared-services subnets like the other roles, but one rule per client subnet instead of a broad one, and they stay on the flow map and the Risk page. MSDTC (`tcp/135`) belongs to the role in both directions, but identifies nothing. When a client uses a SQL port of a server and that server connects back to the client on `tcp/135`, that callback:
+- is allowed by a [`server_type_access`](#segmentation-policies) policy that only allows the client's type to connect to the server's type. Its allow rule comes before that policy's deny rules. A `boundary` or `deny_flow` policy still blocks it;
+- is left out of the risky crossings with `infra=hide`, together with `tcp/135` from that client to the server (`infra.hidden_msdtc` counts them).
+
+This goes by traffic, so it needs no mark. After `tcp/135`, MSDTC moves to a dynamic RPC port (49152-65535 unless limited in Windows); the callback exception does not cover that port.
 
 **Active Directory domains** (`analysis/ad_domains.py`). The AD ports (`tcp/udp 53, 88, 389, 464`, `tcp 445, 636, 3268, 3269`) are only allowed to domain controllers of the client's own [domain](#endpoints). It applies to every `directory` core service with a known domain, in recommendations and re-subnet plans:
 - Traffic on the AD ports from another domain, from an endpoint without a known domain or from an external address gets no allow rule and is reported as an `ad_domain` violation. This includes domain controllers of other domains, so trusts between domains need rules of their own. Other ports are not affected.

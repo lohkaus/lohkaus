@@ -18,6 +18,14 @@ controllers). They belong to the role once a node has it (services, clients, bro
 make a node a candidate. A node that qualifies for such a role is not a candidate for the role that owns the
 shared port: a domain controller that serves DNS is ``directory``, not ``dns``.
 
+SQL Server
+----------
+``mssql`` owns the default ports and the static ports an admin defined (``sql_ports`` of the graph, see
+``POST /api/v1/settings/sql-ports``). Unlike the other detected roles it holds the data of single
+applications, so it keeps per-subnet firewall rules (``broad``) and stays visible on the flow map and the Risk page
+(``hide``). MSDTC, the distributed transaction coordinator, makes the SQL server connect back to its client on the
+RPC endpoint mapper (tcp/135): see :func:`msdtc_callbacks`.
+
 Nodes with a high fan-in on some other single service are reported as ``generic`` suggestions (role
 ``shared``); they are never applied automatically.
 
@@ -36,9 +44,12 @@ from typing import Any, Iterable
 
 NONE = "none"
 GENERIC = "shared"
+SQL_ROLE = "mssql"
+MSDTC = ("tcp", 135)
 
 # role -> label, fan-in ports (clients connect to the service), fan-out ports (the service connects out),
-# shared = more fan-in ports of the role that do not identify it (see "Detection" above)
+# shared / shared_out = more fan-in / fan-out ports of the role that do not identify it (see "Detection" above),
+# broad = False: per-subnet firewall rules, hide = False: stays on the flow map
 ROLES: dict[str, dict[str, Any]] = {
     "dns": {"label": "DNS", "in": [("udp", 53), ("tcp", 53)], "out": []},
     "directory": {
@@ -78,6 +89,15 @@ ROLES: dict[str, dict[str, Any]] = {
         "in": [],
         "out": [("tcp", 22), ("tcp", 3389), ("tcp", 5985), ("tcp", 5986)],
     },
+    "mssql": {
+        "label": "SQL Server",
+        "in": [("tcp", 1433), ("udp", 1434)],  # default instance, SQL Server Browser
+        "out": [],
+        "shared": [("tcp", 135)],  # MSDTC, in both directions
+        "shared_out": [("tcp", 135)],
+        "broad": False,
+        "hide": False,
+    },
     # no well-known ports: never detected, only marked by hand. Their ports are either shared with other roles
     # (SMB on domain controllers, SSH from jump hosts) or too risky to open to every subnet without a decision.
     "file": {"label": "File server", "in": [], "out": []},
@@ -109,14 +129,43 @@ def _svc(sv: dict) -> tuple[str, int] | None:
     return (str(sv.get("protocol") or "").lower(), port)
 
 
-def role_ports(role: str) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
-    """(fan-in ports including the shared ones, fan-out ports) of ``role``."""
+def role_ports(role: str, sql_ports: Iterable[int] = ()) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
+    """(fan-in ports, fan-out ports) of ``role``, both including the shared ones."""
     d = ROLES.get(role, {})
-    return [*d.get("in", []), *d.get("shared", [])], list(d.get("out", []))
+    own = [*d.get("in", []), *(("tcp", p) for p in sql_ports if role == SQL_ROLE)]
+    return [*own, *d.get("shared", [])], [*d.get("out", []), *d.get("shared_out", [])]
+
+
+def sql_services(graph: dict[str, Any]) -> set[tuple[str, int]]:
+    """Services that identify a SQL server: the default ports and the admin's static ports."""
+    return {*ROLES[SQL_ROLE]["in"], *(("tcp", int(p)) for p in graph.get("sql_ports") or [])}
+
+
+def msdtc_callbacks(graph: dict[str, Any]) -> set[tuple[str, str]]:
+    """(SQL server, client) node pairs with an MSDTC callback: the client uses a SQL port of the server, and the
+    server connects back to that client on tcp/135. Judged by traffic, so it needs no core service mark."""
+    sql = sql_services(graph)
+    clients: set[tuple[str, str]] = set()
+    rpc: set[tuple[str, str]] = set()
+    for e in graph.get("edges", []):
+        s, t = str(e["source"]), str(e["target"])
+        actions = e.get("actions")
+        if s == t or (actions and "allow" not in actions):
+            continue
+        keys = {_svc(sv) for sv in e.get("services") or []}
+        if keys & sql:
+            clients.add((t, s))
+        if MSDTC in keys:
+            rpc.add((s, t))
+    return clients & rpc
+
+
+def is_msdtc(sv: dict) -> bool:
+    return _svc(sv) == MSDTC
 
 
 def in_services(role: str) -> set[tuple[str, int]]:
-    """Every fan-in port of ``role``, also the shared ones."""
+    """Every fan-in port of ``role``, also the shared ones (without the SQL ports an admin defined)."""
     return set(role_ports(role)[0])
 
 
@@ -146,6 +195,7 @@ def detect(
     need = max(int(min_clients), math.ceil(float(min_share) * total)) if total else int(min_clients)
     need_generic = max(int(generic_min_clients), math.ceil(float(generic_share) * total)) if total else 0
 
+    in_role = {**dict.fromkeys(sql_services(graph), SQL_ROLE), **_IN}
     # (node, role, direction) -> {"peers": set, "services": set}
     hits: dict[tuple[str, str, str], dict[str, set]] = defaultdict(lambda: {"peers": set(), "services": set()})
     generic: dict[tuple[str, tuple[str, int]], set] = defaultdict(set)
@@ -163,7 +213,7 @@ def detect(
                 continue
             if key in _SHARED:
                 shared[(t, key)].add(s)
-            role = _IN.get(key)
+            role = in_role.get(key)
             if role:
                 h = hits[(t, role, "in")]
                 h["peers"].add(s)
@@ -188,7 +238,7 @@ def detect(
             if (nid, key) in shared:
                 h["peers"] |= shared[(nid, key)]
                 h["services"].add(key)
-                hits.pop((nid, _IN.get(key, ""), "in"), None)
+                hits.pop((nid, in_role.get(key, ""), "in"), None)
 
     best: dict[str, dict[str, Any]] = {}
     for (nid, role, direction), h in hits.items():
@@ -210,6 +260,10 @@ def detect(
         if cur is None or clients > cur["clients"]:
             best[nid] = {"role": GENERIC, "direction": "in", "services": {key}, "clients": clients, "source": "generic"}
 
+    for sql, _client in msdtc_callbacks(graph):
+        if best.get(sql, {}).get("role") == SQL_ROLE:
+            best[sql]["services"].add(MSDTC)
+
     # overrides from labels
     for nid, n in internal.items():
         ov = n.get("core_service")
@@ -225,7 +279,7 @@ def detect(
             cur["source"] = "confirmed"
             cur["override"] = ov
         else:
-            ports_in, ports_out = role_ports(ov)
+            ports_in, ports_out = role_ports(ov, graph.get("sql_ports") or [])
             best[nid] = {"role": ov, "direction": "out" if ports_out and not ports_in else "in",
                          "services": set(ports_in or ports_out),
                          "clients": (cur or {}).get("clients", 0), "source": "confirmed", "override": ov}
@@ -262,11 +316,11 @@ def infra_ips(endpoints: dict[str, dict[str, Any]], graph: dict[str, Any]) -> di
 
     ``endpoints``: ip -> ``{core_service, server_type, external}``; ``graph``: endpoint-level graph of the
     allowed internal traffic (what :func:`detect` gets for Inventory -> Core services). A server counts when it is a
-    confirmed or detected core service or has the server type ``infra``; ``core_service=none`` always wins.
+    confirmed or detected core service (except roles with ``hide`` = False) or has the server type ``infra``; ``core_service=none`` always wins.
     """
     out: dict[str, str] = {}
     for c in detect(graph):
-        if c["applied"]:
+        if c["applied"] and ROLES[c["role"]].get("hide", True):
             out.update(dict.fromkeys(c["ips"], c["role"]))
     for ip, ep in endpoints.items():
         if ep.get("external"):
@@ -274,7 +328,7 @@ def infra_ips(endpoints: dict[str, dict[str, Any]], graph: dict[str, Any]) -> di
         mark = ep.get("core_service")
         if mark == NONE:
             out.pop(ip, None)
-        elif mark:
+        elif mark and ROLES.get(str(mark), {}).get("hide", True):
             out[ip] = str(mark)
         elif str(ep.get("server_type") or "").strip().lower() == "infra":
             out.setdefault(ip, "infra")

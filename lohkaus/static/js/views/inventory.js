@@ -363,13 +363,14 @@ async function renderCore(body) {
   setHTML(body, html`<div class="grid side">
     <div class="card">
       <h2>Mark a core service</h2>
-      <p class="small muted">Shared infrastructure that most systems talk to. The optimizer gives core services shared-services subnets and one broad-but-explicit rule per service (from every internal subnet), so they don't pull everything into one group. The <a href="#/map">Flow map</a> hides them by default. Use “Other infrastructure” for infra servers that fit no other role.</p>
+      <p class="small muted">Shared infrastructure that most systems talk to. The optimizer gives core services shared-services subnets and one broad-but-explicit rule per service (from every internal subnet), so they don't pull everything into one group. The <a href="#/map">Flow map</a> hides them by default, except SQL servers, which also keep one rule per subnet. Use “Other infrastructure” for infra servers that fit no other role.</p>
       <form id="core-mark">
         <label class="field">IP addresses<textarea name="ips" rows="3" placeholder="10.30.0.8, 10.30.0.9"></textarea></label>
         <label class="field" style="margin-top:10px">Role<select name="role" required>${roleOpts('')}</select></label>
         <div class="form-actions"><button class="btn primary" type="submit">Mark</button></div>
       </form>
       <h3 style="margin-top:16px">Well-known ports</h3>
+      <p class="small muted">Admins can add static SQL Server ports under <b>Admin</b>.</p>
       <table class="tbl small"><tbody>${roles.map((r) => html`<tr><td>${r.label}</td><td class="mono">${[...r.in.map((x) => 'in ' + x), ...r.out.map((x) => 'out ' + x)].join(', ')}</td></tr>`)}</tbody></table>
     </div>
     <div class="card flush">

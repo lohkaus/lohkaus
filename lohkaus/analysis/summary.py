@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import Any, Iterable
 
 from . import risk
+from .core_services import is_msdtc, msdtc_callbacks
 from .optimizer import EXTERNAL_ZONE
 from .plans import (
     Layout,
@@ -65,6 +66,7 @@ def _forbidden_traffic(graph: dict, index: dict[str, dict[str, Any]], policy: di
         return {"flows": 0, "connections": 0, "examples": []}
     ep_of_node = {ep["node"]: ep for ep in index.values()}
     nodes = {str(n["id"]): n for n in graph.get("nodes", [])}
+    msdtc = msdtc_callbacks(graph)
     flows = conns = 0
     examples: dict[str, int] = {}
     for e in graph.get("edges", []):
@@ -83,7 +85,9 @@ def _forbidden_traffic(graph: dict, index: dict[str, dict[str, Any]], policy: di
                 if not bd.blocks_pair(sep.get("labels") or {}, tep.get("labels") or {}):
                     continue
                 svcs = e.get("services") or []
-                if not bd.services or not svcs:
+                if bd.callbacks and (s, t) in msdtc:  # the callback of a SQL server to its client is allowed
+                    hit = sum(float(sv.get("connections") or 0) for sv in svcs if not is_msdtc(sv))
+                elif not bd.services or not svcs:
                     hit = float(e.get("connections") or 0)
                 else:
                     hit = sum(float(sv.get("connections") or 0) for sv in svcs

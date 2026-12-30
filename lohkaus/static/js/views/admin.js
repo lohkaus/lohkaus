@@ -13,7 +13,7 @@ export async function render(el) {
     setHTML(el, emptyState('Admins only', `Your role (${session.role || 'none'}) can't open the admin view.`));
     return null;
   }
-  setHTML(el, html`<div class="page-head"><h1>Admin</h1><span class="sub">API tokens, ignored IP ranges, AI chat links and audit log</span></div>
+  setHTML(el, html`<div class="page-head"><h1>Admin</h1><span class="sub">API tokens, ignored IP ranges, SQL Server ports, AI chat links and audit log</span></div>
     ${authOff ? html`<div class="card note" id="auth-off-note" style="margin-bottom:16px"><b>Authentication is off</b> (<code>LOHKAUS_AUTH_MODE=none</code>).
       Reads are open${session.api_key_required ? ' and writes need the API key' : ' and so are writes'}. API tokens still work for exporters; set
       <code>LOHKAUS_AUTH_MODE=oidc</code> to require sign-in (see README → Authentication).</div>` : ''}
@@ -26,6 +26,11 @@ export async function render(el) {
       <div class="card-head" style="padding:12px 16px"><h2>Ignored IP ranges</h2><span class="sub small muted">the server list and CMDB imports leave these addresses out; servers already in Lohkaus stay as they are</span>
         <span class="spacer"></span><button class="btn primary" id="ign-new">+ Add range</button></div>
       <div id="ign-list">${loading()}</div>
+    </div>
+    <div class="card flush" style="margin-bottom:16px">
+      <div class="card-head" style="padding:12px 16px"><h2>SQL Server ports</h2><span class="sub small muted">ports of the core service SQL Server; add the static ports of named instances</span>
+        <span class="spacer"></span><button class="btn primary" id="sql-new">+ Add port</button></div>
+      <div id="sql-list">${loading()}</div>
     </div>
     <div class="card flush" style="margin-bottom:16px">
       <div class="card-head" style="padding:12px 16px"><h2>AI chat links</h2><span class="sub small muted">short-lived MCP links for reviewing recommendations in an AI chat or coding agent: create one from a recommendation (✦ Review in AI chat)</span></div>
@@ -41,13 +46,14 @@ export async function render(el) {
     </div>`);
   el.querySelector('#tok-new').onclick = tokenForm;
   el.querySelector('#ign-new').onclick = ignoredForm;
+  el.querySelector('#sql-new').onclick = sqlPortForm;
   el.querySelector('#audit-flt').onsubmit = (e) => {
     e.preventDefault();
     const f = formData(e.target);
     auditFilter = { action: f.action, actor: f.actor, offset: 0 };
     loadAudit();
   };
-  await Promise.all([loadTokens(), loadIgnored(), loadChatLinks(), loadAudit()]);
+  await Promise.all([loadTokens(), loadIgnored(), loadSqlPorts(), loadChatLinks(), loadAudit()]);
   return () => { root = null; };
 }
 
@@ -104,6 +110,39 @@ function ignoredForm() {
       const r = await api.post('/settings/ignored-ranges', formData(form));
       toast(`${r.cidr} is now ignored by server imports`, 'success');
       loadIgnored();
+      loadAudit();
+    },
+  });
+}
+
+async function loadSqlPorts() {
+  const box = root && root.querySelector('#sql-list');
+  if (!box) return;
+  let list;
+  try { list = (await api.get('/settings/sql-ports')) || []; } catch (e) { setHTML(box, emptyState('Could not load SQL Server ports', e.message)); return; }
+  setHTML(box, html`<div class="table-wrap"><table class="tbl" id="sql-table"><thead><tr><th>Port</th><th>Description</th><th>Added</th><th></th></tr></thead>
+    <tbody>${list.map((p) => html`<tr><td class="mono">${p.protocol}/${p.port}</td><td>${p.description || html`<span class="faint">–</span>`}</td>
+      <td class="small nowrap">${p.builtin ? html`<span class="badge">built-in</span>` : html`${fmtDate(p.created_at)}${p.created_by ? html`<span class="muted"> by ${p.created_by}</span>` : ''}`}</td>
+      <td class="right">${p.builtin ? '' : html`<button class="btn small danger" data-sql="${p.id}">Remove</button>`}</td></tr>`)}</tbody></table></div>`);
+  box.onclick = async (e) => {
+    const b = e.target.closest('[data-sql]');
+    if (!b) return;
+    const p = list.find((x) => String(x.id) === b.dataset.sql);
+    if (!p || !(await confirmDialog(`Remove tcp/${p.port}? Servers are no longer detected as SQL Server by this port.`, { okLabel: 'Remove' }))) return;
+    try { await api.del(`/settings/sql-ports/${p.id}`); toast('Port removed', 'success'); loadSqlPorts(); loadAudit(); } catch (err) { toastError(err); }
+  };
+}
+
+function sqlPortForm() {
+  openModal('Add a SQL Server port', html`<div class="form-grid">
+    <label class="field">TCP port *<input type="number" name="port" required min="1" max="65535" placeholder="14330"></label>
+    <label class="field">Description<input type="text" name="description" maxlength="500" placeholder="e.g. SQL01\\FINANCE"></label></div>`, {
+    submitLabel: 'Add port',
+    onSubmit: async (form) => {
+      const d = formData(form);
+      const p = await api.post('/settings/sql-ports', { port: Number(d.port), description: d.description || null });
+      toast(`tcp/${p.port} is now a SQL Server port`, 'success');
+      loadSqlPorts();
       loadAudit();
     },
   });

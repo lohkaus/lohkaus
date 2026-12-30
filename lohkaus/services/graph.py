@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Application, Endpoint, Flow, Source
+from ..models import Application, Endpoint, Flow, Source, SqlPort
 from ..analysis import core_services, labels as label_model
 
 LEVELS = ("application", "endpoint")
@@ -215,6 +215,9 @@ def build_graph(
     if infra:
         out["infra"] = {"mode": infra, "servers": len(infra_seen), "hidden_servers": len(infra_seen & hidden_ips),
                         "hidden_connections": infra_connections}
+    sql_ports = sorted(db.scalars(select(SqlPort.port)))
+    if sql_ports:
+        out["sql_ports"] = sql_ports  # for the core service detection
     if facet_acc is not None:
         out["available"] = facet_acc.result(endpoints)
     return out

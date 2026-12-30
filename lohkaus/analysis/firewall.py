@@ -105,8 +105,10 @@ def build_rules(
 
     ``flows``: [{"src_subnet", "dst_subnet", "services": [{"protocol", "port", "connections"}],
     "applications": ["a->b"], "external_addresses": [...]}]; ``cidrs``: subnet name -> CIDR.
+    Flows with ``callback`` (MSDTC) come before the ``deny`` entries with ``callbacks`` (one-way boundaries), and
+    after every other deny.
     """
-    agg: dict[tuple[str, str, str, int | None], dict] = {}
+    agg: dict[tuple[str, str, str, int | None, bool], dict] = {}
     for f in flows:
         src, dst = f["src_subnet"], f["dst_subnet"]
         if src == dst:
@@ -115,19 +117,19 @@ def build_rules(
             proto = str(sv.get("protocol") or ANY).lower()
             port = sv.get("port")
             port = int(port) if port is not None and int(port) >= 0 else None
-            key = (src, dst, proto, port)
+            key = (src, dst, proto, port, bool(f.get("callback")))
             rec = agg.setdefault(key, {"connections": 0.0, "applications": set(), "external": set()})
             rec["connections"] += float(sv.get("connections") or 0)
             rec["applications"].update(f.get("applications") or [])
             rec["external"].update(f.get("external_addresses") or [])
 
     # (src, dst, proto) -> sorted ports; collapse contiguous runs
-    grouped: dict[tuple[str, str, str], list[tuple[int | None, dict]]] = defaultdict(list)
-    for (src, dst, proto, port), rec in agg.items():
-        grouped[(src, dst, proto)].append((port, rec))
+    grouped: dict[tuple[str, str, str, bool], list[tuple[int | None, dict]]] = defaultdict(list)
+    for (src, dst, proto, port, callback), rec in agg.items():
+        grouped[(src, dst, proto, callback)].append((port, rec))
 
     raw: list[dict] = []
-    for (src, dst, proto), items in grouped.items():
+    for (src, dst, proto, callback), items in grouped.items():
         items.sort(key=lambda x: (-1 if x[0] is None else x[0]))
         runs: list[list[tuple[int | None, dict]]] = []
         for port, rec in items:
@@ -163,6 +165,7 @@ def build_rules(
                     "connections": int(round(conns)),
                     "applications": sorted(apps),
                     "external_addresses": sorted(ext)[:MAX_LISTED_ADDRESSES],
+                    "callback": callback,
                 }
             )
 
@@ -179,7 +182,8 @@ def build_rules(
     denies = []
     seen: set = set()
     for d in deny or []:
-        key = (d["src_subnet"], d["dst_subnet"], d["protocol"], d.get("port"), d.get("port_end"))
+        key = (d["src_subnet"], d["dst_subnet"], d["protocol"], d.get("port"), d.get("port_end"),
+               bool(d.get("callbacks")))
         if key in seen:
             continue
         seen.add(key)
@@ -188,9 +192,10 @@ def build_rules(
             "dst_subnet": d["dst_subnet"], "dst_cidr": cidrs.get(d["dst_subnet"], ANY),
             "protocol": str(d.get("protocol") or ANY).lower(), "port": d.get("port"), "port_end": d.get("port_end"),
             "action": "deny", "connections": 0, "applications": [], "external_addresses": [],
-            "deny_comment": d.get("comment") or "deny",
+            "deny_comment": d.get("comment") or "deny", "callbacks": bool(d.get("callbacks")),
         })
-    raw = denies + raw
+    raw = ([d for d in denies if not d["callbacks"]] + [r for r in raw if r["callback"]]
+           + [d for d in denies if d["callbacks"]] + [r for r in raw if not r["callback"]])
     rules = []
     for i, r in enumerate(raw, start=1):
         port = _port_str(r)
@@ -203,6 +208,8 @@ def build_rules(
         if r["action"] == "deny":
             r["name"] = "deny_" + r["name"]
             r["comment"] = r.pop("deny_comment")
+        if r.get("callback"):
+            r["comment"] = "MSDTC callback of a SQL server to its client; " + r["comment"]
         if INTERNAL in (r["src_subnet"], r["dst_subnet"]):
             r["comment"] = "core service, every internal subnet; " + r["comment"]
         out = {k: r[k] for k in RULE_KEYS}

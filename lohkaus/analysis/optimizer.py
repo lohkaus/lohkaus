@@ -479,6 +479,7 @@ class Problem:
         dcs = self.core_roles if mode != "off" else core_svc.applied_roles(core_svc.detect(self.graph), "confirmed")
         self.ad = AdDomains(self.nodes, dcs)
         self.notes.extend(self.ad.notes())
+        self.msdtc = core_svc.msdtc_callbacks(self.graph)
 
     @property
     def env_isolation(self) -> bool:
@@ -768,12 +769,19 @@ class Problem:
                     hit["services"].add(_svc_label(sv.get("protocol"), sv.get("port")))
             # deny-first boundaries: services of this node pair that must get no allow rule
             blocked: set = set()
+            callback = 0.0  # connections of an MSDTC callback that a one-way boundary lets through
             if self.boundaries and allowed and s != t and s not in self.external and t not in self.external:
                 ls, lt = self.nodes[s].get("labels") or {}, self.nodes[t].get("labels") or {}
+                exempt = (s, t) in self.msdtc and bnd_model.allows_callback(self.boundaries, ls, lt)
+                if exempt:
+                    callback = sum(float(sv.get("connections") or 0) for sv in services if core_svc.is_msdtc(sv))
+                    blocked.add(core_svc.MSDTC)  # its rule is made apart, see firewall_flows
                 for b in self.boundaries:
                     if not b.blocks_pair(ls, lt):
                         continue
                     svcs = services or [{"protocol": "any", "port": None, "connections": conns}]
+                    if exempt:
+                        svcs = [sv for sv in svcs if not core_svc.is_msdtc(sv)]
                     hit_svcs = [sv for sv in svcs if b.blocks_service(sv.get("protocol"), sv.get("port"))]
                     if not hit_svcs:
                         continue
@@ -795,8 +803,9 @@ class Problem:
                     rec = self.uedges.setdefault(
                         (su, tu),
                         {"connections": 0.0, "bytes": 0.0, "services": Counter(), "allowed": False, "pairs": set(),
-                         "blocked": set()},
+                         "blocked": set(), "callback": 0.0},
                     )
+                    rec["callback"] += callback * f
                     rec["blocked"] |= blocked
                     rec["connections"] += conns * f
                     rec["bytes"] += byts * f
@@ -1311,7 +1320,9 @@ class Problem:
         """May a core unit's role services get one broad rule (every internal subnet) instead of one per subnet?
 
         Not when a deny policy names the core unit's zone on that side: the broad rule would open it. Nor for
-        domain controllers with a known domain, which only serve the subnets of that domain."""
+        domain controllers with a known domain, which only serve the subnets of that domain, or SQL servers."""
+        if not core_svc.ROLES.get(self.units[uid].core or "", {}).get("broad", True):
+            return False
         zone = self.units[uid].zone
         if direction == "in":
             if any(nid in self.ad.dcs for nid in self.units[uid].nodes):
@@ -1336,6 +1347,7 @@ class Problem:
                     for svc in b.services or [("any", None, None)]:
                         out.append({"src_subnet": gname[ga], "dst_subnet": gname[gb], "protocol": svc[0],
                                     "port": svc[1], "port_end": svc[2] if svc[2] != svc[1] else None,
+                                    "callbacks": b.callbacks,
                                     "comment": f"boundary {b.name}: {b.describe()}"})
                         if len(out) >= MAX_BOUNDARY_DENY_RULES:
                             self.notes.append(f"boundary deny rules capped at {MAX_BOUNDARY_DENY_RULES}")
@@ -1388,6 +1400,10 @@ class Problem:
                     broad_in = core_svc.in_services(cb)
                 if ca and self.broad_core_rules(a, "out"):
                     broad_out = core_svc.out_services(ca)
+            if rec["callback"]:
+                flows.append({"src_subnet": sa, "dst_subnet": sb, "callback": True,
+                              "services": [{"protocol": "tcp", "port": 135, "connections": rec["callback"]}],
+                              "applications": sorted(f"{s}->{t}" for s, t in rec["pairs"])})
             blocked = rec.get("blocked") or set()
             if "*" in blocked:
                 continue

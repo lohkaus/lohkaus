@@ -92,7 +92,8 @@ function renderCrossings(body) {
     <div class="card-head" style="padding:12px 16px"><h2>${fmtNum(total)} risky flows crossing a border${total > rows.length ? `, top ${fmtNum(rows.length)} shown` : ''}</h2>
       <div class="chips">${bySvc.map(([k, v]) => html`<span class="badge">${k} ${fmtNum(v.flows)}</span>`)}</div><span class="spacer"></span>
       ${hidden ? html`<span class="muted small" id="rk-infra-hidden">${fmtNum(hidden)} flows of ${fmtNum(st.data.infra.hidden_servers)} infra server${st.data.infra.hidden_servers > 1 ? 's' : ''} hidden</span>` : ''}
-      <label class="check small nowrap" title="Active Directory, DNS, monitoring, backup, jump hosts… as marked in Inventory → Core services. Host scores still count their traffic."><input type="checkbox" id="rk-infra" ${st.infra === 'hide' ? 'checked' : ''}> Hide infra servers</label>
+      ${st.data.infra?.hidden_msdtc ? html`<span class="muted small" id="rk-msdtc-hidden">${fmtNum(st.data.infra.hidden_msdtc)} MSDTC flow${st.data.infra.hidden_msdtc > 1 ? 's' : ''} hidden</span>` : ''}
+      <label class="check small nowrap" title="Active Directory, DNS, monitoring, backup, jump hosts… as marked in Inventory → Core services, and MSDTC (tcp/135) between a SQL server and its client. SQL servers themselves stay visible. Host scores still count their traffic."><input type="checkbox" id="rk-infra" ${st.infra === 'hide' ? 'checked' : ''}> Hide infra servers</label>
       <button class="btn small" id="rk-csv">⇩ CSV</button></div>
     <div class="chips" id="rk-crosses" role="group" aria-label="Filter by what the flow crosses" style="padding:0 16px 10px;align-items:center"><span class="small muted">Crosses</span>
       ${CROSS_TYPES.map(([k, label, tip]) => html`<button type="button" class="chip ${st.crossHidden.has(k) ? '' : 'active'}" data-cross="${k}" aria-pressed="${st.crossHidden.has(k) ? 'false' : 'true'}" title="${tip}">${label} ${fmtNum(types[k])}</button>`)}

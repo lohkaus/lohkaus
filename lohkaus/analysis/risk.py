@@ -287,7 +287,6 @@ def target_reach(result: dict[str, Any]) -> Reach:
         for b in names:
             if a == b:
                 continue
-            denied_all = False
             denied: list[tuple] = []
             allowed_any = allowed_risky = False
             for rule in rules:
@@ -300,8 +299,7 @@ def target_reach(result: dict[str, Any]) -> Reach:
                     if rule.get("name") == "default-deny":
                         break
                     if svc[1] is None:
-                        denied_all = True
-                        break
+                        break  # an allow rule before it (MSDTC callback) still counts
                     denied.append(svc)
                     continue
                 if svc in denied:
@@ -310,7 +308,7 @@ def target_reach(result: dict[str, Any]) -> Reach:
                 if _risky_or_any(svc[0], svc[1]) or (svc[2] is not None and any(
                         pp == svc[0] and int(svc[1]) <= port <= int(svc[2]) for pp, port in RISKY_PORTS)):
                     allowed_risky = True
-            if allowed_any and not denied_all:
+            if allowed_any:
                 r.add_edge(a, b, allowed_risky)
     return r
 
