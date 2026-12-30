@@ -13,7 +13,7 @@ export async function render(el) {
     setHTML(el, emptyState('Admins only', `Your role (${session.role || 'none'}) can't open the admin view.`));
     return null;
   }
-  setHTML(el, html`<div class="page-head"><h1>Admin</h1><span class="sub">API tokens, ignored IP ranges, SQL Server ports, AI chat links and audit log</span></div>
+  setHTML(el, html`<div class="page-head"><h1>Admin</h1><span class="sub">API tokens, ignored IP ranges, SQL Server and RPC ports, AI chat links and audit log</span></div>
     ${authOff ? html`<div class="card note" id="auth-off-note" style="margin-bottom:16px"><b>Authentication is off</b> (<code>LOHKAUS_AUTH_MODE=none</code>).
       Reads are open${session.api_key_required ? ' and writes need the API key' : ' and so are writes'}. API tokens still work for exporters; set
       <code>LOHKAUS_AUTH_MODE=oidc</code> to require sign-in (see README → Authentication).</div>` : ''}
@@ -33,6 +33,11 @@ export async function render(el) {
       <div id="sql-list">${loading()}</div>
     </div>
     <div class="card flush" style="margin-bottom:16px">
+      <div class="card-head" style="padding:12px 16px"><h2>Dynamic RPC ports</h2><span class="sub small muted">MSDTC between SQL servers and their clients uses tcp/135 and this range of the destination's environment</span>
+        <span class="spacer"></span><button class="btn primary" id="rpc-new">Set range</button></div>
+      <div id="rpc-list">${loading()}</div>
+    </div>
+    <div class="card flush" style="margin-bottom:16px">
       <div class="card-head" style="padding:12px 16px"><h2>AI chat links</h2><span class="sub small muted">short-lived MCP links for reviewing recommendations in an AI chat or coding agent: create one from a recommendation (✦ Review in AI chat)</span></div>
       <div id="chat-links">${loading()}</div>
     </div>
@@ -47,13 +52,14 @@ export async function render(el) {
   el.querySelector('#tok-new').onclick = tokenForm;
   el.querySelector('#ign-new').onclick = ignoredForm;
   el.querySelector('#sql-new').onclick = sqlPortForm;
+  el.querySelector('#rpc-new').onclick = rpcRangeForm;
   el.querySelector('#audit-flt').onsubmit = (e) => {
     e.preventDefault();
     const f = formData(e.target);
     auditFilter = { action: f.action, actor: f.actor, offset: 0 };
     loadAudit();
   };
-  await Promise.all([loadTokens(), loadIgnored(), loadSqlPorts(), loadChatLinks(), loadAudit()]);
+  await Promise.all([loadTokens(), loadIgnored(), loadSqlPorts(), loadRpcRanges(), loadChatLinks(), loadAudit()]);
   return () => { root = null; };
 }
 
@@ -143,6 +149,43 @@ function sqlPortForm() {
       const p = await api.post('/settings/sql-ports', { port: Number(d.port), description: d.description || null });
       toast(`tcp/${p.port} is now a SQL Server port`, 'success');
       loadSqlPorts();
+      loadAudit();
+    },
+  });
+}
+
+async function loadRpcRanges() {
+  const box = root && root.querySelector('#rpc-list');
+  if (!box) return;
+  let list;
+  try { list = (await api.get('/settings/rpc-ranges')) || []; } catch (e) { setHTML(box, emptyState('Could not load RPC ranges', e.message)); return; }
+  setHTML(box, html`<div class="table-wrap"><table class="tbl" id="rpc-table"><thead><tr><th>Environment</th><th>Ports</th><th>Set</th><th></th></tr></thead>
+    <tbody>${list.map((r) => html`<tr><td>${r.environment || html`<span class="muted">Default (all other environments)</span>`}</td><td class="mono">tcp/${r.port_from}-${r.port_to}</td>
+      <td class="small nowrap">${r.builtin ? html`<span class="badge">Windows default</span>` : html`${fmtDate(r.created_at)}${r.created_by ? html`<span class="muted"> by ${r.created_by}</span>` : ''}`}</td>
+      <td class="right">${r.builtin ? '' : html`<button class="btn small danger" data-rpc="${r.id}">Remove</button>`}</td></tr>`)}</tbody></table></div>`);
+  box.onclick = async (e) => {
+    const b = e.target.closest('[data-rpc]');
+    if (!b) return;
+    const r = list.find((x) => String(x.id) === b.dataset.rpc);
+    if (!r || !(await confirmDialog(`Remove the RPC range of ${r.environment || 'the default'}? ${r.environment ? 'The default range' : 'The Windows default'} applies again.`, { okLabel: 'Remove' }))) return;
+    try { await api.del(`/settings/rpc-ranges/${r.id}`); toast('Range removed', 'success'); loadRpcRanges(); loadAudit(); } catch (err) { toastError(err); }
+  };
+}
+
+async function rpcRangeForm() {
+  let envs = [];
+  try { envs = (await api.get('/endpoints/names')).environments || []; } catch (e) { toastError(e); }
+  openModal('Set the dynamic RPC range', html`<div class="form-grid">
+    <label class="field span-2">Environment<select name="environment"><option value="">Default (all other environments)</option>${envs.map((v) => html`<option value="${v}">${v}</option>`)}</select></label>
+    <label class="field">First port *<input type="number" name="port_from" required min="1024" max="65535" placeholder="50000"></label>
+    <label class="field">Last port *<input type="number" name="port_to" required min="1024" max="65535" placeholder="50500"></label>
+    <p class="span-2 hint">Use the range set in Windows (Component Services, or netsh int ipv4 show dynamicport tcp). It replaces the range the environment has now.</p></div>`, {
+    submitLabel: 'Set range',
+    onSubmit: async (form) => {
+      const d = formData(form);
+      await api.put('/settings/rpc-ranges', { environment: d.environment || null, port_from: Number(d.port_from), port_to: Number(d.port_to) });
+      toast('RPC range set. New recommendations use it.', 'success');
+      loadRpcRanges();
       loadAudit();
     },
   });

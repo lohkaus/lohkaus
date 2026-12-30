@@ -674,6 +674,24 @@ def create_app() -> FastAPI:
         st.sql_ports[:] = [p for p in st.sql_ports if p["id"] != pid]
         return Response(status_code=204)
 
+    st.rpc = []
+
+    @app.get(V + "/settings/rpc-ranges")
+    def rpc_list():
+        return [{"id": None, "environment": None, "port_from": 49152, "port_to": 65535, "builtin": True, "created_by": None,
+                 "created_at": None}, *st.rpc]
+
+    @app.put(V + "/settings/rpc-ranges")
+    async def rpc_set(request: Request):
+        st.rpc[:] = [{**await request.json(), "id": 1, "builtin": False, "created_by": "anonymous",
+                      "created_at": datetime.now(timezone.utc).isoformat()}]
+        return st.rpc[0]
+
+    @app.delete(V + "/settings/rpc-ranges/{rid}", status_code=204)
+    def rpc_delete(rid: int):
+        st.rpc.clear()
+        return Response(status_code=204)
+
     @app.post(V + "/servers/import")
     async def servers_import(request: Request, format: str = "", dry_run: bool = False, skip_existing: bool = False):
         form = await request.form()

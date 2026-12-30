@@ -103,12 +103,12 @@ def build_rules(
 ) -> list[dict]:
     """Aggregate flows into allow rules (+ default deny).
 
-    ``flows``: [{"src_subnet", "dst_subnet", "services": [{"protocol", "port", "connections"}],
+    ``flows``: [{"src_subnet", "dst_subnet", "services": [{"protocol", "port", "connections", "port_end"?}],
     "applications": ["a->b"], "external_addresses": [...]}]; ``cidrs``: subnet name -> CIDR.
     Flows with ``callback`` (MSDTC) come before the ``deny`` entries with ``callbacks`` (one-way boundaries), and
     after every other deny.
     """
-    agg: dict[tuple[str, str, str, int | None, bool], dict] = {}
+    agg: dict[tuple[str, str, str, int | None, int | None, bool], dict] = {}
     for f in flows:
         src, dst = f["src_subnet"], f["dst_subnet"]
         if src == dst:
@@ -117,24 +117,25 @@ def build_rules(
             proto = str(sv.get("protocol") or ANY).lower()
             port = sv.get("port")
             port = int(port) if port is not None and int(port) >= 0 else None
-            key = (src, dst, proto, port, bool(f.get("callback")))
+            key = (src, dst, proto, port, sv.get("port_end"), bool(f.get("callback")))
             rec = agg.setdefault(key, {"connections": 0.0, "applications": set(), "external": set()})
             rec["connections"] += float(sv.get("connections") or 0)
             rec["applications"].update(f.get("applications") or [])
             rec["external"].update(f.get("external_addresses") or [])
 
     # (src, dst, proto) -> sorted ports; collapse contiguous runs
-    grouped: dict[tuple[str, str, str, bool], list[tuple[int | None, dict]]] = defaultdict(list)
-    for (src, dst, proto, port, callback), rec in agg.items():
-        grouped[(src, dst, proto, callback)].append((port, rec))
+    grouped: dict[tuple[str, str, str, int | None, bool], list[tuple[int | None, dict]]] = defaultdict(list)
+    for (src, dst, proto, port, end, callback), rec in agg.items():
+        grouped[(src, dst, proto, end, callback)].append((port, rec))
 
     raw: list[dict] = []
-    for (src, dst, proto, callback), items in grouped.items():
+    for (src, dst, proto, end, callback), items in grouped.items():
         items.sort(key=lambda x: (-1 if x[0] is None else x[0]))
         runs: list[list[tuple[int | None, dict]]] = []
         for port, rec in items:
             if (
                 collapse_ports
+                and end is None
                 and port is not None
                 and runs
                 and runs[-1][-1][0] is not None
@@ -151,7 +152,7 @@ def build_rules(
                 apps |= rec["applications"]
                 ext |= rec["external"]
                 conns += rec["connections"]
-            first, last = run[0][0], run[-1][0]
+            first, last = run[0][0], end or run[-1][0]
             raw.append(
                 {
                     "src_subnet": src,

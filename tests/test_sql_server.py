@@ -42,9 +42,8 @@ def test_one_way_policy_lets_only_the_callback_through():
     res = recommend(g, [ONE_WAY], {"core_services": "off"})
     where = res["assignments"]
     rules = _rules(res)
-    allow, deny = ("allow", where["orders"], where["shop"], 135), ("deny", where["orders"], where["shop"], None)
-    assert rules.index(allow) < rules.index(deny)  # first match wins
-    assert [r for r in rules if r[:3] == allow[:3]] == [allow]
+    back = [r for r in rules if r[1:3] == (where["orders"], where["shop"])]
+    assert [(r[0], r[3]) for r in back] == [("allow", 135), ("allow", 49152), ("deny", None)]  # first match wins
     details = " ".join(v["detail"] for v in res["violations"])
     assert "orders -> shop: 10 connections on tcp/443" in details and "orders -> portal" in details
 
@@ -63,7 +62,8 @@ def test_plan_evaluation_allows_the_callback():
              {"source": "ip:10.0.1.1", "target": "ip:10.0.0.1", "connections": 10, "actions": ["allow"], "services": svc(135, 80)}]
     rules = _rules(compare({"nodes": nodes, "edges": edges}, [ONE_WAY], None)["layouts"]["current"])
     back = [r for r in rules if r[1:3] == ("10.0.1.0/24", "10.0.0.0/24")]
-    assert back == [("allow", "10.0.1.0/24", "10.0.0.0/24", 135), ("deny", "10.0.1.0/24", "10.0.0.0/24", None)]
+    assert back == [("allow", "10.0.1.0/24", "10.0.0.0/24", 135), ("allow", "10.0.1.0/24", "10.0.0.0/24", 49152),
+                    ("deny", "10.0.1.0/24", "10.0.0.0/24", None)]
 
 
 def test_detected_sql_server_keeps_per_subnet_rules_and_stays_visible():
@@ -74,7 +74,7 @@ def test_detected_sql_server_keeps_per_subnet_rules_and_stays_visible():
     assert (c["role"], c["applied"], c["services"]) == ("mssql", True, ["tcp/135", "tcp/14330"])
     assert core.infra_ips({}, g) == {} and core.infra_ips({"10.0.9.1": {"core_service": "mssql"}}, g) == {}
     rules = [r for r in recommend(g, options={"core_services": "auto"})["firewall_rules"] if r["action"] == "allow"]
-    assert {r["port"] for r in rules} == {14330, 135}
+    assert {r["port"] for r in rules} == {14330, 135, 49152}
     assert all("internal" not in (r["src_subnet"], r["dst_subnet"]) for r in rules)
 
 
@@ -113,3 +113,34 @@ def test_admin_ports_risk_and_summary(client):
     assert client.delete(f"{url}/{added.json()['id']}").status_code == 204
     assert client.delete(f"{url}/{added.json()['id']}").status_code == 404
     assert forbidden() == 9
+
+
+def test_dynamic_rpc_range_of_the_destination_environment():
+    g = msdtc_graph(rpc_ranges=[{"environment": None, "port_from": 50000, "port_to": 50100},
+                                {"environment": "Test", "port_from": 5000, "port_to": 5100}])
+    g["nodes"][0]["environment"] = "test"
+    g["edges"] = [edge("shop", "orders", 1433, 135, 50007, 50042, 60000), edge("orders", "shop", 135, 5050)]
+    for policies in ([], [ONE_WAY]):
+        res = recommend(g, policies, {"core_services": "off", "max_hosts_per_subnet": 2})
+        where = res["assignments"]
+        ports = {(r["src_subnet"], r["port"], r["port_end"], r["connections"]) for r in res["firewall_rules"] if r["action"] == "allow"}
+        assert ports == {(where["shop"], 1433, None, 10), (where["shop"], 135, None, 10), (where["shop"], 50000, 50100, 20),
+                         (where["shop"], 60000, None, 10), (where["orders"], 135, None, 10), (where["orders"], 5000, 5100, 10)}
+        assert not res["violations"]
+
+
+def test_admin_rpc_ranges(client):
+    url = f"{API}/settings/rpc-ranges"
+    show = lambda: [(r["environment"], r["port_from"], r["port_to"], r["builtin"]) for r in client.get(url).json()]  # noqa: E731
+    assert show() == [(None, 49152, 65535, True)]
+    for lo, hi in ((80, 5000), (5000, 5000), (6000, 5000), (5000, 70000)):
+        assert client.put(url, json={"port_from": lo, "port_to": hi}).status_code == 422
+    assert client.put(url, json={"environment": "prod", "port_from": 50000, "port_to": 50500}).status_code == 200
+    assert client.put(url, json={"environment": "PROD", "port_from": 50000, "port_to": 51000}).status_code == 200
+    assert show() == [(None, 49152, 65535, True), ("prod", 50000, 51000, False)]
+    default = client.put(url, json={"port_from": 5000, "port_to": 6000}).json()
+    assert show() == [(None, 5000, 6000, False), ("prod", 50000, 51000, False)]
+    assert client.get(f"{API}/graph").json()["rpc_ranges"][1] == {"environment": "prod", "port_from": 50000, "port_to": 51000}
+    assert client.delete(f"{url}/{default['id']}").status_code == 204
+    assert client.delete(f"{url}/{default['id']}").status_code == 404
+    assert show()[0] == (None, 49152, 65535, True)

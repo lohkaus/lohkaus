@@ -24,7 +24,8 @@ SQL Server
 ``POST /api/v1/settings/sql-ports``). Unlike the other detected roles it holds the data of single
 applications, so it keeps per-subnet firewall rules (``broad``) and stays visible on the flow map and the Risk page
 (``hide``). MSDTC, the distributed transaction coordinator, makes the SQL server connect back to its client on the
-RPC endpoint mapper (tcp/135): see :func:`msdtc_callbacks`.
+RPC endpoint mapper (tcp/135): see :func:`msdtc_callbacks`. The transaction itself then uses a port of the
+destination's dynamic RPC range, which an admin can set per environment (``rpc_ranges`` of the graph): see :class:`Msdtc`.
 
 Nodes with a high fan-in on some other single service are reported as ``generic`` suggestions (role
 ``shared``); they are never applied automatically.
@@ -39,13 +40,14 @@ A node's ``core_service`` attribute (from the endpoint label ``core_service``, s
 from __future__ import annotations
 
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any, Iterable
 
 NONE = "none"
 GENERIC = "shared"
 SQL_ROLE = "mssql"
 MSDTC = ("tcp", 135)
+RPC_RANGE = (49152, 65535)  # dynamic ports of Windows Server 2008 and later
 
 # role -> label, fan-in ports (clients connect to the service), fan-out ports (the service connects out),
 # shared / shared_out = more fan-in / fan-out ports of the role that do not identify it (see "Detection" above),
@@ -158,6 +160,50 @@ def msdtc_callbacks(graph: dict[str, Any]) -> set[tuple[str, str]]:
         if MSDTC in keys:
             rpc.add((s, t))
     return clients & rpc
+
+
+class Msdtc:
+    """MSDTC traffic of a graph: tcp/135 and the dynamic RPC ports between SQL servers and the clients they call back.
+
+    Dynamic ports change, so firewall rules get the whole range of the destination's environment instead of the ports
+    seen so far. ``rpc_ranges`` of the graph: ``[{environment (None = default), port_from, port_to}]``."""
+
+    def __init__(self, graph: dict[str, Any]) -> None:
+        self.callbacks = msdtc_callbacks(graph)
+        self.nodes = {str(n["id"]): n for n in graph.get("nodes", [])}
+        self.set = {str(r.get("environment") or "").casefold(): (int(r["port_from"]), int(r["port_to"]))
+                    for r in graph.get("rpc_ranges") or []}
+
+    def ranges(self, nid: str) -> list[tuple[int, int]]:
+        """Dynamic RPC range of a node; several when it is an application in environments with different ranges."""
+        n = self.nodes.get(nid) or {}
+        default = self.set.get("", RPC_RANGE)
+        return sorted({self.set.get(str(e or "").casefold(), default) for e in n.get("environments") or [n.get("environment")]})
+
+    def split(self, src: str, dst: str, services: Iterable[dict]) -> tuple[Counter, list[dict]]:
+        """(MSDTC ports to allow ``src`` -> ``dst`` as (from, to) -> connections, the other services)."""
+        services = list(services)
+        ports: Counter = Counter()
+        if not ((src, dst) in self.callbacks or (dst, src) in self.callbacks) or not any(map(is_msdtc, services)) \
+                or "external" in ((self.nodes.get(x) or {}).get("type") for x in (src, dst)):
+            return ports, services
+        wanted = [(MSDTC[1], MSDTC[1]), *self.ranges(dst)]
+        ports.update(dict.fromkeys(wanted, 0))
+        rest = []
+        for sv in services:
+            key = _svc(sv)
+            hit = next((r for r in wanted if key and key[0] == "tcp" and r[0] <= key[1] <= r[1]), None)
+            if hit:
+                ports[hit] += float(sv.get("connections") or 0)
+            else:
+                rest.append(sv)
+        return ports, rest
+
+
+def msdtc_services(ports: dict[tuple[int, int], float]) -> list[dict[str, Any]]:
+    """``Msdtc.split`` ports as services of a firewall flow."""
+    return [{"protocol": "tcp", "port": lo, "port_end": hi if hi != lo else None, "connections": c}
+            for (lo, hi), c in sorted(ports.items())]
 
 
 def is_msdtc(sv: dict) -> bool:

@@ -108,6 +108,12 @@ Ports that identify the core service `mssql` ([SQL Server](#core-services)). `tc
 - `POST /api/v1/settings/sql-ports` `{"port": 14330, "description": "SQL01\\FINANCE"}` -> 201; 409 when it is already listed or a port of another core service, 422 for an invalid port
 - `DELETE /api/v1/settings/sql-ports/{id}` -> 204
 
+### Dynamic RPC ports (admin)
+The TCP range Windows servers use for dynamic RPC, per environment. MSDTC rules of [SQL Server](#core-services) use the range of the destination's environment. Without a setting it is the Windows default `49152-65535`. UI: "Admin → Dynamic RPC ports".
+- `GET /api/v1/settings/rpc-ranges` -> `[{"id", "environment", "port_from", "port_to", "builtin", "created_by", "created_at"}]`; the default (`environment` null) comes first, with `builtin` true while no admin has set it
+- `PUT /api/v1/settings/rpc-ranges` `{"environment": "prod", "port_from": 50000, "port_to": 50500}` sets or replaces the range of an environment (upper and lower case are the same), or the default without `environment`; 422 for ports below 1024 or a range that isn't ascending
+- `DELETE /api/v1/settings/rpc-ranges/{id}` -> 204
+
 ### Applications
 - `GET /api/v1/applications` -> `[Application]` = `{id, name, description, owner, environment, criticality, zone, dedicated_zone, tags, endpoint_count}`
   `tags` is a JSON object (dict), e.g. `{"pci": true, "team": "shop"}`.
@@ -221,7 +227,7 @@ Shared infrastructure that most systems talk to: DNS, Active Directory / LDAP / 
 - is allowed by a [`server_type_access`](#segmentation-policies) policy that only allows the client's type to connect to the server's type. Its allow rule comes before that policy's deny rules. A `boundary` or `deny_flow` policy still blocks it;
 - is left out of the risky crossings with `infra=hide`, together with `tcp/135` from that client to the server (`infra.hidden_msdtc` counts them).
 
-This goes by traffic, so it needs no mark. After `tcp/135`, MSDTC moves to a dynamic RPC port (49152-65535 unless limited in Windows); the callback exception does not cover that port.
+This goes by traffic, so it needs no mark. After `tcp/135`, MSDTC moves to a dynamic RPC port of the destination. Where the allow rules of such a pair include `tcp/135`, in either direction, they also include the whole [dynamic RPC range](#dynamic-rpc-ports-admin) of the destination's environment instead of the single ports seen so far. The callback exception covers that range too.
 
 **Active Directory domains** (`analysis/ad_domains.py`). The AD ports (`tcp/udp 53, 88, 389, 464`, `tcp 445, 636, 3268, 3269`) are only allowed to domain controllers of the client's own [domain](#endpoints). It applies to every `directory` core service with a known domain, in recommendations and re-subnet plans:
 - Traffic on the AD ports from another domain, from an endpoint without a known domain or from an external address gets no allow rule and is reported as an `ad_domain` violation. This includes domain controllers of other domains, so trusts between domains need rules of their own. Other ports are not affected.

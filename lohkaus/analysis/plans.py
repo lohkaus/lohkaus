@@ -401,8 +401,8 @@ def evaluate(
     """
     nodes = {str(n["id"]): n for n in graph.get("nodes", [])}
     ad = AdDomains(nodes, core_services.applied_roles(core_services.detect(graph)))
-    msdtc = core_services.msdtc_callbacks(graph)
-    callbacks: list[dict[str, Any]] = []
+    msdtc = core_services.Msdtc(graph)
+    msdtc_flows: list[dict[str, Any]] = []
     ip_of = {ep["node"]: ip for ip, ep in index.items()}
     intra = inter = external = 0.0
     sub_intra: dict[str, float] = defaultdict(float)
@@ -437,12 +437,12 @@ def evaluate(
             link["pairs"][f"{la}->{lb}"] += c
             denied = any(a == _zone(sep) and b == _zone(tep) for _n, a, b in prob.deny)
             blocked: set = set()
+            ports, other, exempt = Counter(), [], False  # MSDTC ports get rules of their own
             if sep is not None and tep is not None:
-                if allowed and not denied and (s, t) in msdtc and bnd_model.allows_callback(
-                        prob.boundaries, sep.get("labels") or {}, tep.get("labels") or {}):
-                    callbacks.append({"src_subnet": sa, "dst_subnet": sb, "callback": True, "applications": [f"{la}->{lb}"],
-                                      "services": [sv for sv in e["services"] if core_services.is_msdtc(sv)]})
-                    blocked.add(core_services.MSDTC)
+                if allowed and not denied:
+                    ports, other = msdtc.split(s, t, e.get("services") or [])
+                exempt = bool(ports) and (s, t) in msdtc.callbacks and bnd_model.allows_callback(
+                    prob.boundaries, sep.get("labels") or {}, tep.get("labels") or {})
                 for bd in prob.boundaries:
                     if bd.blocks_pair(sep.get("labels") or {}, tep.get("labels") or {}):
                         if not bd.services or not e.get("services"):
@@ -455,6 +455,10 @@ def evaluate(
                 if hits and not e.get("services"):
                     denied = True
                 blocked.update((_proto(sv.get("protocol")), _port(sv.get("port"))) for sv in hits)
+            if ports and (exempt or not (denied or core_services.MSDTC in blocked)):
+                msdtc_flows.append({"src_subnet": sa, "dst_subnet": sb, "callback": exempt, "applications": [f"{la}->{lb}"],
+                                    "services": core_services.msdtc_services(ports)})
+                blocked.update((_proto(sv.get("protocol")), _port(sv.get("port"))) for sv in e["services"] if sv not in other)
             if allowed and not denied:
                 rec = fw.setdefault((sa, sb), {"services": Counter(), "pairs": set(), "ext": set()})
                 rec["pairs"].add(f"{la}->{lb}")
@@ -493,7 +497,7 @@ def evaluate(
     ]
     cidrs = {k: v for k, v in lay.cidrs.items() if v}
     flows = [f for f in flows if f["services"]]
-    rules = firewall.build_rules(flows + callbacks, cidrs, deny=_boundary_denies(lay, index, prob))
+    rules = firewall.build_rules(flows + msdtc_flows, cidrs, deny=_boundary_denies(lay, index, prob))
 
     counts: Counter = Counter(lay.subnet_of.values())
     subnets = []

@@ -479,7 +479,7 @@ class Problem:
         dcs = self.core_roles if mode != "off" else core_svc.applied_roles(core_svc.detect(self.graph), "confirmed")
         self.ad = AdDomains(self.nodes, dcs)
         self.notes.extend(self.ad.notes())
-        self.msdtc = core_svc.msdtc_callbacks(self.graph)
+        self.msdtc = core_svc.Msdtc(self.graph)
 
     @property
     def env_isolation(self) -> bool:
@@ -769,19 +769,18 @@ class Problem:
                     hit["services"].add(_svc_label(sv.get("protocol"), sv.get("port")))
             # deny-first boundaries: services of this node pair that must get no allow rule
             blocked: set = set()
-            callback = 0.0  # connections of an MSDTC callback that a one-way boundary lets through
+            # MSDTC ports get rules of their own; exempt = a callback that a one-way boundary lets through
+            msdtc, other = self.msdtc.split(s, t, services) if allowed else (Counter(), services)
+            exempt = False
             if self.boundaries and allowed and s != t and s not in self.external and t not in self.external:
                 ls, lt = self.nodes[s].get("labels") or {}, self.nodes[t].get("labels") or {}
-                exempt = (s, t) in self.msdtc and bnd_model.allows_callback(self.boundaries, ls, lt)
-                if exempt:
-                    callback = sum(float(sv.get("connections") or 0) for sv in services if core_svc.is_msdtc(sv))
-                    blocked.add(core_svc.MSDTC)  # its rule is made apart, see firewall_flows
+                exempt = bool(msdtc) and (s, t) in self.msdtc.callbacks and bnd_model.allows_callback(self.boundaries, ls, lt)
                 for b in self.boundaries:
                     if not b.blocks_pair(ls, lt):
                         continue
                     svcs = services or [{"protocol": "any", "port": None, "connections": conns}]
                     if exempt:
-                        svcs = [sv for sv in svcs if not core_svc.is_msdtc(sv)]
+                        svcs = other
                     hit_svcs = [sv for sv in svcs if b.blocks_service(sv.get("protocol"), sv.get("port"))]
                     if not hit_svcs:
                         continue
@@ -797,15 +796,21 @@ class Problem:
                 if ad and not services:
                     blocked.add("*")
                 blocked.update((_proto(sv.get("protocol")), _port(sv.get("port"))) for sv in ad)
+            if msdtc:
+                if not exempt and blocked & {"*", core_svc.MSDTC}:
+                    msdtc = Counter()
+                else:
+                    blocked.update((_proto(sv.get("protocol")), _port(sv.get("port"))) for sv in services if sv not in other)
             for su, sf in self.node_units[s]:
                 for tu, tf in self.node_units[t]:
                     f = sf * tf
                     rec = self.uedges.setdefault(
                         (su, tu),
                         {"connections": 0.0, "bytes": 0.0, "services": Counter(), "allowed": False, "pairs": set(),
-                         "blocked": set(), "callback": 0.0},
+                         "blocked": set(), "msdtc": Counter(), "callback": Counter()},
                     )
-                    rec["callback"] += callback * f
+                    for ports, c in msdtc.items():
+                        rec["callback" if exempt else "msdtc"][ports] += c * f
                     rec["blocked"] |= blocked
                     rec["connections"] += conns * f
                     rec["bytes"] += byts * f
@@ -1400,9 +1405,9 @@ class Problem:
                     broad_in = core_svc.in_services(cb)
                 if ca and self.broad_core_rules(a, "out"):
                     broad_out = core_svc.out_services(ca)
-            if rec["callback"]:
-                flows.append({"src_subnet": sa, "dst_subnet": sb, "callback": True,
-                              "services": [{"protocol": "tcp", "port": 135, "connections": rec["callback"]}],
+            for kind in ("callback", "msdtc"):
+                flows.append({"src_subnet": sa, "dst_subnet": sb, "callback": kind == "callback",
+                              "services": core_svc.msdtc_services(rec[kind]),
                               "applications": sorted(f"{s}->{t}" for s, t in rec["pairs"])})
             blocked = rec.get("blocked") or set()
             if "*" in blocked:

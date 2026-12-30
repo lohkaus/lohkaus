@@ -535,6 +535,21 @@ def test_admin_sql_ports(page):
     no_errors(page)
 
 
+def test_admin_rpc_ranges(page):
+    goto(page, "admin")
+    page.wait_for_selector("#rpc-table >> text=tcp/49152-65535")
+    page.click("#rpc-new")
+    page.select_option("dialog select[name=environment]", "test")
+    page.fill("dialog input[name=port_from]", "50000")
+    page.fill("dialog input[name=port_to]", "50500")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#rpc-table tr:has-text('test') >> text=tcp/50000-50500")
+    page.click("#rpc-table [data-rpc]")
+    page.click("dialog [data-yes]")
+    page.wait_for_function("() => !document.querySelector('#rpc-table').innerText.includes('50500')")
+    no_errors(page)
+
+
 def test_admin_tokens_and_audit(page):
     goto(page, "admin")
     page.wait_for_selector("#tok-table tbody tr")

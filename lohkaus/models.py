@@ -222,6 +222,19 @@ class SqlPort(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class RpcRange(Base):
+    """Dynamic RPC port range of the Windows servers of an environment ("" = every environment without its own)."""
+
+    __tablename__ = "rpc_ranges"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    environment: Mapped[str] = mapped_column(String(64), unique=True, default="")
+    port_from: Mapped[int] = mapped_column(Integer)
+    port_to: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class ImportBatch(Base):
     """Audit record of one import call."""
 

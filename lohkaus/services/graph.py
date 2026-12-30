@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Application, Endpoint, Flow, Source, SqlPort
+from ..models import Application, Endpoint, Flow, RpcRange, Source, SqlPort
 from ..analysis import core_services, labels as label_model
 
 LEVELS = ("application", "endpoint")
@@ -218,6 +218,10 @@ def build_graph(
     sql_ports = sorted(db.scalars(select(SqlPort.port)))
     if sql_ports:
         out["sql_ports"] = sql_ports  # for the core service detection
+    rpc = [{"environment": r.environment or None, "port_from": r.port_from, "port_to": r.port_to}
+           for r in db.scalars(select(RpcRange).order_by(RpcRange.environment))]
+    if rpc:
+        out["rpc_ranges"] = rpc  # for the MSDTC firewall rules
     if facet_acc is not None:
         out["available"] = facet_acc.result(endpoints)
     return out
