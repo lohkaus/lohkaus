@@ -257,6 +257,7 @@ def test_role_mapping_helpers():
         auth.parse_role_map("boss:X")
     assert auth.required_role("GET", "/api/v1/flows") == "viewer"
     assert auth.required_role("POST", "/api/v1/servers/import") == "analyst"
+    assert auth.required_role("POST", "/api/v1/settings/ignored-ranges") == "admin"
     assert auth.required_role("DELETE", "/api/v1/policies/1") == "admin"
     assert auth.required_role("GET", "/api/v1/audit") == "admin"
     assert auth.required_role("POST", "/api/v1/recommendations/3/approve") == "admin"

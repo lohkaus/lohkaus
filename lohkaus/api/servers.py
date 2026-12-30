@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..audit import record
 from ..services.formats import MEDIA_TYPES, FormatError, detect_format, serialise_records
+from ..services.imports import read_upload
 from ..services.servers import EXPORT_FIELDS, import_servers, iter_servers, parse_server_records, tags_text
 from .common import DB
 
@@ -21,28 +22,22 @@ router = APIRouter(prefix="/api/v1/servers", tags=["servers"])
 async def import_server_list(
     request: Request,
     format: Literal["csv", "ndjson", "json"] | None = Query(None),
+    dry_run: bool = Query(False, description="write nothing; return what the import would change"),
+    skip_existing: bool = Query(False, description="only create new endpoints; leave existing ones as they are"),
     db: Session = DB,
 ) -> dict:
-    """Import a server list: multipart field ``file`` or the raw request body (CSV, JSON array or NDJSON)."""
-    filename: str | None = None
-    ctype = request.headers.get("content-type", "")
-    if ctype.startswith("multipart/form-data"):
-        form = await request.form()
-        upload = form.get("file")
-        if upload is None or isinstance(upload, str):
-            raise HTTPException(status_code=422, detail="multipart field 'file' is required")
-        filename = upload.filename
-        data = await upload.read()
-    else:
-        data = await request.body()
-    if not data.strip():
-        raise HTTPException(status_code=422, detail="empty payload")
+    """Import a server list: multipart field ``file`` or the raw request body (CSV, JSON array or NDJSON).
+    The multipart field ``skip`` lists IP addresses to leave out."""
+    filename, data, skip = await read_upload(request)
     fmt = format or detect_format(filename, data)
     try:
         records = list(parse_server_records(data, fmt))
     except FormatError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    result = await run_in_threadpool(import_servers, db, records)
+    result = await run_in_threadpool(import_servers, db, records, dry_run=dry_run, skip_existing=skip_existing, skip=skip)
+    if dry_run:
+        request.state.audited = True  # nothing was written
+        return result
     record(request, "servers.import", fmt, {k: v for k, v in result.items() if isinstance(v, (int, float, str))})
     return result
 

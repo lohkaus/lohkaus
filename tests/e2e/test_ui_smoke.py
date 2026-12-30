@@ -149,7 +149,38 @@ def test_inventory(page):
     page.wait_for_selector("#map-form")
     page.fill("#map-form input[name=cidr]", "10.50.0.0/24")
     page.click("#map-form button[type=submit]")
-    page.wait_for_selector("text=10.50.0.0/24")
+    row = "#map-table tr:has-text('10.50.0.0/24')"
+    page.wait_for_selector(row)
+    page.click(f"{row} >> [data-edit]")
+    page.fill("dialog input[name=server_type]", "SQL")
+    page.fill("dialog input[name=environment]", "lab")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector(f"{row} >> text=SQL")
+    page.select_option("[data-filter=server_type]", "SQL")
+    page.wait_for_function("() => document.querySelectorAll('#map-table tbody tr').length === 1")
+    assert " of " in page.inner_text("#map-count")
+    page.select_option("[data-filter=environment]", label="(none)")
+    page.wait_for_selector("#map-table >> text=No mappings match")
+    no_errors(page)
+
+
+def test_policy_server_type_access(page):
+    goto(page, "policies")
+    page.wait_for_selector("#pol-table tbody tr")
+    page.click("#pol-new")
+    page.fill("dialog input[name=name]", "Web to SQL")
+    page.select_option("dialog select[name=kind]", "server_type_access")
+    page.fill("dialog input[name=from_extra]", "WEB")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#toasts >> text=both sides")
+    page.fill("dialog input[name=to_extra]", "SQL")
+    page.click("dialog button[type=submit]")
+    row = "#pol-table tr:has-text('Web to SQL')"
+    page.wait_for_selector(f"{row} >> text=WEB → SQL allowed, never the other way")
+    page.click(f"{row} >> [data-edit]")
+    assert page.is_checked("dialog input[name=from][value=WEB]") and page.is_checked("dialog input[name=to][value=SQL]")
+    page.click("dialog .form-actions [data-close]")
+    page.locator(".toast.error button").evaluate_all("(bs) => bs.forEach((b) => b.click())")  # the expected error above
     no_errors(page)
 
 
@@ -206,12 +237,39 @@ def test_server_import(page, tmp_path):
     page.set_input_files("#srv-file", str(f))
     assert "cmdb.csv" in page.inner_text("#srv-fname")
     page.click("#srv-btn")
+    page.wait_for_selector("dialog #pv-table >> text=new-srv")
+    assert "Nothing has been saved yet" in page.inner_text("#pv-summary")
+    assert page.inner_text("dialog button[type=submit]") == "Import 2 servers"
+    page.click("dialog button[type=submit]")
     page.wait_for_selector("#srv-result .tile")
     txt = page.inner_text("#srv-result")
     assert "Created" in txt and "Failed" in txt and "record 2" in txt
-    page.set_input_files("#srv-file", str(tpl))
+    # update one of the two servers: the diff shows old and new value, an unticked server stays as it is
+    f.write_text("name,ip,zone\nnew-srv,10.77.0.1,lab2\nnew-srv,10.77.0.2,lab2\noff,169.254.1.1,lab2\n")
+    page.set_input_files("#srv-file", str(f))
     page.click("#srv-btn")
-    page.wait_for_function("() => document.querySelector('#srv-result').innerText.includes('Updated')")
+    page.wait_for_selector("dialog #pv-table .diff-line del >> text=lab")
+    assert "169.254.1.1" in page.inner_text("dialog [data-ignored]")
+    assert "lab2" in page.locator("dialog .diff-line ins").first.inner_text()
+    page.fill("#pv-search", "10.77.0.2")
+    page.wait_for_function("() => document.querySelectorAll('#pv-table tbody tr').length === 1")
+    page.uncheck("dialog [data-ip='10.77.0.2']")
+    page.fill("#pv-search", "")
+    assert not page.is_checked("#pv-all")
+    page.uncheck("dialog [data-ip='10.77.0.1']")
+    assert page.is_disabled("dialog button[type=submit]")
+    page.check("dialog [data-ip='10.77.0.1']")
+    page.click("dialog button[type=submit]")
+    page.wait_for_function("() => /Updated\\s*1/i.test(document.querySelector('#srv-result').innerText)")
+    zones = page.evaluate("async () => (await (await fetch('/api/v1/endpoints?q=10.77.0.&limit=10')).json()).items.map((e) => e.zone)")
+    assert sorted(zones) == ["lab", "lab2"]
+    # skip everything that exists
+    page.set_input_files("#srv-file", str(f))
+    page.check("#srv-form input[name=skip_existing]")
+    page.click("#srv-btn")
+    page.wait_for_selector("dialog >> text=There is nothing to import")
+    assert page.locator("dialog button[type=submit]").count() == 0
+    page.click("dialog .form-actions [data-close]")
     goto(page, "inventory/endpoints")
     page.wait_for_selector("#ep-tbl tbody tr")
     page.select_option("#ep-env", "dev")
@@ -408,6 +466,21 @@ def test_flow_map_zone_dropdown(page):
     page.click("#f-zones .chip[data-value=pci]")  # the chip removes the zone
     page.wait_for_function(f"() => document.querySelector('#cy')._cy.nodes().length === {total}")
     assert "All zones" in page.inner_text("#zone-dd-btn")
+    no_errors(page)
+
+
+def test_admin_ignored_ranges(page):
+    goto(page, "admin")
+    page.wait_for_selector("#ign-table >> text=169.254.0.0/16")
+    assert page.locator("#ign-table [data-ign]").count() == 0  # built-in ranges stay
+    page.click("#ign-new")
+    page.fill("dialog input[name=cidr]", "192.168.122.0/24")
+    page.fill("dialog input[name=description]", "libvirt")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#ign-table tr:has-text('libvirt') [data-ign]")
+    page.click("#ign-table [data-ign]")
+    page.click("dialog [data-yes]")
+    page.wait_for_function("() => !document.querySelector('#ign-table').innerText.includes('192.168.122')")
     no_errors(page)
 
 
@@ -760,16 +833,21 @@ def test_labels(page, tmp_path):
     cmdb.write_text("name,ip_address,u_tier\nweb-portal-01,10.1.0.11,frontend\n")
     page.set_input_files("#lbl-import input[type=file]", str(cmdb))
     page.click("#lbl-import button[type=submit]")
-    page.wait_for_selector("#lbl-import-result >> text=1 matched")  # the tab re-renders after an import
+    page.wait_for_selector("dialog .diff-line >> text=frontend")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#lbl-import-result >> text=1 updated")  # the tab re-renders after an import
     assert "tier" in page.inner_text("#lbl-table")
     cmdb.write_text("name;ip_address\nnew-01;10.99.0.1\n")
     page.set_input_files("#lbl-import input[type=file]", str(cmdb))
     page.click("#lbl-import button[type=submit]")
-    page.wait_for_selector("#lbl-import-result >> text=tick “Create missing servers”")
-    assert "new-01" in page.inner_text("#lbl-import-result")
+    page.wait_for_selector("dialog [data-unmatched] >> text=tick “Create missing servers”")
+    assert "new-01" in page.inner_text("dialog [data-unmatched]")
+    page.click("dialog .form-actions [data-close]")
     page.set_input_files("#lbl-import input[type=file]", str(cmdb))
     page.check("#lbl-import input[name=create_missing]")
     page.click("#lbl-import button[type=submit]")
+    page.wait_for_selector("dialog #pv-table >> text=new-01")
+    page.click("dialog button[type=submit]")
     page.wait_for_selector("#lbl-import-result >> text=1 created")
     page.click("#lbl-suggest button[type=submit]")
     page.wait_for_selector("#lbl-sugg-table tbody tr")

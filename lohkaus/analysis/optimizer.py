@@ -79,7 +79,7 @@ SHARED_PARTITION = "*shared*"
 RESERVED_ADDRESSES = 5
 POLICY_KINDS = {
     "zone_isolation", "separate", "together", "max_hosts", "deny_flow", "isolate_application", "environment_isolation",
-    "boundary",
+    "server_type_access", "boundary",
 }
 MAX_BOUNDARY_DENY_RULES = 1000
 
@@ -431,9 +431,13 @@ class Problem:
                 if not envs:
                     self.isolate_all_envs = True
                 self.isolated_envs.update(str(e) for e in envs)
-            elif kind == "boundary":
+            elif kind in ("boundary", "server_type_access"):
                 try:
-                    self.boundaries.append(bnd_model.parse(params, name))
+                    if kind == "boundary":
+                        self.boundaries.append(bnd_model.parse(params, name))
+                    else:
+                        self.boundaries.append(bnd_model.from_server_types(params, name))
+                        self._note_mixed_types(self.boundaries[-1])
                 except bnd_model.BoundaryError as exc:
                     self.notes.append(f"policy {name!r}: {exc}, ignored")
             else:
@@ -441,6 +445,15 @@ class Problem:
         if cap < 1:
             raise OptimizerError("max_hosts_per_subnet must be >= 1")
         self.capacity = cap
+
+    def _note_mixed_types(self, b: bnd_model.Boundary) -> None:
+        """An application node whose servers differ in type has no ``type`` label, so ``b`` can't apply to it."""
+        listed = {*b.src["type"], *b.dst["type"]}
+        mixed = sorted(self._label(nid) for nid, n in self.nodes.items() if listed & set(n.get("server_types") or []))
+        if mixed:
+            shown = ", ".join(mixed[:5]) + (f" and {len(mixed) - 5} more" if len(mixed) > 5 else "")
+            self.notes.append(f"policy {b.name!r} does not cover {shown}: servers of several types in one application. "
+                              "Use level endpoint to enforce it there")
 
     def _detect_core_services(self) -> None:
         mode = str(self.options.core_services or "auto")

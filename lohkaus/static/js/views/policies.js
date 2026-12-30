@@ -10,6 +10,7 @@ export const KINDS = {
   deny_flow: { label: 'Deny flow between zones', help: 'Traffic that must never be allowed from one zone to another. Matching observed flows are reported as violations and get no allow rule.' },
   isolate_application: { label: 'Isolate application', help: 'The application gets a subnet of its own.' },
   environment_isolation: { label: 'Environment isolation', help: 'Subnets never mix environments: systems of each selected environment (e.g. prod vs test) only share subnets with the same environment. Select none = all environments.' },
+  server_type_access: { label: 'Server type access', help: 'One-way access by server type, e.g. WEB may connect to SQL but SQL never to WEB. The two sides never share a subnet, matching observed traffic in the forbidden direction gets no allow rule, and the rulebase starts with explicit deny rules. If one application has servers of both types, run the recommendation at level “endpoint”.' },
   boundary: { label: 'Boundary (deny-first)', help: 'Traffic that must never be allowed, by label: e.g. no RDP / SMB between environments, or prod never talks to dev. The two sides never share a subnet, matching observed traffic gets no allow rule, and the rulebase starts with explicit deny rules.' },
 };
 
@@ -40,6 +41,7 @@ export function describeParams(kind, p = {}) {
     case 'deny_flow': return `${p.src_zone || '*'} ✕→ ${p.dst_zone || '*'}`;
     case 'isolate_application': return p.application || '';
     case 'environment_isolation': return p.environments && p.environments.length ? `environments: ${p.environments.join(', ')}` : 'all environments';
+    case 'server_type_access': return `${(p.from || []).join(', ')} → ${(p.to || []).join(', ')} allowed, never the other way`;
     case 'boundary': return describeBoundary(p);
     default: return JSON.stringify(p);
   }
@@ -89,7 +91,7 @@ async function load() {
   });
 }
 
-function paramsFields(kind, p, apps, zones, envs = []) {
+function paramsFields(kind, p, apps, zones, envs = [], types = []) {
   const appChecks = (sel) => html`<input type="search" class="chk-filter" placeholder="Filter applications…" style="margin-bottom:6px;width:100%">
     <div class="checklist">${apps.length ? apps.map((a) => html`<label title="${a.name}"><input type="checkbox" name="applications" data-multi value="${a.name}" ${sel.includes(a.name) ? 'checked' : ''}>${a.name}${a.zone ? html` <span class="faint small">· ${a.zone}</span>` : ''}</label>`) : html`<span class="faint small">No applications known yet.</span>`}</div>`;
   const zoneInput = (name, val) => html`<input type="text" name="${name}" list="pol-zones" value="${val || ''}" placeholder="zone name">`;
@@ -113,6 +115,13 @@ function paramsFields(kind, p, apps, zones, envs = []) {
       return html`<label class="field">Max hosts per subnet<input type="number" name="max_hosts" min="1" required value="${p.max_hosts ?? 200}"></label>`;
     case 'deny_flow':
       return html`<div class="form-grid"><label class="field">From zone${zoneInput('src_zone', p.src_zone)}</label><label class="field">To zone${zoneInput('dst_zone', p.dst_zone)}</label></div>`;
+    case 'server_type_access': {
+      const all = Array.from(new Set([...types, ...(p.from || []), ...(p.to || [])])).sort();
+      const side = (name, title) => html`<div><label class="field">${title}</label><div class="checklist">${all.length ? all.map((t) => html`<label><input type="checkbox" name="${name}" data-multi value="${t}" ${(p[name] || []).includes(t) ? 'checked' : ''}>${t}</label>`)
+        : html`<span class="faint small">No server types known. Set them on CIDR mappings or endpoints in Inventory.</span>`}</div>
+        <label class="field" style="margin-top:8px">Other types (comma separated)<input type="text" name="${name}_extra" placeholder="${name === 'from' ? 'WEB' : 'SQL'}"></label></div>`;
+      return html`<div class="form-grid">${side('from', 'These server types')}${side('to', 'may connect to')}</div>`;
+    }
     case 'boundary':
       return html`<div class="chips" id="bnd-presets" style="margin-bottom:8px"></div>
         <div class="form-grid">
@@ -152,6 +161,12 @@ function collectParams(kind, form) {
       if (!s || !d) throw new Error('Both zones are required');
       return { src_zone: s, dst_zone: d };
     }
+    case 'server_type_access': {
+      const side = (name) => Array.from(new Set([...checked(name), ...form.elements[`${name}_extra`].value.split(',').map((s) => s.trim()).filter(Boolean)]));
+      const out = { from: side('from'), to: side('to') };
+      if (!out.from.length || !out.to.length) throw new Error('Choose at least one server type on both sides');
+      return out;
+    }
     case 'boundary': {
       const out = {
         src: parseSel(form.elements.b_src.value), dst: parseSel(form.elements.b_dst.value),
@@ -175,8 +190,8 @@ async function policyForm(policy) {
   let apps = [];
   try { invalidate('apps'); apps = await getApplications(); } catch (e) { toastError(e); }
   apps = apps.slice().sort((a, b) => a.name.localeCompare(b.name));
-  let zones = [], envs = [];
-  try { ({ zones, environments: envs } = await api.get('/endpoints/names')); } catch (e) { toastError(e); }
+  let zones = [], envs = [], types = [];
+  try { ({ zones, environments: envs, server_types: types } = await api.get('/endpoints/names')); } catch (e) { toastError(e); }
   const p = policy || { kind: 'zone_isolation', params: {}, enabled: true };
   const { form } = openModal(policy ? `Edit requirement` : 'New segmentation requirement', html`
     <div class="form-grid">
@@ -206,7 +221,7 @@ async function policyForm(policy) {
   const drawParams = () => {
     const k = kindSel.value;
     form.querySelector('#kind-help').textContent = KINDS[k]?.help || '';
-    setHTML(form.querySelector('#params'), paramsFields(k, k === p.kind ? p.params || {} : {}, apps, zones, envs));
+    setHTML(form.querySelector('#params'), paramsFields(k, k === p.kind ? p.params || {} : {}, apps, zones, envs, types));
     const presetBox = form.querySelector('#bnd-presets');
     if (presetBox) {
       api.get('/policies/boundary-presets').then((presets) => {

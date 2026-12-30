@@ -1,6 +1,7 @@
 // Import: upload flow files to /flows/import/file, show ImportResult, CSV template.
 import { api, invalidate, getSources } from '../api.js';
 import { html, setHTML, fmtNum, fmtDate, loading, emptyState, toast, toastError, download } from '../util.js';
+import { ignoredNote, previewImport } from './importpreview.js';
 
 const COLUMNS = [
   ['src_ip', 'required', 'Source IPv4/IPv6 address'],
@@ -97,7 +98,7 @@ export async function render(el) {
           <div class="card-head"><h2>Import server list</h2><span class="spacer"></span><button class="btn small" id="srv-tpl" type="button">⇩ Server list template</button></div>
           <p class="muted small">CMDB / VM inventory export with server name, IP address, server type, environment and security zone.
             Endpoints are matched by IP (created if new); environment and zone on a server override its application's values and drive the
-            <a href="#/map">flow map</a> border highlighting.</p>
+            <a href="#/map">flow map</a> border highlighting. You see every change before anything is saved. Addresses 0.0.0.0 and 169.254.x.x are ignored; admins can ignore more ranges under <b>Admin</b>.</p>
           <form id="srv-form">
             <div class="dropzone" id="srv-drop" tabindex="0" role="button" aria-label="Choose or drop a server list">
               <div class="big">⇪</div>
@@ -109,7 +110,8 @@ export async function render(el) {
             <details class="small" style="margin-top:10px"><summary>Columns &amp; accepted aliases</summary>
               <table class="tbl" style="margin-top:6px"><thead><tr><th>Column</th><th>Aliases</th><th>Meaning</th></tr></thead>
               <tbody>${SERVER_COLUMNS.map(([c, a, m]) => html`<tr><td class="mono">${c}</td><td class="small faint">${a}</td><td class="small">${m}</td></tr>`)}</tbody></table></details>
-            <div class="form-actions"><a class="btn small ghost" href="/api/v1/servers/export?format=csv" download>⇩ Export current servers</a><span class="spacer"></span><button class="btn primary" type="submit" id="srv-btn">⇧ Import servers</button></div>
+            <label class="check" style="margin-top:10px"><input type="checkbox" name="skip_existing"> Skip servers that are already in Lohkaus (matched by IP address)</label>
+            <div class="form-actions"><a class="btn small ghost" href="/api/v1/servers/export?format=csv" download>⇩ Export current servers</a><span class="spacer"></span><button class="btn primary" type="submit" id="srv-btn">Preview changes</button></div>
           </form>
           <div id="srv-result" class="result"></div>
         </div>
@@ -217,16 +219,20 @@ export async function render(el) {
     const btn = el.querySelector('#srv-btn');
     btn.disabled = true;
     const res = el.querySelector('#srv-result');
-    setHTML(res, loading('Importing servers…'));
+    setHTML(res, loading('Comparing with the inventory…'));
     try {
-      const r = await api.upload('/servers/import', serverFile);
-      showServerResult(res, r);
-      invalidate('apps');
-      toast(`Servers: ${fmtNum(r.created)} created, ${fmtNum(r.updated)} updated`, r.failed ? 'info' : 'success');
+      await previewImport({
+        path: '/servers/import', file: serverFile, query: { skip_existing: e.target.elements.skip_existing.checked },
+        onDone: (r) => {
+          showServerResult(res, r);
+          invalidate('apps');
+          toast(`Servers: ${fmtNum(r.created)} created, ${fmtNum(r.updated)} updated`, r.failed ? 'info' : 'success');
+        },
+      });
     } catch (err) {
-      setHTML(res, '');
       toastError(err);
     } finally {
+      setHTML(res, '');
       btn.disabled = false;
     }
   };
@@ -254,7 +260,10 @@ function showServerResult(box, r) {
       <div class="tile"><div class="label">Received</div><div class="value">${fmtNum(r.received)}</div></div>
       <div class="tile"><div class="label">Created</div><div class="value" style="color:var(--good)">${fmtNum(r.created)}</div></div>
       <div class="tile"><div class="label">Updated</div><div class="value">${fmtNum(r.updated)}</div></div>
+      <div class="tile"><div class="label">Unchanged</div><div class="value">${fmtNum(r.unchanged)}</div></div>
+      <div class="tile"><div class="label">Skipped</div><div class="value">${fmtNum(r.skipped)}</div></div>
       <div class="tile ${r.failed ? 'warn' : ''}"><div class="label">Failed</div><div class="value">${fmtNum(r.failed)}</div></div></div>
+    ${ignoredNote(r)}
     <div class="small muted"><a href="#/inventory/endpoints">view endpoints →</a> · <a href="#/map">highlight border crossings on the flow map →</a></div>
     ${errs.length ? html`<h3 style="margin-top:12px">Errors</h3><div class="errors">${errs.slice(0, 200).map((x) => (typeof x === 'string' ? x : JSON.stringify(x)) + '\n')}</div>` : ''}`);
 }

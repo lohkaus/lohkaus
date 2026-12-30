@@ -570,3 +570,8 @@ label.field.inline > select { height: 32px; padding: 0 8px; font-size: 13px; max
   .main { overflow: visible; }
   .card, .tile { box-shadow: none; break-inside: avoid; }
 }
+
+/* import preview: old and new value of a field */
+.diff-line { overflow-wrap: anywhere; }
+.diff-line del { color: var(--bad); }
+.diff-line ins { color: var(--good); text-decoration: none; }

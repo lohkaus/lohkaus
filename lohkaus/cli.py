@@ -67,7 +67,7 @@ def _cmd_import_servers(args: argparse.Namespace) -> int:
     with db.SessionLocal() as session:
         result = import_servers(session, parse_server_records(data, fmt))
     print(json.dumps(result, indent=2))
-    return 0 if (result["created"] or result["updated"] or not result["received"]) else 1
+    return 0 if (result["received"] > result["failed"] or not result["received"]) else 1
 
 
 def _parse_when(value: str | None):

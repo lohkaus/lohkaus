@@ -112,7 +112,9 @@ def param_counter(app):
     seen: list[tuple[int, str]] = []
 
     def count(conn, cursor, statement, parameters, context, executemany):
-        rows = parameters if executemany else [parameters]
+        # with insertmanyvalues, executemany comes with one dict (PostgreSQL) or flat tuple (SQL Server)
+        many = executemany and isinstance(parameters, (list, tuple)) and isinstance(next(iter(parameters), None), (list, tuple, dict))
+        rows = parameters if many else [parameters]
         for row in rows or [()]:
             seen.append((len(row or ()), statement.split("\n")[0][:80]))
 

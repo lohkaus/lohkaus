@@ -89,8 +89,9 @@ export const api = {
   patch: (p, json) => request('PATCH', p, { json }),
   put: (p, json) => request('PUT', p, { json }),
   del: (p, query) => request('DELETE', p, { query }),
-  upload: (p, file, query) => {
+  upload: (p, file, query, fields = {}) => {
     const fd = new FormData();
+    for (const [k, v] of Object.entries(fields)) fd.append(k, v);
     for (const f of Array.isArray(file) ? file : [file]) fd.append('file', f, f.name);
     return request('POST', p, { form: fd, query });
   },

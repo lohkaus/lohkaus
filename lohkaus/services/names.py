@@ -6,13 +6,15 @@ writing goes through ``Names``, which adds names that are not in the table yet.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy import insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..models import Application, Endpoint, Environment, ServerType, Subnet, Zone
+from ..dbcompat import dialect_name
+from ..models import Application, CidrMapping, Endpoint, Environment, ServerType, Subnet, Zone
 
 # endpoint field -> (table, relationship, foreign key)
 FIELDS: dict[str, tuple[Any, str, Any]] = {
@@ -21,6 +23,35 @@ FIELDS: dict[str, tuple[Any, str, Any]] = {
     "current_subnet": (Subnet, "subnet_ref", Endpoint.subnet_id),
     "server_type": (ServerType, "server_type_ref", Endpoint.server_type_id),
 }
+
+
+class Apps(dict):
+    """Application name -> row. SQL Server compares these names case-insensitively, so there "Shop" finds "shop"
+    (adding it as a second application would break the unique index)."""
+
+    def __init__(self, db: Session):
+        super().__init__()
+        self._fold = dialect_name(db) == "mssql"
+
+    def key(self, name: str | None) -> str | None:
+        return name.lower() if self._fold and name else name
+
+    def add(self, rows: Iterable[Application]) -> Apps:
+        for a in rows:
+            self[a.name] = a
+        return self
+
+    def __setitem__(self, name: str, app: Application) -> None:
+        super().__setitem__(self.key(name), app)
+
+    def __getitem__(self, name: str) -> Application:
+        return super().__getitem__(self.key(name))
+
+    def __contains__(self, name: object) -> bool:
+        return super().__contains__(self.key(name))
+
+    def get(self, name: str, default: Any = None) -> Any:
+        return super().get(self.key(name), default)
 
 
 class Names:
@@ -57,11 +88,13 @@ class Names:
 
 
 def names_in_use(db: Session) -> dict[str, list[str]]:
-    """Names some endpoint refers to, plus the environments and zones endpoints can inherit from applications."""
+    """Names some endpoint refers to, plus the environments and zones endpoints can inherit from applications and
+    the server types of CIDR mappings."""
     out: dict[str, set[str]] = {}
     for field, (model, _, fk) in FIELDS.items():
         out[field] = set(db.scalars(select(model.name).where(select(Endpoint.id).where(fk == model.id).exists())))
     out["environment"].update(v for v in db.scalars(select(Application.environment).distinct()) if v)
     out["zone"].update(v for v in db.scalars(select(Application.zone).distinct()) if v)
+    out["server_type"].update(v for v in db.scalars(select(CidrMapping.server_type).distinct()) if v)
     return {"environments": sorted(out["environment"]), "zones": sorted(out["zone"]),
             "subnets": sorted(out["current_subnet"]), "server_types": sorted(out["server_type"])}

@@ -5,7 +5,7 @@ Rules (see ``models.CidrMapping``):
 * the most specific (longest prefix) match wins, ties broken by ``priority`` (higher wins);
 * the application comes from the best match that has an ``application_id``;
 * ``current_subnet`` comes from the best match with ``is_subnet=True``;
-* ``environment`` comes from the best match that has one;
+* ``environment`` and ``server_type`` each come from the best match that has one;
 * an endpoint is ``external`` when a matching mapping says so, or when it has a
   global (public) address, no application and no mapping at all.
 """
@@ -35,6 +35,7 @@ class _Rule:
     external: bool
     priority: int
     environment: str | None = None
+    server_type: str | None = None
 
 
 @dataclass
@@ -42,6 +43,7 @@ class MatchResult:
     application_id: int | None = None
     subnet: str | None = None
     environment: str | None = None
+    server_type: str | None = None
     external: bool = False
     matched: bool = False
 
@@ -72,7 +74,7 @@ class Matcher:
             except ValueError:
                 continue
             rule = _Rule(m.id, net, m.application_id, bool(m.is_subnet), bool(m.external), m.priority or 0,
-                         m.environment or None)
+                         m.environment or None, m.server_type or None)
             table = self._tables.setdefault((net.version, net.prefixlen), {})
             table.setdefault(int(net.network_address), []).append(rule)
         for table in self._tables.values():
@@ -111,6 +113,8 @@ class Matcher:
                 res.subnet = str(rule.network)
             if res.environment is None and rule.environment:
                 res.environment = rule.environment
+            if res.server_type is None and rule.server_type:
+                res.server_type = rule.server_type
             if rule.external:
                 res.external = True
         return res
@@ -129,15 +133,15 @@ def apply_mappings(
 ) -> int:
     """Apply CIDR mappings to endpoints; returns the number of endpoints changed.
 
-    Without ``overwrite`` only endpoints with no application, ``current_subnet`` or
-    ``environment`` of their own get one. With ``overwrite`` every
+    Without ``overwrite`` only endpoints with no application, ``current_subnet``,
+    ``environment`` or ``server_type`` of their own get one. With ``overwrite`` every
     matching endpoint is re-evaluated. ``ips`` restricts the update to those
     addresses (used by the importer). ``subnets_only`` leaves the application and
     the external flag alone (used by the subnet import). Does not commit.
     """
     matcher = matcher if matcher is not None else load_matcher(db)
     cols = (Endpoint.id, Endpoint.ip, Endpoint.application_id, Endpoint.current_subnet, Endpoint.external,
-            Endpoint.environment)
+            Endpoint.environment, Endpoint.server_type)
 
     def rows():
         if ips is None:
@@ -149,15 +153,17 @@ def apply_mappings(
 
     names = Names(db)
     changes: list[dict] = []
-    for ep_id, ip, app_id, subnet, external, env in rows():
+    for ep_id, ip, app_id, subnet, external, env, stype in rows():
         m = matcher.match(ip) if matcher else MatchResult()
-        new_app, new_subnet, new_ext, new_env = app_id, subnet, bool(external), env
+        new_app, new_subnet, new_ext, new_env, new_type = app_id, subnet, bool(external), env, stype
         if not subnets_only and m.application_id is not None and (overwrite or app_id is None):
             new_app = m.application_id
         if m.subnet is not None and (overwrite or not subnet):
             new_subnet = m.subnet
         if m.environment is not None and (overwrite or not env):
             new_env = m.environment
+        if m.server_type is not None and (overwrite or not stype):
+            new_type = m.server_type
         if subnets_only:
             pass
         elif m.external:
@@ -166,10 +172,11 @@ def apply_mappings(
             new_ext = True
         elif overwrite and m.matched:
             new_ext = False
-        if (new_app, new_subnet, new_ext, new_env) != (app_id, subnet, bool(external), env):
+        if (new_app, new_subnet, new_ext, new_env, new_type) != (app_id, subnet, bool(external), env, stype):
             changes.append({"id": ep_id, "application_id": new_app, "external": new_ext,
                             "subnet_id": names.id("current_subnet", new_subnet),
-                            "environment_id": names.id("environment", new_env)})
+                            "environment_id": names.id("environment", new_env),
+                            "server_type_id": names.id("server_type", new_type)})
     if changes:
         db.execute(update(Endpoint), changes)
     return len(changes)
