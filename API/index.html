@@ -472,6 +472,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#ignored-ip-ranges-admin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ignored IP ranges (admin)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#applications" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1089,6 +1100,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#ignored-ip-ranges-admin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ignored IP ranges (admin)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#applications" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1625,8 +1647,11 @@
 </ul>
 <h3 id="server-inventory">Server inventory<a class="headerlink" href="#server-inventory" title="Permanent link">&para;</a></h3>
 <p>Import a server list (CMDB / VM inventory export) to give endpoints a name, server type, environment and security zone.
-- <code>POST /api/v1/servers/import?format=csv|ndjson|json</code> multipart field <code>file</code> <strong>or</strong> raw body. <code>format</code> defaults from file extension, then content sniffing. CSV may be separated by commas or semicolons. JSON = array of records or <code>{"servers": [...]}</code>; NDJSON = one record per line.
-  -&gt; <code>{"received", "created", "updated", "failed", "errors": ["record N: reason", ...]}</code> (<code>created</code>/<code>updated</code> count endpoints, i.e. IPs; first 50 errors).</p>
+- <code>POST /api/v1/servers/import?format=csv|ndjson|json[&amp;dry_run=true][&amp;skip_existing=true]</code> multipart field <code>file</code> <strong>or</strong> raw body. <code>format</code> defaults from file extension, then content sniffing. CSV may be separated by commas or semicolons. JSON = array of records or <code>{"servers": [...]}</code>; NDJSON = one record per line.
+  -&gt; <code>{"received", "created", "updated", "unchanged", "skipped", "failed", "errors": ["record N: reason", ...], "ignored_ips", "ignored_examples"}</code> (<code>created</code>, <code>updated</code>, <code>unchanged</code> and <code>skipped</code> count endpoints, i.e. IPs; first 50 errors).
+  - <code>dry_run=true</code> writes nothing and adds <code>"changes": [{"ip", "name", "action": "update"|"create", "fields": [{"field", "old", "new"}]}]</code> and <code>"new_applications"</code>. The UI shows this before every import. New endpoints also get what <a href="#cidr-mappings">CIDR mappings</a> say; the preview does not list that.
+  - <code>skip_existing=true</code> leaves endpoints that already exist (same IP) as they are and only creates new ones. The multipart field <code>skip</code> (IP addresses separated by spaces or commas) leaves out single endpoints.
+  - Addresses in an <a href="#ignored-ip-ranges-admin">ignored range</a> are left out and counted in <code>ignored_ips</code>; a row with no other address is skipped.</p>
 <table>
 <thead>
 <tr>
@@ -1686,6 +1711,11 @@
 <p>Upsert by IP: only columns present (non-empty) in the row change the endpoint; later rows win for the same IP. New endpoints get CIDR mappings applied. Unknown columns are ignored.
 - <code>GET /api/v1/servers/export?format=csv|json|ndjson</code> -&gt; one record per endpoint: the columns above plus <code>external</code>, <code>effective_environment</code>, <code>effective_zone</code> (CSV <code>tags</code> as <code>k=v;flag</code>). Round-trips through import.
 - CLI: <code>lohkaus import-servers FILE [--format csv|ndjson|json] [--db URL]</code> (alias <code>lohkaus servers</code>). Sample list: <code>python scripts/generate_sample_data.py --servers servers.csv</code>.</p>
+<h3 id="ignored-ip-ranges-admin">Ignored IP ranges (admin)<a class="headerlink" href="#ignored-ip-ranges-admin" title="Permanent link">&para;</a></h3>
+<p>Addresses the server list and CMDB imports leave out. <code>0.0.0.0/32</code> and <code>169.254.0.0/16</code> are built in; admins add their own. Endpoints that already exist and flow imports are not affected. UI: "Admin → Ignored IP ranges".
+- <code>GET /api/v1/settings/ignored-ranges</code> -&gt; <code>[{"id", "cidr", "description", "builtin", "created_by", "created_at"}]</code> (<code>id</code> is null for the built-in ranges)
+- <code>POST /api/v1/settings/ignored-ranges</code> <code>{"cidr": "192.168.122.0/24", "description": "libvirt"}</code> -&gt; 201; 409 when already listed, 422 for an invalid range
+- <code>DELETE /api/v1/settings/ignored-ranges/{id}</code> -&gt; 204</p>
 <h3 id="applications">Applications<a class="headerlink" href="#applications" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>GET /api/v1/applications</code> -&gt; <code>[Application]</code> = <code>{id, name, description, owner, environment, criticality, zone, tags, endpoint_count}</code>
@@ -1710,7 +1740,7 @@
 - <code>PUT /api/v1/labels</code> <code>{"ips": [...], "set": {"role": "db"}, "remove": ["tier"]}</code> -&gt; <code>{matched, updated, missing}</code>
 - <code>POST /api/v1/labels/suggest</code> <code>{"pattern": "(?P&lt;location&gt;[a-z]{3})-(?P&lt;env&gt;[a-z]+)-(?P&lt;role&gt;[a-z]+)\\d*", "sources": ["naming", "traffic"], "traffic_share": 0.8}</code> -&gt; <code>{total, items: [{ip, hostname, labels, current, sources}]}</code>. <code>naming</code>: a regex whose named groups are label keys, or (no pattern) built-in host name tokens (<code>prd</code>/<code>prod</code> -&gt; <code>env=prod</code>, <code>tst</code> -&gt; <code>env=test</code>, <code>web01</code> -&gt; <code>role=web</code>, <code>sql</code>/<code>db</code> -&gt; <code>role=db</code>, <code>dc</code>/<code>ldap</code> -&gt; <code>role=directory</code>, <code>jmp</code>/<code>bastion</code> -&gt; <code>role=jump</code>...). <code>traffic</code>: an endpoint without an application whose allowed traffic goes at least <code>traffic_share</code> to one application's endpoints gets <code>app=&lt;it&gt;</code>. Nothing is written.
 - <code>POST /api/v1/labels/apply</code> <code>{"items": [{"ip": "10.0.0.1", "labels": {"env": "prod"}}]}</code> -&gt; <code>{matched, updated, missing}</code>
-- <code>POST /api/v1/labels/import[?format=csv|json|ndjson][&amp;create_missing=true]</code> (multipart <code>file</code> or raw body): export of any CMDB as CSV (comma or semicolon separated), JSON array or NDJSON; ServiceNow <code>cmdb_ci_server</code> list exports and Table API answers (<code>{"result": [...]}</code>) work as is. Rows match endpoints by IP (<code>ip</code>, <code>ip_address</code>...), else by host name (<code>name</code>, <code>hostname</code>, <code>fqdn</code>; short names match too). Rows that match nothing are counted as <code>unmatched</code> and skipped; with <code>create_missing=true</code> every IP address not in the inventory yet becomes a new endpoint (CIDR mappings applied, counted in <code>created</code>, not in <code>matched</code>), so only rows without a valid IP stay unmatched if no host name matches. Every other column becomes a label: <code>u_</code> prefixes and <code>.display_value</code> suffixes are dropped, <code>sys_*</code> columns ignored, and common columns mapped (<code>used_for</code>/<code>environment</code> -&gt; <code>env</code>, <code>location</code> -&gt; <code>location</code>, <code>support_group</code>/<code>owned_by</code> -&gt; <code>owner</code>, <code>os</code>...). -&gt; <code>{rows, created, matched, updated, unmatched, unmatched_examples, errors, keys}</code></p>
+- <code>POST /api/v1/labels/import[?format=csv|json|ndjson][&amp;create_missing=true][&amp;dry_run=true][&amp;skip_existing=true]</code> (multipart <code>file</code> or raw body): export of any CMDB as CSV (comma or semicolon separated), JSON array or NDJSON; ServiceNow <code>cmdb_ci_server</code> list exports and Table API answers (<code>{"result": [...]}</code>) work as is. Rows match endpoints by IP (<code>ip</code>, <code>ip_address</code>...), else by host name (<code>name</code>, <code>hostname</code>, <code>fqdn</code>; short names match too). Rows that match nothing are counted as <code>unmatched</code> and skipped; with <code>create_missing=true</code> every IP address not in the inventory yet becomes a new endpoint (CIDR mappings applied, counted in <code>created</code>, not in <code>matched</code>), so only rows without a valid IP stay unmatched if no host name matches. Every other column becomes a label: <code>u_</code> prefixes and <code>.display_value</code> suffixes are dropped, <code>sys_*</code> columns ignored, and common columns mapped (<code>used_for</code>/<code>environment</code> -&gt; <code>env</code>, <code>location</code> -&gt; <code>location</code>, <code>support_group</code>/<code>owned_by</code> -&gt; <code>owner</code>, <code>os</code>...). <code>dry_run</code>, <code>skip_existing</code>, <code>skip</code> and ignored ranges work as in the <a href="#server-inventory">server list import</a>; a row whose addresses are all ignored can still match by host name. -&gt; <code>{rows, created, matched, updated, unchanged, skipped, unmatched, unmatched_examples, ignored_ips, ignored_examples, errors, keys}</code></p>
 <p>Graph nodes carry <code>labels</code> (endpoint: its labels; application: the labels all its endpoints share). Recommendation subnets get <code>labels</code> (shared by every endpoint) and firewall rules get <code>src_selector</code> / <code>dst_selector</code> = <code>{"apps": [...], "addresses": [...]}</code>: the applications wholly inside the subnet, and the addresses of anything else (unmapped endpoints, applications split over several subnets). The <code>labels</code> firewall rule format renders them as a label-based policy that survives re-addressing:
 <div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"format"</span><span class="p">:</span><span class="w"> </span><span class="s2">"lohkaus-label-policy/v1"</span><span class="p">,</span><span class="w"> </span><span class="nt">"address_fallbacks"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
 <span class="w"> </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"action"</span><span class="p">:</span><span class="w"> </span><span class="s2">"allow"</span><span class="p">,</span><span class="w"> </span><span class="nt">"consumers"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"subnet"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dmz-web"</span><span class="p">,</span><span class="w"> </span><span class="nt">"labels"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"app"</span><span class="p">:</span><span class="w"> </span><span class="s2">"web"</span><span class="p">}]},</span>
@@ -1720,7 +1750,7 @@
 <code>consumers</code> / <code>providers</code> can also be <code>{"scope": "any" | "external" | "internal"}</code>. Rules of re-subnet plans have no selectors and fall back to the subnet CIDR.</p>
 <h3 id="cidr-mappings">CIDR mappings<a class="headerlink" href="#cidr-mappings" title="Permanent link">&para;</a></h3>
 <ul>
-<li><code>GET|POST /api/v1/mappings</code>, <code>DELETE /api/v1/mappings/{id}</code>; Mapping = <code>{id, cidr, application_id, application, is_subnet, environment, external, priority, description}</code>. Matching endpoints without an environment of their own get the <code>environment</code> of the most specific mapping that has one. Many subnets at once: <a href="#subnet-import">subnet import</a>.</li>
+<li><code>GET|POST /api/v1/mappings</code>, <code>PATCH|DELETE /api/v1/mappings/{id}</code>; Mapping = <code>{id, cidr, application_id, application, is_subnet, environment, server_type, region, external, priority, description}</code> (<code>region</code>, read-only: the <a href="#regions-data-centres-private-and-public-cloud">region</a> whose range contains the CIDR). Matching endpoints without an environment or server type of their own get the <code>environment</code> / <code>server_type</code> of the most specific mapping that has one. PATCH changes the fields sent (null clears one); endpoints keep what they already got until the mappings are applied with <code>overwrite=true</code>. Many subnets at once: <a href="#subnet-import">subnet import</a>.</li>
 <li><code>POST /api/v1/mappings/apply?overwrite=false</code> -&gt; <code>{"updated": n}</code></li>
 </ul>
 <h3 id="graph-for-visualization">Graph (for visualization)<a class="headerlink" href="#graph-for-visualization" title="Permanent link">&para;</a></h3>
@@ -1786,7 +1816,7 @@
 <h3 id="segmentation-policies">Segmentation policies<a class="headerlink" href="#segmentation-policies" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>GET|POST /api/v1/policies</code>, <code>GET|PATCH|DELETE /api/v1/policies/{id}</code>; Policy = <code>{id, name, kind, params, enabled, description}</code>. Kinds and params are documented on <code>models.SegmentationPolicy</code>. POST validates <code>kind</code> and <code>params</code>.
-  Kinds: <code>zone_isolation {"zones": [...]}</code> ([] = all), <code>separate</code>/<code>together {"applications": [a, b, ...]}</code>, <code>max_hosts {"max_hosts": n}</code>, <code>deny_flow {"src_zone", "dst_zone"}</code>, <code>isolate_application {"application"}</code>, <code>environment_isolation {"environments": [...]}</code> ([] = all), <code>boundary</code> (below).
+  Kinds: <code>zone_isolation {"zones": [...]}</code> ([] = all), <code>separate</code>/<code>together {"applications": [a, b, ...]}</code>, <code>max_hosts {"max_hosts": n}</code>, <code>deny_flow {"src_zone", "dst_zone"}</code>, <code>isolate_application {"application"}</code>, <code>environment_isolation {"environments": [...]}</code> ([] = all), <code>server_type_access {"from": ["WEB"], "to": ["SQL"]}</code> (servers of the <code>from</code> types may connect to the <code>to</code> types, never the other way around; works like the one-way boundary <code>{"src": {"type": ["SQL"]}, "dst": {"type": ["WEB"]}, "bidirectional": false}</code>), <code>boundary</code> (below). At level <code>application</code>, an application with servers of several types is not covered by <code>server_type_access</code> (the result <code>notes</code> name it); use level <code>endpoint</code>.
   <code>boundary {"src": {labels}, "dst": {labels}, "across": "env", "services": ["tcp/445", "udp/137-139"], "bidirectional": true}</code>: a <strong>deny-first boundary</strong> by <a href="#labels">label</a>. <code>src</code> / <code>dst</code> are label selectors (key -&gt; value or list; <code>*</code> any value, <code>!x</code> not x; an empty side = anything internal that does not match the other side); <code>across</code> limits it to endpoints whose values of that label differ (both known); <code>services</code> = <code>proto/port</code>, <code>proto/lo-hi</code> or <code>proto</code> (empty = all traffic); <code>bidirectional</code> (default true) also covers dst -&gt; src. Examples: <code>{"across": "env", "services": ["tcp/445", "tcp/3389", "tcp/5985-5986"]}</code> (no SMB / RDP / WinRM between environments), <code>{"src": {"env": "prod"}, "dst": {"env": ["dev", "test"]}}</code> (prod never talks to dev or test). The optimizer (and re-subnet plans) honour it three ways: endpoints on the two sides never share a subnet (traffic inside a subnet cannot be filtered; current subnets that mix them are baseline violations), covered observed traffic gets no allow rule and is reported as a <code>boundary</code> violation, and the rulebase starts with explicit deny rules (<code>deny_&lt;src&gt;_to_&lt;dst&gt;_&lt;proto&gt;_&lt;port&gt;</code>) between the affected subnets, before every allow rule (so broad core service rules cannot open them). <code>metrics.boundary_deny_rule_count</code> counts them. <code>GET /api/v1/policies/boundary-presets</code> lists ready-made boundaries.
   <code>environment_isolation</code>: subnets never mix environments — nodes of each listed environment only share subnets with the same environment (nodes with other/unknown environments stay together, apart from every isolated one). The optimizer partition key becomes (environment-if-isolated, zone-if-isolated) and subnet names get the environment as prefix, e.g. <code>prod-dmz-web</code>. Graph nodes provide the (effective) environment.</li>
 </ul>
@@ -1933,6 +1963,11 @@ Each layout <code>L</code>: <code>metrics</code> (<code>total_connections</code>
 <td><code>environment</code></td>
 <td>env, stage, lifecycle</td>
 <td>e.g. prod, test, dev</td>
+</tr>
+<tr>
+<td><code>server_type</code></td>
+<td>type, role, server_role</td>
+<td>e.g. WEB, SQL</td>
 </tr>
 <tr>
 <td><code>region</code></td>
