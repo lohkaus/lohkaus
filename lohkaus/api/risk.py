@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..analysis import exposure
+from ..analysis import core_services, exposure
 from ..analysis import risk as core
 from ..analysis import vuln_import
 from ..audit import record
@@ -54,12 +54,16 @@ def _crossing_types(value: str) -> list[str]:
     return types
 
 
-def _without_infra(db: Session, crossings: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """Crossings between other hosts than infrastructure servers (as the flow map hides them) + what was hidden."""
+def _without_infra(db: Session, graph: dict[str, Any], crossings: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Crossings between other hosts than infrastructure servers (as the flow map hides them) and without
+    MSDTC between a SQL server and the client it calls back, + what was hidden."""
     infra = load_infra(db, load_endpoint_index(db)[0])
     kept = [c for c in crossings if c["src"] not in infra and c["dst"] not in infra]
     servers = {ip for c in crossings for ip in (c["src"], c["dst"]) if ip in infra}
-    return kept, {"hidden_servers": len(servers), "hidden_crossings": len(crossings) - len(kept)}
+    pairs = {(a.removeprefix("ip:"), b.removeprefix("ip:")) for a, b in core_services.msdtc_callbacks(graph)}
+    rest = [c for c in kept if not (core_services.is_msdtc(c) and ((c["src"], c["dst"]) in pairs or (c["dst"], c["src"]) in pairs))]
+    return rest, {"hidden_servers": len(servers), "hidden_crossings": len(crossings) - len(kept),
+                  "hidden_msdtc": len(kept) - len(rest)}
 
 
 def _scan_out(s: VulnScan) -> dict[str, Any]:
@@ -78,9 +82,9 @@ def risk_overview(source: str | None = None, limit: int = Query(500, ge=1, le=co
     vulns = core.vuln_summary(_findings(db))
     crossings = core.risky_crossings(graph, vulns)
     hosts = core.host_scores(graph, vulns, crossings)
-    hidden = {"hidden_servers": 0, "hidden_crossings": 0}
+    hidden = {"hidden_servers": 0, "hidden_crossings": 0, "hidden_msdtc": 0}
     if infra == "hide":
-        crossings, hidden = _without_infra(db, crossings)
+        crossings, hidden = _without_infra(db, graph, crossings)
     by_type = Counter(t for c in crossings for t in core.crossing_types(c))
     total = len(crossings)
     crossings = core.filter_crossings(crossings, types)
@@ -116,7 +120,7 @@ def risky_crossings_csv(source: str | None = None, infra: Literal["", "show", "h
     graph = _graph(db, source)
     rows = core.risky_crossings(graph, core.vuln_summary(_findings(db)))
     if infra == "hide":
-        rows, _ = _without_infra(db, rows)
+        rows, _ = _without_infra(db, graph, rows)
     rows = core.filter_crossings(rows, types)
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=CROSSING_FIELDS, extrasaction="ignore", lineterminator="\n")

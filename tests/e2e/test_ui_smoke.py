@@ -327,6 +327,7 @@ def test_inventory_endpoint_attributes(page):
     page.select_option("#ep-zone", "pci")
     page.wait_for_function("() => document.querySelectorAll('#ep-tbl tbody tr').length === 5")
     page.click("#ep-tbl [data-ep-edit]")
+    page.fill("dialog input[name=domain]", "corp.example.com")
     page.fill("dialog input[name=environment]", "staging")
     page.fill("dialog input[name=server_type]", "hsm")
     page.click("dialog button[type=submit]")
@@ -516,6 +517,36 @@ def test_admin_ignored_ranges(page):
     page.click("#ign-table [data-ign]")
     page.click("dialog [data-yes]")
     page.wait_for_function("() => !document.querySelector('#ign-table').innerText.includes('192.168.122')")
+    no_errors(page)
+
+
+def test_admin_sql_ports(page):
+    goto(page, "admin")
+    page.wait_for_selector("#sql-table >> text=tcp/1433")
+    assert page.locator("#sql-table [data-sql]").count() == 0  # default ports stay
+    page.click("#sql-new")
+    page.fill("dialog input[name=port]", "14330")
+    page.fill("dialog input[name=description]", "FINANCE")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#sql-table tr:has-text('FINANCE') >> text=tcp/14330")
+    page.click("#sql-table [data-sql]")
+    page.click("dialog [data-yes]")
+    page.wait_for_function("() => !document.querySelector('#sql-table').innerText.includes('14330')")
+    no_errors(page)
+
+
+def test_admin_rpc_ranges(page):
+    goto(page, "admin")
+    page.wait_for_selector("#rpc-table >> text=tcp/49152-65535")
+    page.click("#rpc-new")
+    page.select_option("dialog select[name=environment]", "test")
+    page.fill("dialog input[name=port_from]", "50000")
+    page.fill("dialog input[name=port_to]", "50500")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#rpc-table tr:has-text('test') >> text=tcp/50000-50500")
+    page.click("#rpc-table [data-rpc]")
+    page.click("dialog [data-yes]")
+    page.wait_for_function("() => !document.querySelector('#rpc-table').innerText.includes('50500')")
     no_errors(page)
 
 

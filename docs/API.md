@@ -86,6 +86,7 @@ Import a server list (CMDB / VM inventory export) to give endpoints a name, serv
   | `server_type` | type, role, server_role, kind | e.g. web, db, app, lb, vm, k8s-node |
   | `environment` | env, stage | e.g. prod, test, dev |
   | `zone` | security_zone, segment, sec_zone, network_zone | security zone |
+  | `domain` | ad_domain, dns_domain, windows_domain, os_domain, domain_name | DNS / Active Directory domain, stored as the tag `domain`; without it the domain part of a full host name counts, also from an `fqdn` column next to a short `name` |
   | `application` | app, app_name, application_name | created if missing; endpoint assigned to it |
   | `owner`, `description` | team / desc, comment, notes | stored in endpoint `tags` (`owner`, `description`); `owner` also fills an empty application owner |
   | `current_subnet` | subnet, network | CIDR, validated |
@@ -101,6 +102,18 @@ Addresses the server list and CMDB imports leave out. `0.0.0.0/32` and `169.254.
 - `POST /api/v1/settings/ignored-ranges` `{"cidr": "192.168.122.0/24", "description": "libvirt"}` -> 201; 409 when already listed, 422 for an invalid range
 - `DELETE /api/v1/settings/ignored-ranges/{id}` -> 204
 
+### SQL Server ports (admin)
+Ports that identify the core service `mssql` ([SQL Server](#core-services)). `tcp/1433`, `udp/1434` and `tcp/135` (MSDTC) are built in; admins add the static TCP ports of other instances. UI: "Admin → SQL Server ports".
+- `GET /api/v1/settings/sql-ports` -> `[{"id", "protocol", "port", "description", "builtin", "created_by", "created_at"}]` (`id` is null for the built-in ports)
+- `POST /api/v1/settings/sql-ports` `{"port": 14330, "description": "SQL01\\FINANCE"}` -> 201; 409 when it is already listed or a port of another core service, 422 for an invalid port
+- `DELETE /api/v1/settings/sql-ports/{id}` -> 204
+
+### Dynamic RPC ports (admin)
+The TCP range Windows servers use for dynamic RPC, per environment. MSDTC rules of [SQL Server](#core-services) use the range of the destination's environment. Without a setting it is the Windows default `49152-65535`. UI: "Admin → Dynamic RPC ports".
+- `GET /api/v1/settings/rpc-ranges` -> `[{"id", "environment", "port_from", "port_to", "builtin", "created_by", "created_at"}]`; the default (`environment` null) comes first, with `builtin` true while no admin has set it
+- `PUT /api/v1/settings/rpc-ranges` `{"environment": "prod", "port_from": 50000, "port_to": 50500}` sets or replaces the range of an environment (upper and lower case are the same), or the default without `environment`; 422 for ports below 1024 or a range that isn't ascending
+- `DELETE /api/v1/settings/rpc-ranges/{id}` -> 204
+
 ### Applications
 - `GET /api/v1/applications` -> `[Application]` = `{id, name, description, owner, environment, criticality, zone, dedicated_zone, tags, endpoint_count}`
   `tags` is a JSON object (dict), e.g. `{"pci": true, "team": "shop"}`.
@@ -112,17 +125,18 @@ Addresses the server list and CMDB imports leave out. `0.0.0.0/32` and `169.254.
 
 ### Endpoints
 - `GET /api/v1/endpoints?application=&unmapped=true&q=&ip=&environment=&zone=&server_type=&label=key=value&limit=&offset=` -> `{"total", "items": [Endpoint]}`,
-  Endpoint = `{id, ip, hostname, application_id, application, current_subnet, region, external, server_type, environment, zone, effective_environment, effective_zone, tags, labels, first_seen, last_seen}`
+  Endpoint = `{id, ip, hostname, domain, application_id, application, current_subnet, region, external, server_type, environment, zone, effective_environment, effective_zone, tags, labels, first_seen, last_seen}`
   `q` searches in address and host name; `ip` is one exact address.
+  `domain` = the DNS / Active Directory domain: the endpoint's own `domain` tag, else the domain part of its host name (`web01.corp.example.com` -> `corp.example.com`, not for external endpoints), else its application's `domain` tag, else null. It is also the [label](#labels) `domain` (`label=domain=corp.example.com`).
   `region` = the [region](#regions-data-centres-private-and-public-cloud) whose most specific range holds the IP (null when none does).
   `labels` = effective [labels](#labels). `label` filters by label (`key=value`, `key=*` for any value; repeat to require several).
   `environment`/`zone` are the endpoint's own values (from the server list or PATCH); **effective** values = endpoint value, else its application's value (else null). The `environment`/`zone` filters match effective values. `tags` is a JSON object (dict).
 - `GET /api/v1/endpoints/names` -> `{"environments": [..], "zones": [..], "subnets": [..], "server_types": [..]}`: every name in use, including environments and zones set on applications
-- `PATCH /api/v1/endpoints/{id}` `{application_id?, hostname?, current_subnet?, external?, server_type?, environment?, zone?, tags?}` (empty string / null clears an override so the app value is inherited again)
+- `PATCH /api/v1/endpoints/{id}` `{application_id?, hostname?, current_subnet?, external?, server_type?, environment?, zone?, domain?, tags?}` (empty string / null clears an override so the app value is inherited again)
 - `POST /api/v1/endpoints/bulk-assign` `{ips: [..] | cidr: "10.0.0.0/24", application_id | application: name}` -> `{"updated": n}`
 
 ### Labels
-Key/value labels on endpoints (`analysis/labels.py`). Built-in labels: `app` (application), `env` (effective environment), `zone` (effective zone) and `type` (server type). Custom labels (`role`, `tier`, `location`, `owner`, `core_service`...) live in the endpoint's `tags` (application tags are inherited; endpoint tags win); flag tags become `key=true`; `description` is not a label. Writing a built-in label writes the field (`app` assigns, and if needed creates, the application).
+Key/value labels on endpoints (`analysis/labels.py`). Built-in labels: `app` (application), `env` (effective environment), `zone` (effective zone) and `type` (server type), and `domain` (from the tag or the [host name](#endpoints)). Custom labels (`role`, `tier`, `location`, `owner`, `core_service`...) live in the endpoint's `tags` (application tags are inherited; endpoint tags win); flag tags become `key=true`; `description` is not a label. Writing a built-in label writes the field (`app` assigns, and if needed creates, the application).
 - `GET /api/v1/labels` -> `{endpoint_count, keys: [{key, builtin, endpoints, value_count, values: [{value, count}]}]}`
 - `PUT /api/v1/labels` `{"ips": [...], "set": {"role": "db"}, "remove": ["tier"]}` -> `{matched, updated, missing}`
 - `POST /api/v1/labels/suggest` `{"pattern": "(?P<location>[a-z]{3})-(?P<env>[a-z]+)-(?P<role>[a-z]+)\\d*", "sources": ["naming", "traffic"], "traffic_share": 0.8}` -> `{total, items: [{ip, hostname, labels, current, sources}]}`. `naming`: a regex whose named groups are label keys, or (no pattern) built-in host name tokens (`prd`/`prod` -> `env=prod`, `tst` -> `env=test`, `web01` -> `role=web`, `sql`/`db` -> `role=db`, `dc`/`ldap` -> `role=directory`, `jmp`/`bastion` -> `role=jump`...). `traffic`: an endpoint without an application whose allowed traffic goes at least `traffic_share` to one application's endpoints gets `app=<it>`. Nothing is written.
@@ -204,10 +218,23 @@ Graph nodes carry `labels` (endpoint: its labels; application: the labels all it
   `rows` sorted by connections; `services` / `applications` = top 5 (`applications` are `src->dst` app names, hostname or IP for unmapped endpoints).
 
 ### Core services
-Shared infrastructure that most systems talk to: DNS, Active Directory / LDAP / Kerberos, NTP, DHCP, logging / SIEM, monitoring, backup, patching / configuration management, web proxy, mail relay, jump hosts, file servers, CI/CD agents, security scanners and VPN gateways (`analysis/core_services.py`).
-- `GET /api/v1/core-services?level=endpoint|application&min_clients=3&min_share=0.1&source=` -> `{level, items, roles}`. A node is detected for a role when at least `max(min_clients, ceil(min_share * internal hosts))` distinct internal client hosts reach it on one of the role's fan-in ports (e.g. `udp/53`, `tcp/389`, `udp/123`, `udp/514`), or it reaches that many hosts on the role's fan-out ports (jump hosts on `tcp/22`, `tcp/3389`, `tcp/5985`; monitoring on `tcp/10050`, `tcp/9100`, `udp/161`; backup agents). Other services with a fan-in of at least 25% of the hosts are listed as `shared` suggestions and never applied automatically.
+Shared infrastructure that most systems talk to: DNS, Active Directory / LDAP / Kerberos, NTP, DHCP, logging / SIEM, monitoring, backup, patching / configuration management, web proxy, mail relay, jump hosts, SQL servers, file servers, CI/CD agents, security scanners and VPN gateways (`analysis/core_services.py`).
+- `GET /api/v1/core-services?level=endpoint|application&min_clients=3&min_share=0.1&source=` -> `{level, items, roles}`. A node is detected for a role when at least `max(min_clients, ceil(min_share * internal hosts))` distinct internal client hosts reach it on one of the role's fan-in ports (e.g. `udp/53`, `tcp/389`, `udp/123`, `udp/514`), or it reaches that many hosts on the role's fan-out ports (jump hosts on `tcp/22`, `tcp/3389`, `tcp/5985`; monitoring on `tcp/10050`, `tcp/9100`, `udp/161`; backup agents). DNS (`udp/53`, `tcp/53`) and SMB (`tcp/445`) also belong to the `directory` role (Active Directory), but do not identify it: a server that is detected on the AD ports (e.g. `tcp/88`, `tcp/389`) or marked as `directory` has them covered by the role and is not listed as DNS, while SMB to any other server is never detected as a core service. Other services with a fan-in of at least 25% of the hosts are listed as `shared` suggestions and never applied automatically.
   Item: `{node, label, application, ips, endpoint_count, zone, environment, role, role_label, direction (in | out), services, clients, share, source (detected | confirmed | generic), override, applied}`. `roles`: `[{role, label, in: ["udp/53"], out: [...]}]`.
 - `PUT /api/v1/core-services` `{"ips": [...], "role": "dns"}` sets the endpoint label `core_service`: a role confirms (applied even when not detected), `"none"` rejects a detection, `null` clears the mark. -> `{updated, matched, missing, role}`. At application level an application carries the mark when at least half of its endpoints do. The roles `file` (file server), `cicd` (CI/CD agent), `scanner` (security scanner), `vpn` (VPN gateway) and `infra` (other infrastructure) have no well-known ports: they are never detected, only marked by hand, and get per-subnet firewall rules instead of a broad one. In a server list, use the tag `core_service=<role>` or the server type `infra`.
+
+**SQL Server** (`mssql`): detected by `tcp/1433`, `udp/1434` and the [static ports of an admin](#sql-server-ports-admin). SQL servers get shared-services subnets like the other roles, but one rule per client subnet instead of a broad one, and they stay on the flow map and the Risk page. MSDTC (`tcp/135`) belongs to the role in both directions, but identifies nothing. When a client uses a SQL port of a server and that server connects back to the client on `tcp/135`, that callback:
+- is allowed by a [`server_type_access`](#segmentation-policies) policy that only allows the client's type to connect to the server's type. Its allow rule comes before that policy's deny rules. A `boundary` or `deny_flow` policy still blocks it;
+- is left out of the risky crossings with `infra=hide`, together with `tcp/135` from that client to the server (`infra.hidden_msdtc` counts them).
+
+This goes by traffic, so it needs no mark. After `tcp/135`, MSDTC moves to a dynamic RPC port of the destination. Where the allow rules of such a pair include `tcp/135`, in either direction, they also include the whole [dynamic RPC range](#dynamic-rpc-ports-admin) of the destination's environment instead of the single ports seen so far. The callback exception covers that range too.
+
+**Active Directory domains** (`analysis/ad_domains.py`). The AD ports (`tcp/udp 53, 88, 389, 464`, `tcp 445, 636, 3268, 3269`) are only allowed to domain controllers of the client's own [domain](#endpoints). It applies to every `directory` core service with a known domain, in recommendations and re-subnet plans:
+- Traffic on the AD ports from another domain, from an endpoint without a known domain or from an external address gets no allow rule and is reported as an `ad_domain` violation. This includes domain controllers of other domains, so trusts between domains need rules of their own. Other ports are not affected.
+- Domain controllers get per-subnet rules from the subnets of their domain instead of one broad rule from `internal`.
+- Rules are per subnet, so recommendations keep each domain, and endpoints without a domain, in separate subnets, and the domain controllers of a domain in subnets of their own. Current subnets and plans that mix domains are reported as violations.
+- At level `application`, an application with servers in several domains counts as having no known domain; use level `endpoint`.
+- A domain controller without a known domain is not limited; the result `notes` name it. A domain controller with too few clients to be detected must be marked as `directory`. With `core_services` = `confirmed` or `off`, recommendations apply this only to marked domain controllers.
 
 ### Segmentation policies
 - `GET|POST /api/v1/policies`, `GET|PATCH|DELETE /api/v1/policies/{id}`; Policy = `{id, name, kind, params, enabled, description}`. Kinds and params are documented on `models.SegmentationPolicy`. POST validates `kind` and `params`.

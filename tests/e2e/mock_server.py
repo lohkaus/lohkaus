@@ -212,7 +212,9 @@ class Store:
                "effective_environment": self.effective(e, "environment")}
         out["labels"] = label_model.effective({"app": out["application"], "environment": out["effective_environment"],
                                                "zone": out["effective_zone"], "server_type": e.get("server_type"),
+                                               "hostname": e.get("hostname"), "external": e.get("external"),
                                                "tags": e.get("tags")}, a.get("tags") if a else None)
+        out["domain"] = out["labels"].get("domain")
         out["region"] = RegionMatcher(self.regions).region_of(e["ip"])
         return out
 
@@ -653,6 +655,43 @@ def create_app() -> FastAPI:
         ignored[:] = [r for r in ignored if r["id"] != rid]
         return Response(status_code=204)
 
+    st.sql_ports = []
+
+    @app.get(V + "/settings/sql-ports")
+    def sql_list():
+        return [{"id": None, "protocol": "tcp", "port": 1433, "description": "Default instance", "builtin": True, "created_by": None,
+                 "created_at": None}, *st.sql_ports]
+
+    @app.post(V + "/settings/sql-ports", status_code=201)
+    async def sql_add(request: Request):
+        body = await request.json()
+        st.sql_ports.append({"id": body["port"], "protocol": "tcp", "port": body["port"], "description": body.get("description"),
+                             "builtin": False, "created_by": "anonymous", "created_at": datetime.now(timezone.utc).isoformat()})
+        return st.sql_ports[-1]
+
+    @app.delete(V + "/settings/sql-ports/{pid}", status_code=204)
+    def sql_delete(pid: int):
+        st.sql_ports[:] = [p for p in st.sql_ports if p["id"] != pid]
+        return Response(status_code=204)
+
+    st.rpc = []
+
+    @app.get(V + "/settings/rpc-ranges")
+    def rpc_list():
+        return [{"id": None, "environment": None, "port_from": 49152, "port_to": 65535, "builtin": True, "created_by": None,
+                 "created_at": None}, *st.rpc]
+
+    @app.put(V + "/settings/rpc-ranges")
+    async def rpc_set(request: Request):
+        st.rpc[:] = [{**await request.json(), "id": 1, "builtin": False, "created_by": "anonymous",
+                      "created_at": datetime.now(timezone.utc).isoformat()}]
+        return st.rpc[0]
+
+    @app.delete(V + "/settings/rpc-ranges/{rid}", status_code=204)
+    def rpc_delete(rid: int):
+        st.rpc.clear()
+        return Response(status_code=204)
+
     @app.post(V + "/servers/import")
     async def servers_import(request: Request, format: str = "", dry_run: bool = False, skip_existing: bool = False):
         form = await request.form()
@@ -802,7 +841,12 @@ def create_app() -> FastAPI:
         e = next((x for x in st.endpoints if x["id"] == eid), None)
         if not e:
             raise HTTPException(404, "not found")
-        e.update(await request.json())
+        body = await request.json()
+        if "domain" in body:
+            tags = {k: v for k, v in (e.get("tags") or {}).items() if k != "domain"}
+            domain = body.pop("domain")
+            e["tags"] = {**tags, **({"domain": domain} if domain else {})}
+        e.update(body)
         return st.ep_out(e)
 
     @app.post(V + "/endpoints/bulk-assign")
@@ -1225,7 +1269,7 @@ def _add_core_routes(app: FastAPI, st: Store, V: str) -> None:
     def core_list(min_clients: int = 3, min_share: float = 0.1):
         g = st.graph(level="endpoint", action="allow", include_external=False)
         return {"level": "endpoint", "items": core.detect(g, min_clients=min_clients, min_share=min_share),
-                "roles": [{"role": r, "label": d["label"], "in": [f"{p}/{x}" for p, x in d["in"]],
+                "roles": [{"role": r, "label": d["label"], "in": [f"{p}/{x}" for p, x in core.role_ports(r)[0]],
                            "out": [f"{p}/{x}" for p, x in d["out"]]} for r, d in core.ROLES.items()]}
 
     @app.put(V + "/core-services")

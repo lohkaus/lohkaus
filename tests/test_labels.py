@@ -199,3 +199,31 @@ def test_cmdb_import_choose_between_repeated_rows(client):
     items = {e["ip"]: e for e in client.get(f"{API}/endpoints", params={"limit": 1000}).json()["items"]}
     assert items["10.0.0.9"]["labels"]["location"] == "hel"
     assert (items["10.8.0.5"]["hostname"], items["10.8.0.5"]["labels"]["location"]) == ("new-02", "tku")
+
+
+def test_domain_from_tag_host_name_or_application(client):
+    from lohkaus.analysis.labels import domain_from_name
+
+    assert domain_from_name("WEB01.Corp.Example.com.") == "corp.example.com"
+    assert [domain_from_name(x) for x in ("web01", "web01.local", "10.0.0.1", None)] == [None] * 4
+
+    csv = ("name,fqdn,ip,domain\nweb01.corp.example.com,,10.7.0.1,\nweb02,web02.corp.example.com,10.7.0.2,\n"
+           "web03.corp.example.com,,10.7.0.3,LAB.example.com\nweb04,,10.7.0.4,\n")
+    r = client.post("/api/v1/servers/import?format=csv", content=csv, headers={"Content-Type": "text/csv"})
+    assert r.status_code == 200, r.text
+    eps = {e["ip"]: e for e in client.get("/api/v1/endpoints").json()["items"]}
+    assert [eps[f"10.7.0.{i}"]["domain"] for i in (1, 2, 3, 4)] == [
+        "corp.example.com", "corp.example.com", "lab.example.com", None]
+
+    url = f"/api/v1/endpoints/{eps['10.7.0.1']['id']}"
+    out = client.patch(url, json={"domain": "Other.example.com"}).json()
+    assert out["domain"] == out["tags"]["domain"] == "other.example.com"
+    assert client.patch(url, json={"domain": None}).json()["domain"] == "corp.example.com"
+    hits = client.get("/api/v1/endpoints", params={"label": "domain=corp.example.com"}).json()
+    assert {e["ip"] for e in hits["items"]} == {"10.7.0.1", "10.7.0.2"}
+
+    cmdb = "name,ip_address,os_domain\nweb04,10.7.0.4,corp.example.com\n"
+    assert client.post("/api/v1/labels/import?format=csv", content=cmdb,
+                       headers={"Content-Type": "text/csv"}).json()["updated"] == 1
+    eps = {e["ip"]: e for e in client.get("/api/v1/endpoints").json()["items"]}
+    assert eps["10.7.0.4"]["domain"] == "corp.example.com"

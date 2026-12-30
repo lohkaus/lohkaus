@@ -95,6 +95,7 @@ class Boundary:
     across: str | None = None
     services: list[tuple[str, int | None, int | None]] = field(default_factory=list)
     bidirectional: bool = True
+    callbacks: bool = False  # MSDTC callbacks (core_services.msdtc_callbacks) are part of the allowed direction
 
     # -- sides
     def in_src(self, labels: dict[str, str]) -> bool:
@@ -171,6 +172,14 @@ class Boundary:
         return "; ".join(parts)
 
 
+def allows_callback(boundaries: list[Boundary], a: dict[str, str], b: dict[str, str]) -> bool:
+    """Is an MSDTC callback ``a`` -> ``b`` an exception to the boundary that covers the pair? Not when a boundary
+    without that exception covers it too."""
+    covering = [x for x in boundaries if x.blocks_pair(a, b)]
+    return any(x.callbacks for x in covering) and not any(
+        not x.callbacks and x.blocks_service("tcp", 135) for x in covering)
+
+
 def conflicts(sig_a: tuple | None, sig_b: tuple | None) -> bool:
     """May two placement signatures of the same boundary share a subnet? False = they may."""
     if sig_a is None or sig_b is None:
@@ -222,9 +231,10 @@ def server_type_access(params: dict[str, Any] | None) -> dict[str, list[str]]:
 
 
 def from_server_types(params: dict[str, Any] | None, name: str) -> Boundary:
-    """``from`` may open connections to ``to``, never the other way: a one-way boundary ``to`` -> ``from``."""
+    """``from`` may open connections to ``to``, never the other way: a one-way boundary ``to`` -> ``from``. Only the
+    MSDTC callback of a SQL server to its own client gets through."""
     p = server_type_access(params)
-    return Boundary(name=name, src={"type": p["to"]}, dst={"type": p["from"]}, bidirectional=False)
+    return Boundary(name=name, src={"type": p["to"]}, dst={"type": p["from"]}, bidirectional=False, callbacks=True)
 
 
 def normalise(params: dict[str, Any] | None) -> dict[str, Any]:

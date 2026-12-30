@@ -211,7 +211,7 @@ def test_endpoints_list_patch_bulk(client):
     body = client.get(f"{API}/endpoints").json()
     assert body["total"] == 6
     ep = body["items"][0]
-    assert set(ep) == {"id", "ip", "hostname", "application_id", "application", "current_subnet", "region", "external",
+    assert set(ep) == {"id", "ip", "hostname", "domain", "application_id", "application", "current_subnet", "region", "external",
                        "server_type", "environment", "zone", "effective_environment", "effective_zone",
                        "tags", "first_seen", "last_seen", "labels"}
     unmapped = client.get(f"{API}/endpoints", params={"unmapped": "true"}).json()
