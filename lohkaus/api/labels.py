@@ -20,7 +20,7 @@ from ..audit import record
 from ..models import Application, Endpoint, Flow
 from ..services.formats import FormatError, detect_format, parse_records
 from ..services.graph import load_endpoint_index
-from ..services.imports import IgnoredIps, change, preview_items, read_upload
+from ..services.imports import FileRows, IgnoredIps, change, preview_items, read_upload
 from ..services.ingest import normalise_ip
 from ..services.mapping import apply_mappings
 from ..services.names import Apps, Names
@@ -185,8 +185,9 @@ async def import_labels(
     semicolons, JSON array, NDJSON or a ServiceNow Table API answer ``{"result": [...]}``). Rows match endpoints by
     IP address, else by host name; every other column becomes a label (``u_`` prefixes and ``sys_*`` columns are
     handled). Rows that match nothing are skipped unless ``create_missing`` is set; creating needs an IP address.
-    The multipart field ``skip`` lists IP addresses to leave out."""
-    filename, data, skip = await read_upload(request)
+    The multipart field ``skip`` lists IP addresses to leave out, ``rows`` (``IP=row number``) the row to use for
+    servers that are on several rows."""
+    filename, data, skip, picks = await read_upload(request)
     fmt = format or detect_format(filename, data)
     try:
         raw = list(parse_records(data, fmt))
@@ -194,7 +195,7 @@ async def import_labels(
         raise HTTPException(422, str(exc)) from exc
     if len(raw) == 1 and isinstance(raw[0], dict) and isinstance(raw[0].get("result"), list):
         raw = raw[0]["result"]  # ServiceNow Table API
-    result = await run_in_threadpool(_import_rows, db, raw, create_missing, skip_existing, skip, dry_run)
+    result = await run_in_threadpool(_import_rows, db, raw, create_missing, skip_existing, skip, dry_run, picks)
     if dry_run:
         request.state.audited = True  # nothing was written
     else:
@@ -220,7 +221,7 @@ def _label_diff(ep: Endpoint, labels: dict[str, str], apps: Apps) -> list[dict[s
 
 
 def _import_rows(db: Session, raw: list[Any], create_missing: bool, skip_existing: bool, skip: set[str],
-                 dry_run: bool) -> dict[str, Any]:
+                 dry_run: bool, picks: dict[str, int]) -> dict[str, Any]:
     rows, errors = core.cmdb_rows(raw)
     ignored = IgnoredIps(db)
     by_ip = {e.ip: e for e in db.scalars(select(Endpoint).options(selectinload(Endpoint.application)))}
@@ -241,7 +242,8 @@ def _import_rows(db: Session, raw: list[Any], create_missing: bool, skip_existin
         if e.hostname:
             by_name[e.hostname.lower()].append(e)
             by_name[e.hostname.lower().split(".")[0]].append(e)
-    wanted: dict[str, dict[str, str]] = {}  # ip -> labels of all its rows (later rows win)
+    file_rows = FileRows(picks)
+    wanted: dict[str, dict[str, str]] = {}  # ip -> labels
     skipped: set[str] = set()
     unmatched = []
     keys: Counter = Counter()
@@ -253,24 +255,43 @@ def _import_rows(db: Session, raw: list[Any], create_missing: bool, skip_existin
         if not targets:
             unmatched.append(row["hostname"] or ", ".join(row["ips"]) or "(no valid IP address)")
             continue
-        use = [t.ip for t in targets if t.ip not in skip and (t.ip in new or not skip_existing)]
-        skipped.update(t.ip for t in targets if t.ip not in use)
-        for ip in use:
-            wanted.setdefault(ip, {}).update(row["labels"])
+        use = False
+        for ip in dict.fromkeys(t.ip for t in targets):
+            values = {"labels": row["labels"]}
+            if ip in new:  # an import does not rename a server that exists
+                values["name"] = (row["hostname"] or "")[:255] or None
+            file_rows.add(ip, row["row"], values)
+            if ip in skip or (skip_existing and ip not in new):
+                skipped.add(ip)
+            elif file_rows.uses(ip, row["row"]):
+                wanted.setdefault(ip, {}).update(row["labels"])
+                use = True
+                if ip in picks and ip in new:
+                    new[ip].hostname = values["name"]
         if use:
             keys.update(row["labels"].keys())
+    file_rows.check_picks()
     apps = _apps(db)
-    creates = {ip: [*([change("name", None, new[ip].hostname)] if new[ip].hostname else []), *_label_diff(new[ip], lb, apps)]
-               for ip, lb in wanted.items() if ip in new}
+
+    def new_fields(ip: str, name: str | None, labels: dict[str, str]) -> list[dict[str, Any]]:
+        return [*([change("name", None, name)] if name else []), *_label_diff(new[ip], labels, apps)]
+
+    creates = {ip: new_fields(ip, new[ip].hostname, lb) for ip, lb in wanted.items() if ip in new}
     updates = {ip: d for ip, lb in wanted.items() if ip not in new and (d := _label_diff(by_ip[ip], lb, apps))}
     matched = len(wanted) - len(creates)
-    result = {"rows": len(rows), "created": len(creates), "matched": matched, "updated": len(updates),
-              "unchanged": matched - len(updates), "skipped": len(skipped), "unmatched": len(unmatched),
+    result = {"received": len(raw), "rows": len(rows), "failed": len(raw) - len(rows),
+              "created": len(creates), "matched": matched, "updated": len(updates), "unchanged": matched - len(updates), "skipped": len(skipped), "unmatched": len(unmatched),
               "unmatched_examples": unmatched[:20], "errors": errors[:50], "keys": dict(keys.most_common()),
+              "repeated_rows": file_rows.repeated_rows,
               **ignored.result()}
     if dry_run:
         used = {f["new"] for d in (*creates.values(), *updates.values()) for f in d if f["field"] == "app"}
-        return {**result, "dry_run": True, "new_applications": sorted(n for n in used if n not in apps),
+        repeated = file_rows.repeated(wanted, lambda ip, v: {
+            "name": v.get("name") or by_ip[ip].hostname,
+            "fields": new_fields(ip, v["name"], v["labels"]) if ip in new else _label_diff(by_ip[ip], v["labels"], apps)})
+        return {**result, "dry_run": True, "repeated": [
+                    {**x, "name": by_ip[x["ip"]].hostname, "action": "create" if x["ip"] in new else "update"} for x in repeated],
+                "new_applications": sorted(n for n in used if n not in apps),
                 "changes": preview_items(updates, creates, {ip: by_ip[ip].hostname for ip in wanted})}
     db.add_all([new[ip] for ip in creates])
     db.flush()

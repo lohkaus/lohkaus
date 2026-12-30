@@ -275,6 +275,22 @@ def test_server_import(page, tmp_path):
     page.wait_for_function("() => /Updated\\s*1/i.test(document.querySelector('#srv-result').innerText)")
     zones = page.evaluate("async () => (await (await fetch('/api/v1/endpoints?q=10.77.0.&limit=10')).json()).items.map((e) => e.zone)")
     assert sorted(zones) == ["lab", "lab2"]
+    # a server on several rows: choose the row to import
+    f.write_text("name,ip,zone\nfirst,10.77.0.1,lab3\nsecond,10.77.0.1,lab4\nnew-srv,10.77.0.2,lab5\n")
+    page.set_input_files("#srv-file", str(f))
+    page.click("#srv-btn")
+    page.click("dialog #pv-repeated button")
+    page.wait_for_selector("dialog #pv-table input[type=radio]")
+    assert page.locator("#pv-table tbody tr").count() == 1
+    page.select_option("#pv-pick-all", "last")
+    assert page.is_checked("dialog [data-pick='10.77.0.1'][value='2']")
+    page.check("dialog [data-pick='10.77.0.1'][value='1']")
+    page.select_option("#pv-action", "update")
+    assert "lab3" in page.inner_text("#pv-table") and "lab4" not in page.inner_text("#pv-table")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#srv-result [data-rows]")
+    zones = page.evaluate("async () => (await (await fetch('/api/v1/endpoints?q=10.77.0.&limit=10')).json()).items.map((e) => e.zone)")
+    assert sorted(zones) == ["lab3", "lab5"]
     # skip everything that exists
     page.set_input_files("#srv-file", str(f))
     page.check("#srv-form input[name=skip_existing]")

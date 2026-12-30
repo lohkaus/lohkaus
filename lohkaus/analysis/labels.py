@@ -291,7 +291,7 @@ def cmdb_key(raw: Any) -> str | None:
 
 
 def cmdb_rows(records: Iterable[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
-    """Normalise CMDB / ServiceNow export rows to ``[{ips, hostname, labels}]`` (+ errors)."""
+    """Normalise CMDB / ServiceNow export rows to ``[{row, ips, hostname, labels}]`` (+ errors)."""
     rows, errors = [], []
     for i, rec in enumerate(records, start=1):
         if not isinstance(rec, dict):
@@ -316,5 +316,5 @@ def cmdb_rows(records: Iterable[dict[str, Any]]) -> tuple[list[dict[str, Any]], 
         if not ips and not hostname:
             errors.append(f"row {i}: no IP address or host name")
             continue
-        rows.append({"ips": ips, "hostname": hostname, "labels": labels})
+        rows.append({"row": i, "ips": ips, "hostname": hostname, "labels": labels})
     return rows, errors

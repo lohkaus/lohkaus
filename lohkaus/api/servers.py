@@ -27,14 +27,16 @@ async def import_server_list(
     db: Session = DB,
 ) -> dict:
     """Import a server list: multipart field ``file`` or the raw request body (CSV, JSON array or NDJSON).
-    The multipart field ``skip`` lists IP addresses to leave out."""
-    filename, data, skip = await read_upload(request)
+    The multipart field ``skip`` lists IP addresses to leave out, ``rows`` (``IP=row number``) the row to use for
+    addresses that are on several rows."""
+    filename, data, skip, picks = await read_upload(request)
     fmt = format or detect_format(filename, data)
     try:
         records = list(parse_server_records(data, fmt))
     except FormatError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    result = await run_in_threadpool(import_servers, db, records, dry_run=dry_run, skip_existing=skip_existing, skip=skip)
+    result = await run_in_threadpool(import_servers, db, records, dry_run=dry_run, skip_existing=skip_existing, skip=skip,
+                                     picks=picks)
     if dry_run:
         request.state.audited = True  # nothing was written
         return result

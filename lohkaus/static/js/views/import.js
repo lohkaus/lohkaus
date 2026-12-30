@@ -1,7 +1,7 @@
 // Import: upload flow files to /flows/import/file, show ImportResult, CSV template.
 import { api, invalidate, getSources } from '../api.js';
 import { html, setHTML, fmtNum, fmtDate, loading, emptyState, toast, toastError, download } from '../util.js';
-import { ignoredNote, previewImport } from './importpreview.js';
+import { ignoredNote, previewImport, rowsNote } from './importpreview.js';
 
 const COLUMNS = [
   ['src_ip', 'required', 'Source IPv4/IPv6 address'],
@@ -263,7 +263,7 @@ function showServerResult(box, r) {
       <div class="tile"><div class="label">Unchanged</div><div class="value">${fmtNum(r.unchanged)}</div></div>
       <div class="tile"><div class="label">Skipped</div><div class="value">${fmtNum(r.skipped)}</div></div>
       <div class="tile ${r.failed ? 'warn' : ''}"><div class="label">Failed</div><div class="value">${fmtNum(r.failed)}</div></div></div>
-    ${ignoredNote(r)}
+    ${rowsNote(r)}${ignoredNote(r)}
     <div class="small muted"><a href="#/inventory/endpoints">view endpoints →</a> · <a href="#/map">highlight border crossings on the flow map →</a></div>
     ${errs.length ? html`<h3 style="margin-top:12px">Errors</h3><div class="errors">${errs.slice(0, 200).map((x) => (typeof x === 'string' ? x : JSON.stringify(x)) + '\n')}</div>` : ''}`);
 }

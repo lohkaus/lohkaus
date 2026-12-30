@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -57,9 +57,44 @@ def preview_items(updates: dict[str, list[dict]], creates: dict[str, list[dict]]
             for action, group in (("update", updates), ("create", creates)) for ip, fields in group.items()]
 
 
-async def read_upload(request: Request) -> tuple[str | None, bytes, set[str]]:
-    """(file name, content, IP addresses to skip) of an import request: multipart ``file`` + ``skip``, or the raw body."""
+class FileRows:
+    """The rows of an import file by IP address. An address can be on several rows: they are combined and later
+    rows win, unless ``picks`` (ip -> row number) says which single row to use."""
+
+    def __init__(self, picks: dict[str, int] | None = None):
+        self.picks = picks or {}
+        self.by_ip: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+
+    def add(self, ip: str, number: int, values: dict[str, Any]) -> None:
+        self.by_ip.setdefault(ip, []).append((number, values))
+
+    def check_picks(self) -> None:
+        for ip, number in self.picks.items():
+            if all(n != number for n, _ in self.by_ip.get(ip, [])):
+                raise HTTPException(status_code=422, detail=f"rows: row {number} of the file does not have IP address {ip}")
+
+    def uses(self, ip: str, number: int) -> bool:
+        return self.picks.get(ip, number) == number
+
+    def chosen(self, ip: str) -> list[dict[str, Any]]:
+        return [values for n, values in self.by_ip[ip] if self.uses(ip, n)]
+
+    @property
+    def repeated_rows(self) -> int:
+        """Rows with an address that an earlier row already has."""
+        return len({n for rows in self.by_ip.values() for n, _ in rows[1:]})
+
+    def repeated(self, ips: Iterable[str], describe: Callable[[str, dict[str, Any]], dict[str, Any]]) -> list[dict[str, Any]]:
+        """``repeated`` of a dry run: the addresses in ``ips`` whose rows differ, with what each row would do."""
+        return [{"ip": ip, "rows": [{"row": n, **describe(ip, values)} for n, values in self.by_ip[ip]]}
+                for ip in ips if any(values != self.by_ip[ip][0][1] for _, values in self.by_ip[ip])]
+
+
+async def read_upload(request: Request) -> tuple[str | None, bytes, set[str], dict[str, int]]:
+    """(file name, content, IP addresses to skip, row to use by IP address) of an import request: multipart ``file``
+    + ``skip`` + ``rows``, or the raw body."""
     skip: set[str] = set()
+    picks: dict[str, int] = {}
     filename = None
     if request.headers.get("content-type", "").startswith("multipart/form-data"):
         form = await request.form()
@@ -73,8 +108,14 @@ async def read_upload(request: Request) -> tuple[str | None, bytes, set[str]]:
                     skip.add(str(ipaddress.ip_address(ip)))
                 except ValueError as exc:
                     raise HTTPException(status_code=422, detail=f"skip: invalid IP address {ip!r}") from exc
+        for item in str(form.get("rows") or "").split():
+            ip, _, number = item.partition("=")
+            try:
+                picks[str(ipaddress.ip_address(ip))] = int(number)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=f"rows: expected IP=row number, got {item!r}") from exc
     else:
         data = await request.body()
     if not data.strip():
         raise HTTPException(status_code=422, detail="empty payload")
-    return filename, data, skip
+    return filename, data, skip, picks

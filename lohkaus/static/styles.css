@@ -572,6 +572,7 @@ label.field.inline > select { height: 32px; padding: 0 8px; font-size: 13px; max
 }
 
 /* import preview: old and new value of a field */
+label.check.pick { display: flex; align-items: flex-start; margin: 2px 0 8px; }
 .diff-line { overflow-wrap: anywhere; }
 .diff-line del { color: var(--bad); }
 .diff-line ins { color: var(--good); text-decoration: none; }

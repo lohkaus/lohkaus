@@ -1,7 +1,7 @@
 // Inventory: applications CRUD, endpoints (assign to app, bulk by CIDR), CIDR mappings.
 import { api, getApplications, invalidate } from '../api.js';
 import { html, setHTML, fmtNum, fmtDate, loading, emptyState, toast, toastError, openModal, confirmDialog, formData, debounce, tagList, parseTags } from '../util.js';
-import { ignoredNote, previewImport } from './importpreview.js';
+import { ignoredNote, previewImport, rowsNote } from './importpreview.js';
 
 const TABS = [['applications', 'Applications'], ['endpoints', 'Endpoints'], ['mappings', 'CIDR mappings'], ['labels', 'Labels'], ['core', 'Core services']];
 const CRITICALITY = ['', 'low', 'medium', 'high', 'critical'];
@@ -503,7 +503,7 @@ async function renderLabels(body) {
           invalidate('apps');
           await renderLabels(body);
           const box = body.querySelector('#lbl-import-result');
-          if (box) setHTML(box, html`<p>${fmtNum(r.rows)} rows · ${fmtNum(r.created)} created · ${fmtNum(r.updated)} updated · ${fmtNum(r.unchanged)} unchanged · ${fmtNum(r.skipped)} skipped · ${fmtNum(r.unmatched)} unmatched</p>${ignoredNote(r)}`);
+          if (box) setHTML(box, html`<p>${fmtNum(r.rows)} rows · ${fmtNum(r.created)} created · ${fmtNum(r.updated)} updated · ${fmtNum(r.unchanged)} unchanged · ${fmtNum(r.skipped)} skipped · ${fmtNum(r.unmatched)} unmatched</p>${rowsNote(r)}${ignoredNote(r)}`);
         },
       });
     } catch (err) { toastError(err); }
