@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Recommendation, SegmentationPolicy
+from ..models import Application, Recommendation, SegmentationPolicy
 from . import ai, risk
 from .optimizer import OptimizerError, Problem
 
@@ -70,12 +70,23 @@ def review_context(db: Session, params: dict[str, Any]) -> dict[str, Any]:
     return ai.build_summary(problem, layout, problem.name_groups(layout))
 
 
+def dedicated_zone_policies(db: Session) -> list[dict[str, Any]]:
+    """The applications marked "requires a dedicated zone" (Inventory) as one policy; empty when none is."""
+    apps = list(db.scalars(
+        select(Application.name).where(Application.dedicated_zone == True).order_by(Application.name)  # noqa: E712
+    ))
+    if not apps:
+        return []
+    return [{"name": "Dedicated zones", "kind": "dedicated_zone", "params": {"applications": apps}, "enabled": True,
+             "description": "Applications marked in the inventory as requiring a dedicated zone"}]
+
+
 def load_policies(db: Session) -> list[dict[str, Any]]:
     rows = db.execute(
         # ``== True`` (not ``.is_(True)``): T-SQL has no ``IS 1``.
         select(SegmentationPolicy).where(SegmentationPolicy.enabled == True).order_by(SegmentationPolicy.id)  # noqa: E712
     ).scalars()
-    return [{"name": p.name, "kind": p.kind, "params": p.params or {}, "enabled": p.enabled} for p in rows]
+    return [{"name": p.name, "kind": p.kind, "params": p.params or {}, "enabled": p.enabled} for p in rows] + dedicated_zone_policies(db)
 
 
 def compute_result(

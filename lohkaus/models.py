@@ -64,6 +64,8 @@ class Application(Base):
     criticality: Mapped[str | None] = mapped_column(String(64), nullable=True)  # low/medium/high/critical
     # Security zone / segmentation class the app must live in, e.g. dmz, pci, internal, mgmt.
     zone: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # The target design must give the app a zone of its own (NULL on rows from before the column = False).
+    dedicated_zone: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     tags: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -267,6 +269,8 @@ class SegmentationPolicy(Base):
     * ``deny_flow``       {"src_zone": "dmz", "dst_zone": "pci"} - traffic that must never be
       allowed between zones; matching observed flows are reported as violations and get no allow rule.
     * ``isolate_application`` {"application": "x"} - app gets a subnet of its own.
+    * ``dedicated_zone`` {"applications": [...]} - each app gets a zone of its own. Never stored here: built
+      from ``Application.dedicated_zone`` (see ``analysis/service.dedicated_zone_policies``).
     * ``environment_isolation`` {"environments": ["prod", "test"]} - subnets never mix environments:
       nodes of each listed environment (empty list = all environments) only share a subnet with
       nodes of the same environment. Subnet names get the environment as prefix (``prod-dmz-web``).

@@ -747,7 +747,7 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "name is required")
         if any(a["name"] == body["name"] for a in st.apps):
             raise HTTPException(409, f"application {body['name']!r} already exists")
-        a = {"id": st.next_id("a", st.apps), "description": None, "owner": None, "environment": None, "criticality": None, "zone": None, "tags": {}, **body}
+        a = {"id": st.next_id("a", st.apps), "description": None, "owner": None, "environment": None, "criticality": None, "zone": None, "dedicated_zone": False, "tags": {}, **body}
         st.apps.append(a)
         return st.app_out(a)
 
@@ -1857,7 +1857,9 @@ def _add_summary_routes(app: FastAPI, st: Store, V: str) -> None:
             plan = next(p for p in plans if p["id"] == chosen["id"])
         elif chosen:
             rec = next(r for r in recs if r["id"] == chosen["id"])["result"]
-        out = summarize(st.graph(level="endpoint", action="allow"), st.policies, plan=plan, recommendation=rec)
+        marked = [a["name"] for a in st.apps if a.get("dedicated_zone")]
+        dedicated = [{"name": "Dedicated zones", "kind": "dedicated_zone", "params": {"applications": marked}}] if marked else []
+        out = summarize(st.graph(level="endpoint", action="allow"), st.policies + dedicated, plan=plan, recommendation=rec)
         out.update(disabled_requirements=sum(1 for p in st.policies if not p.get("enabled", True)), target_info=chosen,
                    targets=targets, hygiene={"inventory": {"endpoints": out["endpoints"], "unmapped": 0, "mapped_ratio": 1.0},
                                              "risk": None, "exposure": None, "egress": None, "rules": None})

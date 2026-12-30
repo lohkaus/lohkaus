@@ -29,7 +29,15 @@ from typing import Any, Iterable
 
 from . import boundaries as bnd_model
 from . import firewall
-from .optimizer import DEFAULT_ZONE, EXTERNAL_ZONE, RESERVED_ADDRESSES, Problem, _port, _proto
+from .optimizer import (
+    DEFAULT_ZONE,
+    EXTERNAL_ZONE,
+    RESERVED_ADDRESSES,
+    Problem,
+    _port,
+    _proto,
+    dedicated_zone_violations,
+)
 
 LAYOUTS = ("current", "recommendation", "plan")
 UNLIMITED = 10**9
@@ -326,6 +334,10 @@ def _violations(lay: Layout, index: dict[str, dict[str, Any]], prob: Problem) ->
     for ip, sn in lay.subnet_of.items():
         if index[ip]["application"]:
             app_subnets[str(index[ip]["application"])].add(sn)
+    out.extend(dedicated_zone_violations(prob.dedicated, (
+        (ep["application"], ep["label"], lay.subnet_of[ip] if lay.kind.get(lay.subnet_of[ip]) != "host" else None,
+         str((lay.meta.get(lay.subnet_of[ip]) or {}).get("zone") or _zone(ep)))
+        for ip, ep in index.items() if ip in lay.subnet_of)))
     for idx, group in prob.together:
         used = set().union(*(app_subnets.get(a, set()) for a in group))
         if len(used) > 1:

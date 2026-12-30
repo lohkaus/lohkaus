@@ -22,6 +22,7 @@ class ApplicationIn(BaseModel):
     environment: str | None = None
     criticality: str | None = None
     zone: str | None = None
+    dedicated_zone: bool = Field(False, description="The target design must give the application a zone of its own")
     tags: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -32,6 +33,7 @@ class ApplicationPatch(BaseModel):
     environment: str | None = None
     criticality: str | None = None
     zone: str | None = None
+    dedicated_zone: bool | None = None
     tags: dict[str, Any] | None = None
 
 
