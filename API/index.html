@@ -1700,6 +1700,7 @@
   <code>region</code> = the <a href="#regions-data-centres-private-and-public-cloud">region</a> whose most specific range holds the IP (null when none does).
   <code>labels</code> = effective <a href="#labels">labels</a>. <code>label</code> filters by label (<code>key=value</code>, <code>key=*</code> for any value; repeat to require several).
   <code>environment</code>/<code>zone</code> are the endpoint's own values (from the server list or PATCH); <strong>effective</strong> values = endpoint value, else its application's value (else null). The <code>environment</code>/<code>zone</code> filters match effective values. <code>tags</code> is a JSON object (dict).</li>
+<li><code>GET /api/v1/endpoints/names</code> -&gt; <code>{"environments": [..], "zones": [..], "subnets": [..], "server_types": [..]}</code>: every name in use, including environments and zones set on applications</li>
 <li><code>PATCH /api/v1/endpoints/{id}</code> <code>{application_id?, hostname?, current_subnet?, external?, server_type?, environment?, zone?, tags?}</code> (empty string / null clears an override so the app value is inherited again)</li>
 <li><code>POST /api/v1/endpoints/bulk-assign</code> <code>{ips: [..] | cidr: "10.0.0.0/24", application_id | application: name}</code> -&gt; <code>{"updated": n}</code></li>
 </ul>
@@ -2217,7 +2218,8 @@ list<span class="w"> </span>services<span class="w"> </span>&gt;<span class="w">
 <li><code>GET /</code> serves the single-page UI from <code>lohkaus/static/index.html</code>; static assets under <code>/static/</code>. The page loads them from <code>/static/v&lt;version&gt;/</code> and they are sent with <code>Cache-Control: no-cache</code>, so browsers pick up a new version on the next page load.</li>
 </ul>
 <h3 id="schema-upgrades">Schema upgrades<a class="headerlink" href="#schema-upgrades" title="Permanent link">&para;</a></h3>
-<p>Tables are created with <code>create_all</code>; on startup <code>db.migrate()</code> additionally adds columns introduced later (currently <code>endpoints.server_type</code>, <code>endpoints.environment</code>, <code>endpoints.zone</code>, <code>recommendations.approved_by</code>, <code>recommendations.approved_at</code>) to existing SQLite / PostgreSQL / SQL Server databases (<code>ALTER TABLE .. ADD [COLUMN] ..</code>, type compiled per dialect). It is idempotent.</p>
+<p>Tables are created with <code>create_all</code>; on startup <code>db.migrate()</code> additionally adds columns introduced later (currently <code>recommendations.approved_by</code>, <code>recommendations.approved_at</code>) to existing SQLite / PostgreSQL / SQL Server databases (<code>ALTER TABLE .. ADD [COLUMN] ..</code>, type compiled per dialect). It is idempotent.</p>
+<p>Environments, zones, current subnets and server types of endpoints have their own tables (<code>environments</code>, <code>zones</code>, <code>subnets</code>, <code>server_types</code>); an endpoint refers to them by id. The first start of 0.9.15 moves existing values there. The old text columns stay in <code>endpoints</code>, unused, so that a rollback to 0.9.14 works; changes made after the upgrade are not written to them.</p>
 <h2 id="authentication">Authentication<a class="headerlink" href="#authentication" title="Permanent link">&para;</a></h2>
 <p><code>LOHKAUS_AUTH_MODE</code>:</p>
 <ul>
