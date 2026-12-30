@@ -12,7 +12,7 @@ from sqlalchemy import insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..models import Application, Endpoint, Environment, ServerType, Subnet, Zone
+from ..models import Application, CidrMapping, Endpoint, Environment, ServerType, Subnet, Zone
 
 # endpoint field -> (table, relationship, foreign key)
 FIELDS: dict[str, tuple[Any, str, Any]] = {
@@ -57,11 +57,13 @@ class Names:
 
 
 def names_in_use(db: Session) -> dict[str, list[str]]:
-    """Names some endpoint refers to, plus the environments and zones endpoints can inherit from applications."""
+    """Names some endpoint refers to, plus the environments and zones endpoints can inherit from applications and
+    the server types of CIDR mappings."""
     out: dict[str, set[str]] = {}
     for field, (model, _, fk) in FIELDS.items():
         out[field] = set(db.scalars(select(model.name).where(select(Endpoint.id).where(fk == model.id).exists())))
     out["environment"].update(v for v in db.scalars(select(Application.environment).distinct()) if v)
     out["zone"].update(v for v in db.scalars(select(Application.zone).distinct()) if v)
+    out["server_type"].update(v for v in db.scalars(select(CidrMapping.server_type).distinct()) if v)
     return {"environments": sorted(out["environment"]), "zones": sorted(out["zone"]),
             "subnets": sorted(out["current_subnet"]), "server_types": sorted(out["server_type"])}

@@ -153,13 +153,13 @@ function renderSubnets(box, subnets) {
 function importForm() {
   openModal('Import subnets', html`
     <label class="field">Subnet list (CSV, JSON or NDJSON)<input type="file" name="file" accept=".csv,.json,.ndjson,.jsonl,text/csv,application/json" required></label>
-    <pre class="small" style="margin:12px 0">subnet,environment,region,description
-10.10.1.0/24,prod,helsinki-dc,Web servers
-10.10.2.0/24,test,helsinki-dc,Test servers
-10.120.0.0/22,dev,azure-swedencentral,AKS spoke</pre>
+    <pre class="small" style="margin:12px 0">subnet,environment,server_type,region,description
+10.10.1.0/24,prod,WEB,helsinki-dc,Web servers
+10.10.2.0/24,prod,SQL,helsinki-dc,Databases
+10.120.0.0/22,dev,,azure-swedencentral,AKS spoke</pre>
     <p class="muted small">Only <code>subnet</code> is required. Without a region, a subnet belongs to the region whose address range contains it. With one, the subnet is added to that region's ranges if needed, and a missing region is created. Importing the same subnet again updates it.</p>
-    <p class="muted small">Servers in a subnet get its environment, now and when they are imported later, unless they already have one of their own.</p>
-    <label class="check"><input type="checkbox" name="overwrite"> Also replace the subnet and environment these servers already have</label>`, {
+    <p class="muted small">Servers in a subnet get its environment and server type, now and when they are imported later, unless they already have one of their own.</p>
+    <label class="check"><input type="checkbox" name="overwrite"> Also replace the subnet, environment and server type these servers already have</label>`, {
     submitLabel: 'Import',
     onSubmit: async (form) => {
       const file = form.elements.file.files[0];

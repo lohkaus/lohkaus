@@ -149,7 +149,38 @@ def test_inventory(page):
     page.wait_for_selector("#map-form")
     page.fill("#map-form input[name=cidr]", "10.50.0.0/24")
     page.click("#map-form button[type=submit]")
-    page.wait_for_selector("text=10.50.0.0/24")
+    row = "#map-table tr:has-text('10.50.0.0/24')"
+    page.wait_for_selector(row)
+    page.click(f"{row} >> [data-edit]")
+    page.fill("dialog input[name=server_type]", "SQL")
+    page.fill("dialog input[name=environment]", "lab")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector(f"{row} >> text=SQL")
+    page.select_option("[data-filter=server_type]", "SQL")
+    page.wait_for_function("() => document.querySelectorAll('#map-table tbody tr').length === 1")
+    assert " of " in page.inner_text("#map-count")
+    page.select_option("[data-filter=environment]", label="(none)")
+    page.wait_for_selector("#map-table >> text=No mappings match")
+    no_errors(page)
+
+
+def test_policy_server_type_access(page):
+    goto(page, "policies")
+    page.wait_for_selector("#pol-table tbody tr")
+    page.click("#pol-new")
+    page.fill("dialog input[name=name]", "Web to SQL")
+    page.select_option("dialog select[name=kind]", "server_type_access")
+    page.fill("dialog input[name=from_extra]", "WEB")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#toasts >> text=both sides")
+    page.fill("dialog input[name=to_extra]", "SQL")
+    page.click("dialog button[type=submit]")
+    row = "#pol-table tr:has-text('Web to SQL')"
+    page.wait_for_selector(f"{row} >> text=WEB → SQL allowed, never the other way")
+    page.click(f"{row} >> [data-edit]")
+    assert page.is_checked("dialog input[name=from][value=WEB]") and page.is_checked("dialog input[name=to][value=SQL]")
+    page.click("dialog .form-actions [data-close]")
+    page.locator(".toast.error button").evaluate_all("(bs) => bs.forEach((b) => b.click())")  # the expected error above
     no_errors(page)
 
 

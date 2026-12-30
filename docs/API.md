@@ -134,7 +134,7 @@ Graph nodes carry `labels` (endpoint: its labels; application: the labels all it
 `consumers` / `providers` can also be `{"scope": "any" | "external" | "internal"}`. Rules of re-subnet plans have no selectors and fall back to the subnet CIDR.
 
 ### CIDR mappings
-- `GET|POST /api/v1/mappings`, `DELETE /api/v1/mappings/{id}`; Mapping = `{id, cidr, application_id, application, is_subnet, environment, external, priority, description}`. Matching endpoints without an environment of their own get the `environment` of the most specific mapping that has one. Many subnets at once: [subnet import](#subnet-import).
+- `GET|POST /api/v1/mappings`, `PATCH|DELETE /api/v1/mappings/{id}`; Mapping = `{id, cidr, application_id, application, is_subnet, environment, server_type, region, external, priority, description}` (`region`, read-only: the [region](#regions-data-centres-private-and-public-cloud) whose range contains the CIDR). Matching endpoints without an environment or server type of their own get the `environment` / `server_type` of the most specific mapping that has one. PATCH changes the fields sent (null clears one); endpoints keep what they already got until the mappings are applied with `overwrite=true`. Many subnets at once: [subnet import](#subnet-import).
 - `POST /api/v1/mappings/apply?overwrite=false` -> `{"updated": n}`
 
 ### Graph (for visualization)
@@ -206,7 +206,7 @@ Shared infrastructure that most systems talk to: DNS, Active Directory / LDAP / 
 
 ### Segmentation policies
 - `GET|POST /api/v1/policies`, `GET|PATCH|DELETE /api/v1/policies/{id}`; Policy = `{id, name, kind, params, enabled, description}`. Kinds and params are documented on `models.SegmentationPolicy`. POST validates `kind` and `params`.
-  Kinds: `zone_isolation {"zones": [...]}` ([] = all), `separate`/`together {"applications": [a, b, ...]}`, `max_hosts {"max_hosts": n}`, `deny_flow {"src_zone", "dst_zone"}`, `isolate_application {"application"}`, `environment_isolation {"environments": [...]}` ([] = all), `boundary` (below).
+  Kinds: `zone_isolation {"zones": [...]}` ([] = all), `separate`/`together {"applications": [a, b, ...]}`, `max_hosts {"max_hosts": n}`, `deny_flow {"src_zone", "dst_zone"}`, `isolate_application {"application"}`, `environment_isolation {"environments": [...]}` ([] = all), `server_type_access {"from": ["WEB"], "to": ["SQL"]}` (servers of the `from` types may connect to the `to` types, never the other way around; works like the one-way boundary `{"src": {"type": ["SQL"]}, "dst": {"type": ["WEB"]}, "bidirectional": false}`), `boundary` (below). At level `application`, an application with servers of several types is not covered by `server_type_access` (the result `notes` name it); use level `endpoint`.
   `boundary {"src": {labels}, "dst": {labels}, "across": "env", "services": ["tcp/445", "udp/137-139"], "bidirectional": true}`: a **deny-first boundary** by [label](#labels). `src` / `dst` are label selectors (key -> value or list; `*` any value, `!x` not x; an empty side = anything internal that does not match the other side); `across` limits it to endpoints whose values of that label differ (both known); `services` = `proto/port`, `proto/lo-hi` or `proto` (empty = all traffic); `bidirectional` (default true) also covers dst -> src. Examples: `{"across": "env", "services": ["tcp/445", "tcp/3389", "tcp/5985-5986"]}` (no SMB / RDP / WinRM between environments), `{"src": {"env": "prod"}, "dst": {"env": ["dev", "test"]}}` (prod never talks to dev or test). The optimizer (and re-subnet plans) honour it three ways: endpoints on the two sides never share a subnet (traffic inside a subnet cannot be filtered; current subnets that mix them are baseline violations), covered observed traffic gets no allow rule and is reported as a `boundary` violation, and the rulebase starts with explicit deny rules (`deny_<src>_to_<dst>_<proto>_<port>`) between the affected subnets, before every allow rule (so broad core service rules cannot open them). `metrics.boundary_deny_rule_count` counts them. `GET /api/v1/policies/boundary-presets` lists ready-made boundaries.
   `environment_isolation`: subnets never mix environments — nodes of each listed environment only share subnets with the same environment (nodes with other/unknown environments stay together, apart from every isolated one). The optimizer partition key becomes (environment-if-isolated, zone-if-isolated) and subnet names get the environment as prefix, e.g. `prod-dmz-web`. Graph nodes provide the (effective) environment.
 
@@ -348,6 +348,7 @@ Region fields: `{"id", "name", "kind": "on-prem" | "private-cloud" | "public-clo
   |---|---|---|
   | `subnet` | cidr, prefix, network, address_prefix, address_range, network_address | **required**; CIDR, or an address with a `netmask` / `prefix_length` column |
   | `environment` | env, stage, lifecycle | e.g. prod, test, dev |
+  | `server_type` | type, role, server_role | e.g. WEB, SQL |
   | `region` | site, datacenter, dc, location | optional; default: the region whose most specific range contains the subnet |
   | `description` | name, subnet_name, comment, notes, vlan_name | |
 

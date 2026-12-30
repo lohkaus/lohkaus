@@ -821,6 +821,14 @@ def create_app() -> FastAPI:
         st.mappings.append(m)
         return m
 
+    @app.patch(V + "/mappings/{mid}")
+    async def mapping_patch(mid: int, request: Request):
+        m = next(x for x in st.mappings if x["id"] == mid)
+        m.update(await request.json())
+        a = st.app_by_id(m["application_id"]) if m.get("application_id") else None
+        m["application"] = a["name"] if a else None
+        return m
+
     @app.delete(V + "/mappings/{mid}", status_code=204)
     def mapping_delete(mid: int):
         st.mappings[:] = [m for m in st.mappings if m["id"] != mid]
@@ -839,7 +847,7 @@ def create_app() -> FastAPI:
     async def policy_create(request: Request):
         b = await request.json()
         if b.get("kind") not in ("zone_isolation", "separate", "together", "max_hosts", "deny_flow", "isolate_application",
-                                 "environment_isolation", "boundary"):
+                                 "environment_isolation", "server_type_access", "boundary"):
             raise HTTPException(422, f"unknown policy kind {b.get('kind')!r}")
         p = {"id": st.next_id("p", st.policies), "enabled": True, "description": None, "params": {}, **b}
         st.policies.append(p)

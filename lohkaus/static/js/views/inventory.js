@@ -267,40 +267,78 @@ function endpointForm(ep, apps, done) {
 }
 
 /* ---------------- Mappings ---------------- */
+const NONE = '\u0000none';  // filter value: mappings without one
+const MAP_FILTERS = [['environment', 'Environment'], ['application', 'Application'], ['server_type', 'Server type'], ['region', 'Region']];
+const mapFilter = { environment: '', application: '', server_type: '', region: '' };
+
+const mappingFields = (m, apps, names) => html`<div class="form-grid">
+  <label class="field span-2">CIDR *<input type="text" name="cidr" required value="${m.cidr || ''}" placeholder="10.20.0.0/24"></label>
+  <label class="field span-2">Application<select name="application_id">${appOptions(apps, m.application_id || '')}</select></label>
+  <label class="field">Environment<input type="text" name="environment" maxlength="64" list="map-envs" value="${m.environment || ''}" placeholder="prod, test, dev…"></label>
+  <label class="field">Server type<input type="text" name="server_type" maxlength="64" list="map-types" value="${m.server_type || ''}" placeholder="WEB, SQL…"></label>
+  <label class="field">Priority<input type="number" name="priority" value="${m.priority ?? 0}"></label>
+  <div style="display:flex;flex-direction:column;gap:6px;justify-content:flex-end">
+    <label class="check"><input type="checkbox" name="is_subnet" ${m.is_subnet ? 'checked' : ''}> Is a current subnet</label>
+    <label class="check"><input type="checkbox" name="external" ${m.external ? 'checked' : ''}> External range</label></div>
+  <label class="field span-2">Description<input type="text" name="description" value="${m.description || ''}"></label></div>
+  <datalist id="map-envs">${names.environments.map((v) => html`<option value="${v}">`)}</datalist>
+  <datalist id="map-types">${names.server_types.map((v) => html`<option value="${v}">`)}</datalist>`;
+
+function mappingPayload(form) {
+  const d = formData(form);
+  return { ...d, application_id: d.application_id ? Number(d.application_id) : null, priority: d.priority ?? 0, environment: d.environment || null,
+    server_type: d.server_type || null, description: d.description || null };
+}
+
+function editMapping(m, apps, names, done) {
+  openModal('Edit mapping', html`${mappingFields(m, apps, names)}
+    <p class="small muted">Servers keep the values they already have. To replace them, tick “overwrite existing assignments” and choose “Apply mappings” afterwards.</p>`, {
+    onSubmit: async (form) => {
+      await api.patch(`/mappings/${m.id}`, mappingPayload(form));
+      toast('Mapping updated', 'success');
+      done();
+    },
+  });
+}
+
 async function renderMappings(body) {
-  let apps = [], maps = [];
-  try { [apps, maps] = await Promise.all([getApplications(), api.get('/mappings')]); } catch (e) { setHTML(body, emptyState('Could not load mappings', e.message)); toastError(e); return; }
+  let apps = [], maps = [], names;
+  try { [apps, maps, names] = await Promise.all([getApplications(), api.get('/mappings'), api.get('/endpoints/names')]); } catch (e) { setHTML(body, emptyState('Could not load mappings', e.message)); toastError(e); return; }
+  const options = (key) => {
+    const values = [...new Set(maps.map((m) => m[key]).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    if (mapFilter[key] && mapFilter[key] !== NONE && !values.includes(mapFilter[key])) mapFilter[key] = '';  // its last mapping is gone
+    return html`<option value="">all</option>${values.map((v) => html`<option value="${v}" ${v === mapFilter[key] ? 'selected' : ''}>${v}</option>`)}<option value="${NONE}" ${mapFilter[key] === NONE ? 'selected' : ''}>(none)</option>`;
+  };
   setHTML(body, html`<div class="grid side">
     <div class="card">
       <h2>New mapping</h2>
-      <p class="small muted">Map a CIDR to an application or environment (and/or declare it a current subnet or external range). Higher priority wins on overlap. To add many subnets, use <a href="#/regions">Regions → Import subnets</a>.</p>
-      <form id="map-form"><div class="form-grid">
-        <label class="field span-2">CIDR *<input type="text" name="cidr" required placeholder="10.20.0.0/24"></label>
-        <label class="field span-2">Application<select name="application_id">${appOptions(apps, '')}</select></label>
-        <label class="field">Environment<input type="text" name="environment" maxlength="64" placeholder="prod, test, dev…"></label>
-        <label class="field">Priority<input type="number" name="priority" value="0"></label>
-        <div style="display:flex;flex-direction:column;gap:6px;justify-content:flex-end">
-          <label class="check"><input type="checkbox" name="is_subnet"> Is a current subnet</label>
-          <label class="check"><input type="checkbox" name="external"> External range</label></div>
-        <label class="field span-2">Description<input type="text" name="description"></label>
-      </div><div class="form-actions"><button class="btn primary" type="submit">Add mapping</button></div></form>
+      <p class="small muted">Map a CIDR to an application, environment or server type (and/or declare it a current subnet or external range). Higher priority wins on overlap. To add many subnets, use <a href="#/regions">Regions → Import subnets</a>.</p>
+      <form id="map-form">${mappingFields({}, apps, names)}<div class="form-actions"><button class="btn primary" type="submit">Add mapping</button></div></form>
     </div>
     <div class="card flush">
-      <div class="card-head" style="padding:12px 16px"><h2>${fmtNum(maps.length)} mappings</h2><span class="spacer"></span>
+      <div class="card-head" style="padding:12px 16px"><h2 id="map-count"></h2><span class="spacer"></span>
         <label class="check small"><input type="checkbox" id="overwrite"> overwrite existing assignments</label>
         <button class="btn primary" id="apply" ${maps.length ? '' : 'disabled'}>Apply mappings</button></div>
-      ${maps.length ? html`<div class="table-wrap"><table class="tbl"><thead><tr><th>CIDR</th><th>Application</th><th>Environment</th><th>Flags</th><th class="num">Priority</th><th>Description</th><th></th></tr></thead>
-        <tbody>${maps.map((m) => html`<tr><td class="mono">${m.cidr}</td><td>${m.application || html`<span class="faint">–</span>`}</td><td>${m.environment || ''}</td>
-          <td><div class="chips">${m.is_subnet ? html`<span class="badge accent">subnet</span>` : ''}${m.external ? html`<span class="badge">external</span>` : ''}</div></td>
-          <td class="num">${m.priority ?? 0}</td><td class="small">${m.description || ''}</td>
-          <td class="right"><button class="btn small danger" data-del="${m.id}">Delete</button></td></tr>`)}</tbody></table></div>`
+      ${maps.length ? html`<div class="toolbar" id="map-filters" style="padding:0 16px 12px">${MAP_FILTERS.map(([k, label]) => html`<label class="field">${label}<select data-filter="${k}">${options(k)}</select></label>`)}</div>
+        <div id="map-table"></div>`
         : emptyState('No mappings', 'Add CIDR → application rules, then “Apply mappings” to assign matching endpoints.')}
     </div></div>`);
+  const draw = () => {
+    const hits = maps.filter((m) => MAP_FILTERS.every(([k]) => !mapFilter[k] || (mapFilter[k] === NONE ? !m[k] : m[k] === mapFilter[k])));
+    body.querySelector('#map-count').textContent = `${hits.length === maps.length ? '' : `${fmtNum(hits.length)} of `}${fmtNum(maps.length)} mappings`;
+    if (!maps.length) return;
+    const cell = (v) => v || html`<span class="faint">–</span>`;
+    setHTML(body.querySelector('#map-table'), hits.length ? html`<div class="table-wrap"><table class="tbl"><thead><tr><th>CIDR</th><th>Region</th><th>Application</th><th>Environment</th><th>Server type</th><th>Flags</th><th class="num">Priority</th><th>Description</th><th></th></tr></thead>
+      <tbody>${hits.map((m) => html`<tr><td class="mono">${m.cidr}</td><td>${cell(m.region)}</td><td>${cell(m.application)}</td><td>${cell(m.environment)}</td><td>${cell(m.server_type)}</td>
+        <td><div class="chips">${m.is_subnet ? html`<span class="badge accent">subnet</span>` : ''}${m.external ? html`<span class="badge">external</span>` : ''}</div></td>
+        <td class="num">${m.priority ?? 0}</td><td class="small">${m.description || ''}</td>
+        <td class="nowrap right"><button class="btn small" data-edit="${m.id}">Edit</button> <button class="btn small danger" data-del="${m.id}">Delete</button></td></tr>`)}</tbody></table></div>`
+      : emptyState('No mappings match', 'Change or clear the filters.'));
+  };
+  draw();
   body.querySelector('#map-form').onsubmit = async (e) => {
     e.preventDefault();
-    const d = formData(e.target);
-    const payload = { ...d, application_id: d.application_id ? Number(d.application_id) : null, priority: d.priority ?? 0, environment: d.environment || null, description: d.description || null };
-    try { await api.post('/mappings', payload); toast('Mapping added', 'success'); renderMappings(body); } catch (err) { toastError(err); }
+    try { await api.post('/mappings', mappingPayload(e.target)); toast('Mapping added', 'success'); renderMappings(body); } catch (err) { toastError(err); }
   };
   body.querySelector('#apply').onclick = async () => {
     try {
@@ -309,12 +347,15 @@ async function renderMappings(body) {
       invalidate('apps');
     } catch (err) { toastError(err); }
   };
-  body.querySelectorAll('[data-del]').forEach((b) => {
-    b.onclick = async () => {
-      if (!(await confirmDialog('Delete this mapping?'))) return;
-      try { await api.del(`/mappings/${b.dataset.del}`); toast('Mapping deleted', 'success'); renderMappings(body); } catch (err) { toastError(err); }
-    };
-  });
+  if (!maps.length) return;
+  body.querySelector('#map-filters').onchange = (e) => { mapFilter[e.target.dataset.filter] = e.target.value; draw(); };
+  body.querySelector('#map-table').onclick = async (e) => {
+    const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]');
+    if (ed) editMapping(maps.find((m) => String(m.id) === ed.dataset.edit), apps, names, () => renderMappings(body));
+    if (del && await confirmDialog('Delete this mapping?')) {
+      try { await api.del(`/mappings/${del.dataset.del}`); toast('Mapping deleted', 'success'); renderMappings(body); } catch (err) { toastError(err); }
+    }
+  };
 }
 
 /* ---------------- Core services ---------------- */

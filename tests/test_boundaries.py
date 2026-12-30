@@ -116,3 +116,45 @@ def test_api_validates_boundary_and_plans_honour_it(client):
     rules = out["layouts"]["plan"]["firewall_rules"]
     assert [r["port"] for r in rules if r["action"] == "allow"] == [443]
     assert any(r["action"] == "deny" and r["port"] == 445 for r in rules)
+
+
+def test_server_type_access_is_one_way():
+    nodes = [{"id": f"app:{a}", "label": a, "type": "application", "application": a, "endpoint_count": 2, "zone": "z",
+              "labels": {"type": t}, "ips": [f"10.0.{i}.{h}" for h in (1, 2)]}
+             for i, (a, t) in enumerate((("shop", "WEB"), ("orders", "SQL"), ("batch", "APP")))]
+    edge = lambda s, d, port: {"source": f"app:{s}", "target": f"app:{d}", "connections": 10, "actions": ["allow"],  # noqa: E731
+                               "services": [{"protocol": "tcp", "port": port, "connections": 10}]}
+    g = {"level": "application", "nodes": nodes,
+         "edges": [edge("shop", "orders", 1433), edge("orders", "shop", 443), edge("orders", "batch", 8080)]}
+    pol = [{"name": "web to sql", "kind": "server_type_access", "params": {"from": ["WEB"], "to": ["SQL"]}}]
+    res = recommend(g, pol)
+    where = {a: s["name"] for s in res["subnets"] for a in s["applications"]}
+    assert where["shop"] != where["orders"]
+    allow = {(r["src_subnet"], r["dst_subnet"], r["port"]) for r in res["firewall_rules"] if r["action"] == "allow"}
+    assert (where["shop"], where["orders"], 1433) in allow
+    assert not any(r[0] == where["orders"] and r[1] == where["shop"] for r in allow)
+    deny = [(r["src_subnet"], r["dst_subnet"]) for r in res["firewall_rules"] if r["name"].startswith("deny_")]
+    assert deny == [(where["orders"], where["shop"])]
+    assert len(res["violations"]) == 1 and "orders -> shop" in res["violations"][0]["detail"]
+    # an application with servers of both types can't be covered at application level: say so
+    nodes[0].update(labels={}, server_types=["SQL", "WEB"])
+    assert any("does not cover shop" in n for n in recommend(g, pol)["notes"])
+
+
+def test_server_type_access_api_and_summary(client):
+    post = lambda params: client.post(f"{API}/policies", json={"name": "web to sql", "kind": "server_type_access",  # noqa: E731
+                                                               "params": params})
+    for bad in ({}, {"from": ["WEB"]}, {"from": ["WEB"], "to": []}, {"from": ["WEB"], "to": ["SQL", "WEB"]}):
+        assert post(bad).status_code == 422
+    r = post({"from": [" WEB "], "to": ["SQL"]})
+    assert r.status_code == 201 and r.json()["params"] == {"from": ["WEB"], "to": ["SQL"]}
+    # the server types come from CIDR mappings
+    for cidr, stype in (("10.1.1.0/24", "WEB"), ("10.1.2.0/24", "SQL")):
+        client.post(f"{API}/mappings", json={"cidr": cidr, "server_type": stype, "is_subnet": True})
+    flows = [{"src_ip": "10.1.1.1", "dst_ip": "10.1.2.1", "dst_port": 1433, "connections": 5}]
+    client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows})
+    req = lambda: client.get(f"{API}/summary").json()["requirements"][0]  # noqa: E731
+    assert req()["kind_label"] == "Server type access" and req()["current"]["met"] is True
+    flows = [{"src_ip": "10.1.2.1", "dst_ip": "10.1.1.1", "dst_port": 443, "connections": 7}]
+    client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows})
+    assert req()["current"]["met"] is False and req()["current"]["forbidden_connections"] == 7

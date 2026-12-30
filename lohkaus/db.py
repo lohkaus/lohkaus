@@ -49,6 +49,7 @@ def init_engine(url: str | None = None) -> Engine:
 # existing tables, so ``migrate`` adds whatever is missing (idempotent; SQLite, PostgreSQL and SQL Server).
 ADDED_COLUMNS: list[tuple[str, str, TypeEngine]] = [
     ("cidr_mappings", "environment", String(64)),
+    ("cidr_mappings", "server_type", String(64)),
     ("recommendations", "approved_by", String(200)),
     ("recommendations", "approved_at", DateTime(timezone=True)),
     ("exposure_imports", "queried", JSON()),

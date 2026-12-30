@@ -207,6 +207,26 @@ def parse(params: dict[str, Any] | None, name: str = "boundary") -> Boundary:
                     bidirectional=bool(p.get("bidirectional", True)))
 
 
+def server_type_access(params: dict[str, Any] | None) -> dict[str, list[str]]:
+    """Validated params of a ``server_type_access`` policy: ``{"from": [types], "to": [types]}``."""
+    out: dict[str, list[str]] = {}
+    for side in ("from", "to"):
+        val = (params or {}).get(side)
+        if not isinstance(val, list) or not val or not all(isinstance(x, str) and x.strip() for x in val):
+            raise BoundaryError(f"params.{side} must be a list with at least one server type")
+        out[side] = list(dict.fromkeys(x.strip() for x in val))
+    both = [t for t in out["from"] if t in out["to"]]
+    if both:
+        raise BoundaryError(f"server type {both[0]!r} can't be on both sides")
+    return out
+
+
+def from_server_types(params: dict[str, Any] | None, name: str) -> Boundary:
+    """``from`` may open connections to ``to``, never the other way: a one-way boundary ``to`` -> ``from``."""
+    p = server_type_access(params)
+    return Boundary(name=name, src={"type": p["to"]}, dst={"type": p["from"]}, bidirectional=False)
+
+
 def normalise(params: dict[str, Any] | None) -> dict[str, Any]:
     """Validated params in canonical form (for storage)."""
     b = parse(params)
