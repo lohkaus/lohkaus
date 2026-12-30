@@ -143,3 +143,32 @@ def test_risky_crossings_without_infra_servers(client):
     assert "10.9.0.1" in client.get(f"{API}/risk/crossings.csv").text
     assert "10.9.0.1" not in client.get(f"{API}/risk/crossings.csv", params={"infra": "hide"}).text
     assert client.get(f"{API}/risk", params={"infra": "x"}).status_code == 422
+
+
+def test_risky_crossings_by_type(client):
+    ips = {"env": "10.2.0.1", "zone": "10.3.0.1", "same": "10.4.0.1", "bare": "10.5.0.1"}
+    flows = [{"src_ip": ip, "dst_ip": "10.1.0.1", "dst_port": 445, "connections": 5} for ip in (*ips.values(), "8.8.8.8")]
+    assert client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows}).status_code in (200, 201)
+    servers = ("name,ip,environment,zone,current_subnet\ndb,10.1.0.1,prod,data,10.1.0.0/24\n"
+               "env,10.2.0.1,test,app,10.2.0.0/24\nzone,10.3.0.1,prod,app,10.3.0.0/24\n"
+               "same,10.4.0.1,prod,data,10.4.0.0/24\nbare,10.5.0.1,prod,,10.5.0.0/24\n")
+    assert client.post(f"{API}/servers/import", content=servers, headers={"content-type": "text/csv"}).status_code == 200
+
+    def get(crosses):
+        body = client.get(f"{API}/risk", params={"crosses": crosses}).json()
+        return {c["src"] for c in body["crossings"]}, body
+
+    everything, full = get("")
+    assert everything == {*ips.values(), "8.8.8.8"} and full["crosses"]["hidden_crossings"] == 0
+    assert full["crosses"]["types"] == {"external": 1, "environment": 1, "zone": 2, "subnet_unzoned": 1, "subnet": 1}
+    # a subnet border inside one zone is all that goes; a missing zone is not taken for the same zone
+    seen, body = get("external,environment,zone,subnet_unzoned")
+    assert seen == everything - {ips["same"]} and body["crosses"] == {**full["crosses"], "hidden_crossings": 1}
+    assert body["summary"]["risky_crossings"] == 4 and body["summary"]["by_service"]["SMB"]["flows"] == 4
+    assert body["hosts"] == full["hosts"]
+    assert get("subnet")[0] == {ips["same"]} and get("zone")[0] == {ips["env"], ips["zone"]}
+    assert get("subnet")[1]["summary"]["across_zones"] == 2  # counts per border do not follow the filter
+    csv = client.get(f"{API}/risk/crossings.csv", params={"crosses": "zone"}).text
+    assert ips["zone"] in csv and ips["same"] not in csv
+    assert client.get(f"{API}/risk", params={"crosses": "vlan"}).status_code == 422
+    assert client.get(f"{API}/risk/crossings.csv", params={"crosses": "vlan"}).status_code == 422

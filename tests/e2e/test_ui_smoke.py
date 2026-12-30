@@ -894,6 +894,20 @@ def test_risk(page, tmp_path):
     page.uncheck("#rk-infra")
     page.wait_for_selector("#rk-infra-hidden", state="detached")
     page.wait_for_selector("#rk-cross >> text=jumphost")
+    # by what they cross: subnet borders inside one zone are off by default, the choice survives a reload
+    chip = "#rk-crosses [data-cross={}][aria-pressed={}]"
+    assert page.locator("#rk-crosses [aria-pressed=true]").count() == 4 and page.locator(chip.format("subnet", "false")).count() == 1
+    page.click(chip.format("zone", "true"))
+    page.wait_for_selector("#rk-cross-hidden")
+    assert page.locator("#rk-cross tbody tr").count() < rows
+    page.reload()
+    page.wait_for_selector(chip.format("zone", "false"))
+    page.click(chip.format("zone", "false"))
+    page.wait_for_selector(chip.format("zone", "true"))  # reloaded
+    assert page.locator("#rk-cross-hidden").count() == 0
+    assert page.locator("#rk-cross tbody tr").count() == rows
+    page.click(chip.format("subnet", "false"))
+    page.wait_for_selector(chip.format("subnet", "true"))
     page.click("#rk-tabs [data-tab=hosts]")
     page.wait_for_selector("#rk-hosts tbody tr")
     page.click("#rk-tabs [data-tab=vulns]")

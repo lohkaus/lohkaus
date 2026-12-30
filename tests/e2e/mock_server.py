@@ -1766,26 +1766,27 @@ def _add_risk_routes(app: FastAPI, st: Store, V: str) -> None:
         return {k: v for k, v in sc.items() if k != "findings"}
 
     @app.get(V + "/risk")
-    def risk_overview(infra: str = ""):
+    def risk_overview(infra: str = "", crosses: str = ""):
         g, v = graph(), vulns()
         cr = core.risky_crossings(g, v)
         hosts = core.host_scores(g, v, cr)
         roles = st.infra() if infra == "hide" else {}
         kept = [c for c in cr if c["src"] not in roles and c["dst"] not in roles]
         hidden = {"hidden_crossings": len(cr) - len(kept), "hidden_servers": len({x for c in cr for x in (c["src"], c["dst"]) if x in roles})}
-        cr = kept
+        types = {t: sum(t in core.crossing_types(c) for c in kept) for t in core.CROSSING_TYPES}
+        cr = core.filter_crossings(kept, [t for t in crosses.split(",") if t])
         by: dict[str, dict[str, int]] = {}
         for c in cr:
             b = by.setdefault(c["service"], {"flows": 0, "connections": 0})
             b["flows"] += 1
             b["connections"] += c["connections"]
         return {"summary": {"risky_crossings": len(cr), "risky_connections": sum(c["connections"] for c in cr),
-                            "from_internet": sum(1 for c in cr if "external" in c["crossings"]),
-                            "across_environments": sum(1 for c in cr if "environment" in c["crossings"]),
-                            "across_zones": sum(1 for c in cr if "zone" in c["crossings"]),
+                            "from_internet": types["external"],
+                            "across_environments": types["environment"],
+                            "across_zones": types["zone"],
                             "hosts_scored": len(hosts), "hosts_high_risk": sum(1 for h in hosts if h["score"] >= 60),
                             "vulnerable_hosts": len(v), "by_service": by},
-                "infra": hidden, "crossings": cr, "hosts": hosts, "ports": []}
+                "infra": hidden, "crosses": {"types": types, "hidden_crossings": len(kept) - len(cr)}, "crossings": cr, "hosts": hosts, "ports": []}
 
     @app.get(V + "/risk/crossings.csv")
     def risk_csv():

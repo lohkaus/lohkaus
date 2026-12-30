@@ -6,8 +6,24 @@ import { html, setHTML, fmtNum, fmtDate, loading, emptyState, toast, toastError,
 
 const TABS = [['crossings', 'Risky crossings'], ['hosts', 'Host scores'], ['vulns', 'Vulnerabilities'], ['blast', 'Blast radius']];
 const CROSS_CLS = { external: 'bad', environment: 'bad', zone: 'warn', subnet: '' };
+// filter chips: [type, label, tooltip]; the types come from CROSSING_TYPES in analysis/risk.py
+const CROSS_TYPES = [
+  ['external', 'Outside', 'Reached from outside'],
+  ['environment', 'Environment', 'Between two environments'],
+  ['zone', 'Zone', 'Between two security zones'],
+  ['subnet_unzoned', 'Subnet, zone not set', 'Between two subnets, where the source or destination has no zone, so a zone border could be crossed unseen'],
+  ['subnet', 'Subnet in same zone', 'Between two subnets of one zone, crossing no other border'],
+];
+const CROSS_KEY = 'lohkaus.risk.crossesHidden';
 let root = null;
-const st = { tab: 'crossings', data: null, query: {}, infra: localStorage.getItem('lohkaus.risk.infra') === 'hide' ? 'hide' : 'show' };
+/** Crossing types the user hides; subnet borders inside one zone until they choose otherwise. */
+function hiddenTypes() {
+  const saved = localStorage.getItem(CROSS_KEY);
+  const hidden = saved === null ? ['subnet'] : saved.split(',').filter((t) => CROSS_TYPES.some(([k]) => k === t));
+  return new Set(hidden.length < CROSS_TYPES.length ? hidden : ['subnet']);
+}
+const filters = () => ({ infra: st.infra, crosses: CROSS_TYPES.map(([k]) => k).filter((k) => !st.crossHidden.has(k)).join(',') });
+const st = { tab: 'crossings', data: null, query: {}, infra: localStorage.getItem('lohkaus.risk.infra') === 'hide' ? 'hide' : 'show', crossHidden: hiddenTypes() };
 
 export function update(args, query) {
   if (!root) return false;
@@ -46,10 +62,11 @@ async function renderTab() {
   setHTML(body, loading());
   try {
     if (!st.data) {
-      st.data = await api.get('/risk', { infra: st.infra });
+      st.data = await api.get('/risk', filters());
       const s = st.data.summary;
+      const off = st.data.crosses.hidden_crossings;
       setHTML(root.querySelector('#rk-tiles'), html`
-        ${tile('Risky crossings', fmtNum(s.risky_crossings), `${fmtNum(s.risky_connections)} connections${st.infra === 'hide' ? ', infra servers hidden' : ''}`, s.risky_crossings ? 'bad' : 'good')}
+        ${tile('Risky crossings', fmtNum(s.risky_crossings), `${fmtNum(s.risky_connections)} connections${st.infra === 'hide' ? ', infra servers hidden' : ''}${off ? `, ${fmtNum(off)} flows filtered out` : ''}`, s.risky_crossings ? 'bad' : off ? '' : 'good')}
         ${tile('From the internet', fmtNum(s.from_internet), 'risky ports reached from outside', s.from_internet ? 'bad' : '')}
         ${tile('Across environments', fmtNum(s.across_environments), `${fmtNum(s.across_zones)} across zones`)}
         ${tile('High-risk hosts', fmtNum(s.hosts_high_risk), 'score ≥ 60', s.hosts_high_risk ? 'bad' : '')}
@@ -68,20 +85,25 @@ async function renderTab() {
 function renderCrossings(body) {
   const rows = st.data.crossings || [];
   const hidden = st.data.infra?.hidden_crossings || 0;
+  const { types, hidden_crossings: filtered } = st.data.crosses;
+  const total = st.data.summary.risky_crossings;
   const bySvc = Object.entries(st.data.summary.by_service || {}).sort((a, b) => b[1].flows - a[1].flows);
   setHTML(body, html`<div class="card flush">
-    <div class="card-head" style="padding:12px 16px"><h2>${fmtNum(rows.length)} risky flows crossing a border</h2>
+    <div class="card-head" style="padding:12px 16px"><h2>${fmtNum(total)} risky flows crossing a border${total > rows.length ? `, top ${fmtNum(rows.length)} shown` : ''}</h2>
       <div class="chips">${bySvc.map(([k, v]) => html`<span class="badge">${k} ${fmtNum(v.flows)}</span>`)}</div><span class="spacer"></span>
       ${hidden ? html`<span class="muted small" id="rk-infra-hidden">${fmtNum(hidden)} flows of ${fmtNum(st.data.infra.hidden_servers)} infra server${st.data.infra.hidden_servers > 1 ? 's' : ''} hidden</span>` : ''}
       <label class="check small nowrap" title="Active Directory, DNS, monitoring, backup, jump hosts… as marked in Inventory → Core services. Host scores still count their traffic."><input type="checkbox" id="rk-infra" ${st.infra === 'hide' ? 'checked' : ''}> Hide infra servers</label>
       <button class="btn small" id="rk-csv">⇩ CSV</button></div>
+    <div class="chips" id="rk-crosses" role="group" aria-label="Filter by what the flow crosses" style="padding:0 16px 10px;align-items:center"><span class="small muted">Crosses</span>
+      ${CROSS_TYPES.map(([k, label, tip]) => html`<button type="button" class="chip ${st.crossHidden.has(k) ? '' : 'active'}" data-cross="${k}" aria-pressed="${st.crossHidden.has(k) ? 'false' : 'true'}" title="${tip}">${label} ${fmtNum(types[k])}</button>`)}
+      ${filtered ? html`<span class="muted small" id="rk-cross-hidden">${fmtNum(filtered)} flow${filtered > 1 ? 's' : ''} filtered out</span>` : ''}</div>
     <p class="small muted" style="padding:0 16px">Observed allowed traffic on SMB, RDP, WinRM, SSH, Telnet, RPC, NetBIOS, VNC and FTP that crosses an environment, zone or subnet border, or comes from outside. Score = port weight × border × volume × destination CVSS. Block them with <a href="#/policies">deny-first boundaries</a>.</p>
     ${rows.length ? html`<div class="table-wrap" style="max-height:560px"><table class="tbl" id="rk-cross"><thead><tr><th class="num">Score</th><th>Service</th><th>Source</th><th>Destination</th><th>Crosses</th><th class="num">Conns</th></tr></thead>
       <tbody>${rows.map((r) => html`<tr><td class="num"><b>${r.score}</b></td><td class="nowrap">${r.service} <span class="mono small faint">${r.protocol}/${r.port}</span></td>
         <td><b>${serverLink(r.src, r.src_label)}</b><div class="small muted">${[r.src_application, r.src_environment, r.src_zone].filter(Boolean).join(' · ')}</div></td>
         <td><b>${serverLink(r.dst, r.dst_label)}</b><div class="small muted">${[r.dst_application, r.dst_environment, r.dst_zone].filter(Boolean).join(' · ')}${r.dst_max_cvss ? html` · <span class="badge bad">CVSS ${r.dst_max_cvss}</span>` : ''}</div></td>
         <td><div class="chips">${r.crossings.map((c) => html`<span class="badge ${CROSS_CLS[c] || ''}">${c}</span>`)}</div></td><td class="num">${fmtNum(r.connections)}</td></tr>`)}</tbody></table></div>`
-      : emptyState('No risky crossings', hidden ? 'All of them are to or from infra servers, which are hidden.' : 'No SMB, RDP, WinRM, SSH or Telnet traffic crosses a border in the observed flows.')}
+      : emptyState('No risky crossings', filtered ? 'Some are filtered out. Turn on more types next to “Crosses” to see them.' : hidden ? 'All of them are to or from infra servers, which are hidden.' : 'No SMB, RDP, WinRM, SSH or Telnet traffic crosses a border in the observed flows.')}
   </div>`);
   body.querySelector('#rk-infra').onchange = (e) => {
     st.infra = e.target.checked ? 'hide' : 'show';
@@ -89,8 +111,19 @@ function renderCrossings(body) {
     st.data = null;
     renderTab();
   };
+  body.querySelector('#rk-crosses').onclick = (e) => {
+    const k = e.target.closest('[data-cross]')?.dataset.cross;
+    if (!k) return;
+    const next = new Set(st.crossHidden);
+    if (!next.delete(k)) next.add(k);
+    if (next.size === CROSS_TYPES.length) { toast('Keep at least one type on'); return; }
+    st.crossHidden = next;
+    localStorage.setItem(CROSS_KEY, [...next].join(','));
+    st.data = null;
+    renderTab();
+  };
   body.querySelector('#rk-csv').onclick = async () => {
-    try { download('risky-crossings.csv', await api.get('/risk/crossings.csv', { infra: st.infra }, { text: true }), 'text/csv'); } catch (e) { toastError(e); }
+    try { download('risky-crossings.csv', await api.get('/risk/crossings.csv', filters(), { text: true }), 'text/csv'); } catch (e) { toastError(e); }
   };
 }
 

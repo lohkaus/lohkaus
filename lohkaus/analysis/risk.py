@@ -41,6 +41,9 @@ RISKY_PORTS: dict[tuple[str, int], tuple[str, int]] = {
     ("tcp", 21): ("FTP", 5),
 }
 CROSSING_FACTOR = {"external": 2.0, "environment": 1.6, "zone": 1.3, "subnet": 1.0}
+# What the crossings can be filtered on. Nearly every crossing also changes subnet, so the subnet types hold
+# only those that cross nothing else: within one zone, or where a zone is not set and could hide a zone border.
+CROSSING_TYPES = ("external", "environment", "zone", "subnet_unzoned", "subnet")
 SEVERITY_CVSS = {"critical": 9.5, "high": 7.5, "medium": 5.0, "low": 2.5, "info": 0.0}
 MAX_ROWS = 1000
 
@@ -132,6 +135,20 @@ def risky_crossings(graph: dict[str, Any], vulns: dict[str, dict[str, Any]] | No
             })
     rows.sort(key=lambda r: (-r["score"], -r["connections"], str(r["src"]), str(r["dst"])))
     return rows
+
+
+def crossing_types(row: dict[str, Any]) -> list[str]:
+    """The ``CROSSING_TYPES`` one risky crossing belongs to (an environment crossing can be a zone crossing too)."""
+    borders = [c for c in row["crossings"] if c != "subnet"]
+    if borders:
+        return borders
+    return ["subnet" if row.get("src_zone") and row.get("dst_zone") else "subnet_unzoned"]
+
+
+def filter_crossings(rows: list[dict[str, Any]], types: Iterable[str]) -> list[dict[str, Any]]:
+    """Crossings of at least one of ``types``; all of them when it is empty."""
+    wanted = set(types)
+    return [r for r in rows if wanted.intersection(crossing_types(r))] if wanted else rows
 
 
 def host_scores(graph: dict[str, Any], vulns: dict[str, dict[str, Any]] | None = None,
