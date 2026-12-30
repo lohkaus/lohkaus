@@ -825,7 +825,8 @@ def test_risk(page, tmp_path):
     page.reload()
     page.wait_for_selector(chip.format("zone", "false"))
     page.click(chip.format("zone", "false"))
-    page.wait_for_selector("#rk-cross-hidden", state="detached")
+    page.wait_for_selector(chip.format("zone", "true"))  # reloaded
+    assert page.locator("#rk-cross-hidden").count() == 0
     assert page.locator("#rk-cross tbody tr").count() == rows
     page.click(chip.format("subnet", "false"))
     page.wait_for_selector(chip.format("subnet", "true"))
