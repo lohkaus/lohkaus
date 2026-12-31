@@ -154,8 +154,9 @@ def summarize(
         tgt = recommendation_layout(index, recommendation)
 
     all_prob = _policy_problem(policies)
-    cur_ev = evaluate(graph, index, cur, all_prob)
-    tgt_ev = evaluate(graph, index, tgt, all_prob) if tgt else None
+    cur_ev = evaluate(graph, index, cur, all_prob, light=True)
+    del cur_ev["firewall_rules"]  # not used, and gigabytes on a large network
+    tgt_ev = evaluate(graph, index, tgt, all_prob, light=True) if tgt else None
     if tgt and tgt_ev:
         def moved(ip: str) -> bool:  # re-addressed = different network, as in plans.compare
             a, b = _net(tgt.cidrs.get(tgt.subnet_of[ip])), _net(cur.cidrs.get(cur.subnet_of[ip]))
@@ -202,9 +203,9 @@ def summarize(
     current = side("current", cur_ev, risk.current_reach(graph), len(crossings), cur_ev["warnings"])
     target = None
     if tgt is not None and tgt_ev is not None:
-        result = _target_result(tgt, tgt_ev)
-        rules = risk.risky_rules(tgt_ev["firewall_rules"])
-        target = side("target", tgt_ev, risk.target_reach(result), len(rules), tgt_ev["warnings"])
+        reach = risk.target_reach(_target_result(tgt, tgt_ev))
+        rules = risk.risky_rules(tgt_ev.pop("firewall_rules"))
+        target = side("target", tgt_ev, reach, len(rules), tgt_ev["warnings"])
 
     return {
         "endpoints": len(index),

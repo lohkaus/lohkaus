@@ -21,6 +21,7 @@ from ..audit import record
 from ..auth import current_principal
 from ..models import CidrMapping, Recommendation, Region, RegionRange, SubnetPlan
 from ..services.formats import FormatError, detect_format, iso, parse_records
+from ..services.graph import grouped_graph
 from ..services.subnets import import_subnets
 from .common import DB, not_found
 
@@ -166,7 +167,10 @@ def regions_overview(db: Session = DB) -> dict[str, Any]:
     subnets = db.execute(select(CidrMapping.cidr, CidrMapping.environment, CidrMapping.description)
                          .where(CidrMapping.is_subnet == True)  # noqa: E712 (T-SQL has no IS 1)
                          .order_by(CidrMapping.id)).all()  # read before the next query: SQL Server allows one open result
-    return core.overview(regions_dicts(db), _graph(db), [dict(s._mapping) for s in subnets])
+    regions = regions_dicts(db)
+    matcher = core.RegionMatcher(regions)
+    graph = grouped_graph(db, lambda n: matcher.region_of(n["ip"]), include_idle=True)
+    return core.overview(regions, graph, [dict(s._mapping) for s in subnets])
 
 
 @router.post("/subnets/import")

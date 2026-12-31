@@ -356,16 +356,29 @@ class Worker:
                 if time.monotonic() >= beat:
                     beat = time.monotonic() + BEAT
                     self._finish(token, heartbeat_at=utcnow())
+                    if not self._exists(key):  # nobody will see the result, and others wait for this one
+                        break
         finally:
             code = proc.poll()
             if code is None:
                 proc.kill()
                 proc.wait()
-        if code is None and self._stop.is_set():
+        if code is None and not self._exists(key):
+            self._finish(token, status="failed", finished_at=utcnow(), error="The target was deleted.")  # _check deletes the row
+        elif code is None and self._stop.is_set():
             self._finish(token, status="queued", attempts=0)  # the next server start continues
         elif code != 0:  # no effect when the process stored its own error
             self._finish(token, status="failed", finished_at=utcnow(), error="The calculation took too long." if code is None
                          else f"The calculation stopped (exit code {code}). The server may be short of memory.")
+
+    @staticmethod
+    def _exists(key: str) -> bool:
+        try:
+            with dbmod.SessionLocal() as db:
+                return key in ("none", *(target_key(t) for t in list_targets(db)))
+        except Exception:  # noqa: BLE001 - e.g. database restarting: go on
+            log.exception("summary job")
+            return True
 
     @staticmethod
     def _finish(token: str, **values: Any) -> None:

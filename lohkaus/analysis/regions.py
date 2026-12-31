@@ -237,7 +237,7 @@ def overview(regions: list[dict[str, Any]], graph: dict[str, Any],
         p = pairs.setdefault((a, b), {"source": a, "target": b, "flows": 0, "edges": 0,
                                       "services": Counter()})
         p["flows"] += c
-        p["edges"] += 1
+        p["edges"] += e.get("edges", 1)  # an edge can stand for many pairs of servers
         _add_services(p["services"], e)
 
     def region_row(r: dict[str, Any] | None, name: str) -> dict[str, Any]:

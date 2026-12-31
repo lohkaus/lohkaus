@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import io
 import json
 import os
@@ -147,6 +148,7 @@ def _cmd_summary(args: argparse.Namespace) -> int:
                     f.write("1000")  # when memory runs out, stop this process and not the web server
             except OSError:
                 pass  # not Linux
+            gc.disable()  # looking for garbage among millions of flows takes a quarter of the time, and the process ends soon
             return 0 if summary.run(session, *args.job) else 1
         targets = summary.list_targets(session)
         chosen = [None, *targets] if args.all else [summary.default_target(targets)]

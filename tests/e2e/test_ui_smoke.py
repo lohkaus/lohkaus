@@ -395,7 +395,7 @@ def test_flow_map_loads_all_edges_on_request(page):
     assert cy_counts(page)["edges"] <= 5
     hidden = int(page.inner_text("#show-all").split()[0])
     assert hidden > 0
-    with page.expect_request(lambda r: "/graph?" in r.url and "max_edges=0" in r.url):
+    with page.expect_request(lambda r: "/graph?" in r.url and "max_edges=2000" in r.url):
         page.click("#show-all")
     page.wait_for_function("() => document.querySelector('#cy')._cy.edges().length > 5")
     page.wait_for_selector("#show-all", state="detached")

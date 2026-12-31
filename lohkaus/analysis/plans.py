@@ -394,10 +394,14 @@ def evaluate(
     lay: Layout,
     prob: Problem,
     pair_acc: dict[tuple[str, str], dict[str, Any]] | None = None,
+    *,
+    light: bool = False,
 ) -> dict[str, Any]:
     """Metrics, subnets, links, firewall rules and violations of one layout.
 
-    ``pair_acc`` (optional) collects per application-pair crossing traffic for :func:`compare`.
+    ``pair_acc`` (optional) collects per application-pair crossing traffic for :func:`compare`. ``light`` is for the
+    summary: no links and violations, and the firewall rules don't name applications and external addresses. On a large
+    network those are most of the time and gigabytes of memory.
     """
     nodes = {str(n["id"]): n for n in graph.get("nodes", [])}
     ad = AdDomains(nodes, core_services.applied_roles(core_services.detect(graph)))
@@ -432,9 +436,11 @@ def evaluate(
                 if x != firewall.EXTERNAL:
                     sub_boundary[x] += c
             la, lb = _app_label(sep, nodes.get(s), s), _app_label(tep, nodes.get(t), t)
-            link = links.setdefault((sa, sb), {"flows": 0.0, "services": Counter(), "pairs": Counter()})
-            link["flows"] += c
-            link["pairs"][f"{la}->{lb}"] += c
+            link = None
+            if not light:
+                link = links.setdefault((sa, sb), {"flows": 0.0, "services": Counter(), "pairs": Counter()})
+                link["flows"] += c
+                link["pairs"][f"{la}->{lb}"] += c
             denied = any(a == _zone(sep) and b == _zone(tep) for _n, a, b in prob.deny)
             blocked: set = set()
             ports, other, exempt = Counter(), [], False  # MSDTC ports get rules of their own
@@ -461,14 +467,16 @@ def evaluate(
                 blocked.update((_proto(sv.get("protocol")), _port(sv.get("port"))) for sv in e["services"] if sv not in other)
             if allowed and not denied:
                 rec = fw.setdefault((sa, sb), {"services": Counter(), "pairs": set(), "ext": set()})
-                rec["pairs"].add(f"{la}->{lb}")
-                for x, ep, nid in ((si, sep, s), (ti, tep, t)):
+                if not light:
+                    rec["pairs"].add(f"{la}->{lb}")
+                for x, ep, nid in () if light else ((si, sep, s), (ti, tep, t)):
                     if x is None:
                         n = nodes.get(nid, {})
                         rec["ext"].add(str(n.get("ip") or n.get("label") or nid))
             for sv in e.get("services") or []:
                 key = (_proto(sv.get("protocol")), _port(sv.get("port")))
-                link["services"][key] += float(sv.get("flows") or 0)
+                if link is not None:
+                    link["services"][key] += float(sv.get("flows") or 0)
                 if allowed and not denied and key not in blocked:
                     fw[(sa, sb)]["services"][key] += float(sv.get("flows") or 0)
             if not e.get("services") and allowed and not denied:
@@ -537,7 +545,7 @@ def evaluate(
             "applications": [k for k, _ in link["pairs"].most_common(10)],
         })
 
-    violations = _violations(lay, index, prob, ad) + ad.violations()
+    violations = [] if light else _violations(lay, index, prob, ad) + ad.violations()
     total = intra + inter
     used = [s for s in subnets if s["endpoint_count"]]
     return {
