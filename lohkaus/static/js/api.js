@@ -92,7 +92,7 @@ export const api = {
   upload: (p, file, query, fields = {}) => {
     const fd = new FormData();
     for (const [k, v] of Object.entries(fields)) fd.append(k, v);
-    for (const f of Array.isArray(file) ? file : [file]) fd.append('file', f, f.name);
+    for (const f of Array.isArray(file) ? file : [file]) fd.append('file', f, f.relPath || f.name);
     return request('POST', p, { form: fd, query });
   },
 };

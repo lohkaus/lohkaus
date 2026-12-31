@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -17,13 +18,15 @@ from ..models import Application, Endpoint, Flow, FlowSource, ImportBatch, Sourc
 from pydantic import BaseModel
 
 from ..schemas import FlowRecord, ImportResult
+from ..services.flowfiles import FlowFile, FlowFiles
 from ..services.flows import delete_source_flows, seen_by
-from ..services.formats import MEDIA_TYPES, _ParseError, FormatError, detect_format, parse_records, serialise_records
+from ..services.formats import MEDIA_TYPES, _ParseError, FormatError, serialise_records
 from ..services.ingest import SOURCE_FIELDS, ingest_records, normalise_action, normalise_protocol
 from .common import DB, iso
 
 router = APIRouter(prefix="/api/v1", tags=["flows"])
 
+MAX_FILES = 5000  # per upload
 SORTS = {"last_seen": Flow.last_seen, "first_seen": Flow.first_seen}
 
 
@@ -56,40 +59,37 @@ def _audit_import(request: Request, source: str, fmt: str, result: ImportResult)
                                              "imported": result.imported, "failed": result.failed})
 
 
-@router.post("/flows/import/file", response_model=ImportResult)
+@router.post("/flows/import/file", response_model=ImportResult, response_model_exclude_none=True)
 async def import_file(
     request: Request,
     source: str = Query("default"),
     source_kind: str = Query("generic"),
-    format: Literal["csv", "ndjson", "json"] | None = Query(None),
+    format: Literal["csv", "ndjson", "json", "nsx"] | None = Query(None),
     db: Session = DB,
 ) -> ImportResult:
-    """Import a file: multipart field ``file`` or the raw request body."""
-    filename: str | None = None
-    ctype = request.headers.get("content-type", "")
-    if ctype.startswith("multipart/form-data"):
-        form = await request.form()
-        upload = form.get("file")
-        if upload is None or isinstance(upload, str):
+    """Import files: multipart field ``file`` (repeatable) or one file as the raw request body. Files may be gzip."""
+    files: list[FlowFile]
+    if request.headers.get("content-type", "").startswith("multipart/form-data"):
+        form = await request.form(max_files=MAX_FILES)
+        files = [(f.filename, f.file) for f in form.getlist("file") if not isinstance(f, str)]
+        if not files:
             raise HTTPException(status_code=422, detail="multipart field 'file' is required")
-        filename = upload.filename
-        data = await upload.read()
     else:
-        data = await request.body()
-    if not data.strip():
-        raise HTTPException(status_code=422, detail="empty payload")
+        files = [(None, io.BytesIO(await request.body()))]
     source = enforce_source_scope(request, source) or source
-    fmt = format or detect_format(filename, data)
+    scope = current_principal(request)
+
+    def run() -> tuple[str, ImportResult]:
+        upload = FlowFiles(files, format)
+        records = upload.records
+        if scope is not None and scope.source_scope:
+            records = _pin_source(records, scope.source_scope)
+        return upload.format, upload.report(ingest_records(db, records, source, source_kind, upload.format))
+
     try:
-        records = parse_records(data, fmt)
-        if fmt == "json":
-            records = list(records)
+        fmt, result = await run_in_threadpool(run)
     except FormatError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    scope = current_principal(request)
-    if scope is not None and scope.source_scope:
-        records = _pin_source(records, scope.source_scope)
-    result = await run_in_threadpool(ingest_records, db, records, source, source_kind, fmt)
     _audit_import(request, source, fmt, result)
     return result
 

@@ -365,6 +365,8 @@ function Import-NfvFlow {
         Files (CSV, JSON or NDJSON canonical flow records) are uploaded as they are to
         POST /api/v1/flows/import/file. The format comes from -Format, else the file extension, else the
         server sniffs the content.
+        Raw NSX firewall logs from Aria Operations for Logs (.jsonl or .jsonl.gz) can be uploaded as they are too.
+        Each file is one request: for a folder with thousands of them use the Import page, which sends many at once.
         Objects (Import-Csv rows, hashtables, Export-NfvFlow output, objects you build) are sent in batches
         to POST /api/v1/flows/import. Property names are the canonical field names (src_ip, dst_ip,
         dst_port, protocol, action, first_seen, last_seen, ...); empty values are left out. For the internet
@@ -385,6 +387,8 @@ function Import-NfvFlow {
     .EXAMPLE
         Get-ChildItem D:\exports\*.ndjson | Import-NfvFlow -Source fw-dc1
     .EXAMPLE
+        Import-NfvFlow -Path .\aria-export\2026-12-20\*.jsonl.gz -Source nsx-dfw -SourceKind nsx
+    .EXAMPLE
         Import-Csv .\azure-flows.csv | ForEach-Object {
             [pscustomobject]@{ src_ip = $_.SrcIp; dst_ip = $_.DestIp; dst_port = $_.DestPort; protocol = $_.Proto; action = $_.Action }
         } | Import-NfvFlow -Source azure-nsg
@@ -396,7 +400,7 @@ function Import-NfvFlow {
         [Parameter(Mandatory, ValueFromPipeline, ParameterSetName = 'InputObject')][object[]]$InputObject,
         [string]$Source = 'default',
         [string]$SourceKind = 'generic',
-        [ValidateSet('csv', 'ndjson', 'json')][string]$Format,
+        [ValidateSet('csv', 'ndjson', 'json', 'nsx')][string]$Format,
         [ValidateRange(1, 1000000)][int]$BatchSize = 5000
     )
     begin {
@@ -408,6 +412,7 @@ function Import-NfvFlow {
         function Send-FlowFile([string]$File) {
             if (-not $self.ShouldProcess($File, "Import flows into source '$Source'")) { return }
             $fmt = Resolve-NfvFormat -Path $File -Format $Format
+            if (-not $Format -and $fmt -eq 'ndjson') { $fmt = $null }   # flow records or raw NSX logs: the server looks
             $query = [ordered]@{ source = $Source; source_kind = $SourceKind; format = $fmt }
             $response = Invoke-NfvRequest -Method POST -Endpoint 'flows/import/file' -Query $query -InFile $File -ContentType (Get-NfvContentType $fmt)
             $result = (Get-NfvResponseText $response) | ConvertFrom-Json

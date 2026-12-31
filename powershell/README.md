@@ -30,7 +30,7 @@ For scheduled tasks, skip `Connect-Lohkaus` and set `LOHKAUS_URL` plus `LOHKAUS_
 
 | Command | What it does |
 |---|---|
-| `Import-NfvFlow` | Uploads CSV / JSON / NDJSON flow files, or sends objects from the pipeline in batches (`-BatchSize`, default 5000). `-Source`, `-SourceKind`. Supports `-WhatIf` |
+| `Import-NfvFlow` | Uploads CSV / JSON / NDJSON flow files or raw NSX logs from Aria (`.jsonl.gz`), one request per file, or sends objects from the pipeline in batches (`-BatchSize`, default 5000). `-Source`, `-SourceKind`. Supports `-WhatIf` |
 | `Export-NfvFlow` | Writes flows to `-Path` (format from `-Format` or the extension) or returns them as objects. `-Source` filters |
 | `Get-NfvImport` | Recent flow import batches |
 | `Import-NfvServer` | Uploads a server list file, or sends objects from the pipeline. Supports `-WhatIf` |
