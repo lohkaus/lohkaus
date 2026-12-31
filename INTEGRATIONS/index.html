@@ -78,7 +78,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#integrations-akvorado-and-aerleon" class="md-skip">
+        <a href="#integrations-akvorado-aerleon-and-aria-operations-for-logs" class="md-skip">
           Skip to content
         </a>
       
@@ -460,6 +460,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#nsx-firewall-logs-from-aria-operations-for-logs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        NSX firewall logs from Aria Operations for Logs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#aerleon-policy-export" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -647,6 +658,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#nsx-firewall-logs-from-aria-operations-for-logs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        NSX firewall logs from Aria Operations for Logs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#aerleon-policy-export" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -674,8 +696,9 @@
 
 
 
-<h1 id="integrations-akvorado-and-aerleon">Integrations: Akvorado and Aerleon<a class="headerlink" href="#integrations-akvorado-and-aerleon" title="Permanent link">&para;</a></h1>
-<p>Two open-source projects plug into Lohkaus at its existing seams:</p>
+<h1 id="integrations-akvorado-aerleon-and-aria-operations-for-logs">Integrations: Akvorado, Aerleon and Aria Operations for Logs<a class="headerlink" href="#integrations-akvorado-aerleon-and-aria-operations-for-logs" title="Permanent link">&para;</a></h1>
+<p>Two open-source projects plug into Lohkaus at its existing seams (for VMware NSX, see
+<a href="#nsx-firewall-logs-from-aria-operations-for-logs">NSX firewall logs</a>):</p>
 <table>
 <thead>
 <tr>
@@ -782,6 +805,21 @@ graphs can be split by application and zone. In Akvorado's outlet configuration:
 <span class="w">      </span><span class="nt">transform</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">.networks[]</span>
 <span class="w">      </span><span class="c1"># headers: {X-API-Key: nfv_...}   # when reads need authentication (oidc mode)</span>
 </code></pre></div>
+<h2 id="nsx-firewall-logs-from-aria-operations-for-logs">NSX firewall logs from Aria Operations for Logs<a class="headerlink" href="#nsx-firewall-logs-from-aria-operations-for-logs" title="Permanent link">&para;</a></h2>
+<p>Raw events exported from the Aria Operations for Logs (Log Insight) API can be imported without converting them first:
+JSON Lines, one event per line with the log line in <code>text</code> and epoch milliseconds in <code>timestamp</code>, plain or gzip. An export
+is often one file per minute or second, in one folder per day.</p>
+<ul>
+<li><strong>UI:</strong> <em>Import</em>, then <strong>Choose a folder…</strong> or drop the folder. Subfolders are included, and thousands of files are sent
+  in parts of up to 1000 files or 32 MB. If it stops half way, import the same folder again: flows are stored once.</li>
+<li><strong>API:</strong> repeat the <code>file</code> field, or join the gzip files, which gives one valid gzip file:
+  <code>cat 2026-12-20/*.jsonl.gz | curl --data-binary @- "https://lohkaus.example.com/api/v1/flows/import/file?source=nsx-dfw&amp;source_kind=nsx"</code></li>
+<li><strong>On the server:</strong> <code>cat 2026-12-20/*.jsonl.gz | lohkaus import - --source nsx-dfw --kind nsx</code></li>
+</ul>
+<p>Read are the packet logs of the distributed and the gateway firewall (NSX-V 6.x, NSX-T 3.x, NSX 4.x): <code>match</code> and
+<code>reason-match</code> with <code>PASS</code> (allow) or <code>DROP</code> / <code>REJECT</code> (deny), and <code>TERM</code>. <code>rule</code> is the NSX rule id and <code>device</code> the
+<code>hostname</code> field of the event. Other lines are skipped, counted and shown with examples. Session ends (<code>TERM</code>) add nothing
+to a flow whose start is in the export, so leave them out of the export to make it smaller.</p>
 <h2 id="aerleon-policy-export">Aerleon policy export<a class="headerlink" href="#aerleon-policy-export" title="Permanent link">&para;</a></h2>
 <p>Every firewall rule export (recommendations and subnet plans) has an <code>aerleon</code> format: a zip laid out the way <code>aclgen</code>
 expects.</p>
