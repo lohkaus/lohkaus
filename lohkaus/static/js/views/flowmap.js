@@ -22,6 +22,9 @@ let drill = null; // state snapshot to return to after "Expand group"
 const SMALL_EDGE_SHARE = 0.012; // on busy maps, edges under 3% of the busiest edge are hidden until "show all"
 const MAX_EDGES_BEFORE_TRIM = 60;
 const MAX_EDGES = 80; // ...and at most this many edges are drawn
+const MAX_EDGES_ALL = 2000; // also with "show" and a flow limit: the browser stops responding with 10,000s of them
+const MAX_NODES = 500;
+const MAX_NODES_ALL = 2000;
 const BORDER_LABEL = { zone: 'zone', environment: 'environment', both: 'zone or environment' };
 /** /graph?crossing= and /crossings?type= value for the current Borders mode. */
 const crossingParam = () => (state.borders === 'zone' ? 'zone' : state.borders === 'environment' ? 'environment' : 'any');
@@ -185,7 +188,7 @@ async function load(el) {
       zone: state.zones.join(','), zone_mode: state.zonePeers ? 'either' : 'both',
       applications: state.apps.join(','), neighbors: state.neighbors,
       group_by: state.groupBy === 'none' ? '' : state.groupBy, infra: state.infra,
-      external: state.external === 'group' ? 'group' : 'each', max_edges: showsAllEdges() ? 0 : MAX_EDGES,
+      external: state.external === 'group' ? 'group' : 'each', max_edges: showsAllEdges() ? MAX_EDGES_ALL : MAX_EDGES, max_nodes: showsAllEdges() ? MAX_NODES_ALL : MAX_NODES,
     });
     if (seq !== reqSeq || !cy || !el.isConnected) return;
     graph = g || { nodes: [], edges: [] };
@@ -362,10 +365,12 @@ function updateStats(el) {
   s.classList.remove('hidden');
   const crossing = state.borders !== 'none' ? cy.edges('.x-zone, .x-env, .x-both').length : 0;
   const hidden = graph.hiddenEdges || 0;
-  setHTML(s, html`${fmtNum(n)} nodes · ${fmtNum(cy.edges().length)} edges${state.borders !== 'none' ? ` · ${fmtNum(crossing)} crossing` : ''}${hidden ? html` · <a href="#" id="show-all" title="Small edges are hidden to keep the map readable">${fmtNum(hidden)} small hidden, show</a>` : ''}${graph.infra?.hidden_servers ? html` · ${infraNote()}` : ''}`);
+  const hiddenNodes = graph.hidden_nodes || 0;
+  const all = showsAllEdges();
+  setHTML(s, html`${fmtNum(n)} nodes · ${fmtNum(cy.edges().length)} edges${state.borders !== 'none' ? ` · ${fmtNum(crossing)} crossing` : ''}${hidden ? html` · ${all ? html`<span title="Use the filters to see them">${fmtNum(hidden)} small edges hidden</span>` : html`<a href="#" id="show-all" title="Small edges are hidden to keep the map readable">${fmtNum(hidden)} small hidden, show</a>`}` : ''}${hiddenNodes ? html` · <span id="hidden-nodes" title="Nodes with the fewest flows are left out to keep the map fast. Use the filters to see them">${fmtNum(hiddenNodes)} small nodes hidden</span>` : ''}${graph.infra?.hidden_servers ? html` · ${infraNote()}` : ''}`);
   bindInfraShow(el, s);
   const sa = s.querySelector('#show-all');
-  if (sa) sa.onclick = (ev) => { ev.preventDefault(); state.showAll = true; if (graph.hidden_edges) load(el); else redraw(el, false); };
+  if (sa) sa.onclick = (ev) => { ev.preventDefault(); state.showAll = true; if (graph.hidden_edges || graph.hidden_nodes) load(el); else redraw(el, false); };
 }
 
 let lastScale = null;

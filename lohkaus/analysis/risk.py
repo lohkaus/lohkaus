@@ -21,6 +21,7 @@ findings ``[{ip, cve, cvss, severity, port, protocol, title}]`` (see ``analysis/
 from __future__ import annotations
 
 import ipaddress
+from bisect import bisect_left
 from collections import defaultdict
 from typing import Any, Iterable
 
@@ -257,6 +258,9 @@ class Reach:
         bit = {n: 1 << i for i, n in enumerate(names)}
         done: dict[str, int] = {}
         size: dict[int, int] = {}  # many subnets reach the same set
+        by_count: dict[int, int] = defaultdict(int)  # number of hosts -> the subnets that have as many
+        for n in names:
+            by_count[len(self.members[n])] |= bit[n]
         out = {}
         for name in names:
             seen, queue = bit[name], [name]
@@ -272,7 +276,7 @@ class Reach:
                         queue.append(nxt)
             done[name] = seen
             if seen not in size:
-                size[seen] = sum(len(self.members[n]) for n in names if seen & bit[n])
+                size[seen] = sum(k * (seen & subnets).bit_count() for k, subnets in by_count.items())
             out[name] = size[seen] - 1
         return out
 
@@ -300,63 +304,79 @@ def current_reach(graph: dict[str, Any]) -> Reach:
     return r
 
 
-def _cidr_contains(cidr: str | None, net: ipaddress._BaseNetwork) -> bool:
-    if not cidr or cidr == "any":
-        return cidr == "any"
-    try:
-        outer = ipaddress.ip_network(cidr, strict=False)
-    except ValueError:
-        return False
-    return net.version == outer.version and net.subnet_of(outer)
+class _Nets:
+    """Subnets by address, to find those inside a CIDR without looking at every subnet."""
+
+    def __init__(self, nets: dict[str, ipaddress._BaseNetwork]) -> None:
+        self.rows = sorted((n.version, int(n.network_address), int(n.broadcast_address), name) for name, n in nets.items())
+        self.all = [r[3] for r in self.rows]
+        self._found: dict[str | None, list[str]] = {None: [], "": [], "any": self.all}
+
+    def inside(self, cidr: str | None) -> list[str]:
+        if cidr not in self._found:
+            try:
+                o = ipaddress.ip_network(cidr, strict=False)
+            except ValueError:
+                self._found[cidr] = []
+            else:
+                first, last = int(o.network_address), int(o.broadcast_address)
+                lo, hi = bisect_left(self.rows, (o.version, first)), bisect_left(self.rows, (o.version, last + 1))
+                self._found[cidr] = [r[3] for r in self.rows[lo:hi] if r[2] <= last]
+        return self._found[cidr]
+
+
+def _rule_risky(proto: str, port: Any, end: Any) -> bool:
+    return _risky_or_any(proto, port) or (end is not None and any(
+        pp == proto and int(port) <= p <= int(end) for pp, p in RISKY_PORTS))
 
 
 def target_reach(result: dict[str, Any]) -> Reach:
     """Under a recommendation: target subnets and their allow rules (deny rules first, first match wins)."""
     r = Reach()
     subnets = result.get("subnets") or []
-    nets = {}
+    found = {}
     for s in subnets:
         for ip in s.get("endpoints") or []:
             r.add_host(str(ip), s["name"])
         try:
-            nets[s["name"]] = ipaddress.ip_network(s["cidr"], strict=False)
+            found[s["name"]] = ipaddress.ip_network(s["cidr"], strict=False)
         except (KeyError, TypeError, ValueError):
             continue
-    names = [s["name"] for s in subnets if s["name"] in nets]
-    rules = result.get("firewall_rules") or []
-    # per (src subnet, dst subnet): denied services, then allowed services
-    for a in names:
-        for b in names:
-            if a == b:
+    nets = _Nets(found)
+    # the rules of each source subnet, in their order: there can be thousands of subnets and 100,000s of rules
+    rules_from: dict[str, list[tuple]] = defaultdict(list)
+    for rule in result.get("firewall_rules") or []:
+        if "external" in (rule.get("src_subnet"), rule.get("dst_subnet")):
+            continue  # internet traffic, not lateral movement
+        to = nets.inside(rule.get("dst_cidr"))
+        svc = (str(rule.get("protocol") or "any"), rule.get("port"), rule.get("port_end"))
+        deny = rule.get("action") == "deny"
+        # after a deny of everything no rule counts; an allow rule before it (MSDTC callback) still does
+        stop = deny and (rule.get("name") == "default-deny" or svc[1] is None)
+        row = (to, svc, deny, stop, not deny and _rule_risky(*svc))
+        for a in nets.inside(rule.get("src_cidr")) if to else ():
+            rules_from[a].append(row)
+    for a, rows in rules_from.items():
+        stopped: set[str] = set()
+        denied: dict[str, set[tuple]] = defaultdict(set)
+        for to, svc, deny, stop, is_risky in rows:
+            if stop:
+                if to is nets.all:
+                    break
+                stopped.update(to)
                 continue
-            denied: list[tuple] = []
-            allowed_any = allowed_risky = False
-            for rule in rules:
-                if "external" in (rule.get("src_subnet"), rule.get("dst_subnet")):
-                    continue  # internet traffic, not lateral movement
-                if not (_cidr_contains(rule.get("src_cidr"), nets[a]) and _cidr_contains(rule.get("dst_cidr"), nets[b])):
+            for b in to:
+                if b in stopped:
                     continue
-                svc = (str(rule.get("protocol") or "any"), rule.get("port"), rule.get("port_end"))
-                if rule.get("action") == "deny":
-                    if rule.get("name") == "default-deny":
-                        break
-                    if svc[1] is None:
-                        break  # an allow rule before it (MSDTC callback) still counts
-                    denied.append(svc)
-                    continue
-                if svc in denied:
-                    continue
-                allowed_any = True
-                if _risky_or_any(svc[0], svc[1]) or (svc[2] is not None and any(
-                        pp == svc[0] and int(svc[1]) <= port <= int(svc[2]) for pp, port in RISKY_PORTS)):
-                    allowed_risky = True
-            if allowed_any:
-                r.add_edge(a, b, allowed_risky)
+                if deny:
+                    denied[b].add(svc)
+                elif not (denied and svc in denied.get(b, ())):
+                    r.add_edge(a, b, is_risky)
     return r
 
 
-def blast_radius(ip: str, graph: dict[str, Any], result: dict[str, Any] | None = None) -> dict[str, Any]:
-    cur = current_reach(graph).describe(ip)
+def blast_radius(ip: str, graph: dict[str, Any] | Reach, result: dict[str, Any] | None = None) -> dict[str, Any]:
+    cur = (graph if isinstance(graph, Reach) else current_reach(graph)).describe(ip)
     out: dict[str, Any] = {"ip": ip, "current": cur, "target": None}
     if result:
         tgt = target_reach(result).describe(ip)

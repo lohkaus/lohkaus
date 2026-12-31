@@ -20,7 +20,7 @@ from ..audit import record
 from ..auth import current_principal
 from ..models import Recommendation, SqlPort, VulnScan
 from ..services.formats import iso
-from ..services.graph import build_graph, load_endpoint_index, load_infra
+from ..services.graph import build_graph, grouped_graph, load_endpoint_index, load_infra, remember
 from .common import DB, not_found
 
 router = APIRouter(prefix="/api/v1/risk", tags=["risk"])
@@ -28,10 +28,6 @@ router = APIRouter(prefix="/api/v1/risk", tags=["risk"])
 CROSSING_FIELDS = ["score", "service", "protocol", "port", "src", "src_label", "src_application", "src_zone",
                    "src_environment", "dst", "dst_label", "dst_application", "dst_zone", "dst_environment",
                    "crossings", "dst_max_cvss"]
-
-
-def _graph(db: Session) -> dict[str, Any]:
-    return build_graph(db, level="endpoint", action="allow", include_external=True, facets=False)
 
 
 def _findings(db: Session) -> list[dict[str, Any]]:
@@ -140,7 +136,9 @@ def risky_crossings_csv(source: str | None = None, infra: Literal["", "show", "h
 @router.get("/blast-radius")
 def blast_radius(ip: str, recommendation_id: int | None = None, db: Session = DB) -> dict[str, Any]:
     """What a compromised ``ip`` could reach today and under a recommendation's target rules."""
-    graph = _graph(db)
+    index = load_endpoint_index(db)
+    reach = remember(db, index, "reach", (), lambda: core.current_reach(grouped_graph(
+        db, lambda n: (n["type"] == "external", n.get("subnet") or n["id"]), only=core.RISKY_PORTS)))
     result = None
     rec_info = None
     if recommendation_id is not None:
@@ -150,7 +148,7 @@ def blast_radius(ip: str, recommendation_id: int | None = None, db: Session = DB
         if rec.status != "completed":
             raise HTTPException(409, f"recommendation {recommendation_id} has status {rec.status}")
         result, rec_info = rec.result or {}, {"id": rec.id, "name": rec.name}
-    out = core.blast_radius(ip.strip(), graph, result)
+    out = core.blast_radius(ip.strip(), reach, result)
     if out["current"]["subnet"] is None:
         raise HTTPException(404, f"{ip} is not an internal endpoint seen in flows")
     out["recommendation"] = rec_info

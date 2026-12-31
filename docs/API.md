@@ -165,7 +165,7 @@ Graph nodes carry `labels` (endpoint: its labels; application: the labels all it
 - `POST /api/v1/mappings/apply?overwrite=false` -> `{"updated": n}`
 
 ### Graph (for visualization)
-- `GET /api/v1/graph?level=application|endpoint&action=allow|deny|all&min_flows=0&source=&include_external=true&crossing=&environment=&env_mode=either&zone=&zone_mode=either&applications=&app_mode=either&neighbors=true&group_by=&infra=&external=each&max_edges=0`
+- `GET /api/v1/graph?level=application|endpoint&action=allow|deny|all&min_flows=0&source=&include_external=true&crossing=&environment=&env_mode=either&zone=&zone_mode=either&applications=&app_mode=either&neighbors=true&group_by=&infra=&external=each&max_edges=0&max_nodes=0`
   ```json
   {
     "level": "application",
@@ -190,7 +190,7 @@ Graph nodes carry `labels` (endpoint: its labels; application: the labels all it
   - `zone=dmz,app` with `zone_mode=either|both` — same semantics.
   - `applications=web,api` with `app_mode=either|both` and `neighbors=true|false`. Default (`either`, `neighbors=true`): the selected applications plus their direct peers (flows with a selected app on either side). `neighbors=false` (or `app_mode=both`): only traffic among the selected applications.
 
-  **Large networks** `external=group` puts all external addresses into one node `external` (`collapsed: true`, `endpoint_count`, the first 200 in `ips`). `max_edges=80` returns only the 80 biggest edges and those inside a node, and `hidden_edges` = how many are left out; nodes still count all of their flows. Results with `max_edges` are kept in memory until the flows, the inventory or the settings change. The UI uses both.
+  **Large networks** `external=group` puts all external addresses into one node `external` (`collapsed: true`, `endpoint_count`, the first 200 in `ips`). `max_edges=80` returns only the 80 biggest edges and those inside a node, and `hidden_edges` = how many are left out; nodes still count all of their flows. `max_nodes=500` leaves out the smallest nodes without a returned edge above 500 nodes, and `hidden_nodes` = how many. Results with `max_edges` are kept in memory until the flows, the inventory or the settings change. The UI uses all three.
   **Infrastructure servers** `infra=hide|show` (empty, the default, = no detection; the UI sends `hide`). Infra servers are the applied [core services](#core-services) (detected or confirmed) and endpoints with server type `infra`, except those marked `core_service=none`. `hide` leaves out every flow to or from them, unless their application is named in `applications`; `show` keeps them. Both set `infra` (the role) on infra nodes (an application when at least half of its endpoints are infra) and add `"infra": {"mode": "hide", "servers": 10, "hidden_servers": 10, "hidden_flows": 884}`.
 
   **Aggregation** `group_by=zone|environment|subnet|application` (empty / `none` = off; `application` is the same as `level=application`, no group nodes). The member granularity is `level` (applications or endpoints). Members with a value for the key are collapsed into group nodes; members without a value (unmapped / external / unknown) stay individual nodes with their own edges to the groups:

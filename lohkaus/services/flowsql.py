@@ -69,6 +69,12 @@ class AddressGroups:
         key = (self.src.c[column], self.dst.c[column], Flow.action)
         return [tuple(r) for r in self.db.execute(self._join(select(*key, func.count())).where(*where).group_by(*key))]
 
+    def pairs(self, column: str, where: Sequence[Any] = ()) -> dict[tuple[int, int], int]:
+        """(source group, destination group) -> number of address pairs with flows."""
+        s, d = self.src.c[column], self.dst.c[column]
+        q = self._join(select(s.label("s"), d.label("d"))).where(*where).group_by(s, d, Flow.src_ip, Flow.dst_ip).subquery()
+        return {(a, b): n for a, b, n in self.db.execute(select(q.c.s, q.c.d, func.count()).group_by(q.c.s, q.c.d))}
+
     def addresses(self, column: str, group: int, where: Sequence[Any] = ()) -> list[str]:
         """The addresses of ``group`` that are in any flow."""
         out: set[str] = set()

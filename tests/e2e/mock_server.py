@@ -623,7 +623,7 @@ def create_app() -> FastAPI:
     @app.get(V + "/graph")
     def graph(level: str = "application", action: str = "all", min_flows: int = 0, source: str = "", include_external: bool = True,
               crossing: str = "", environment: str = "", zone: str = "", applications: str = "", neighbors: bool = True, group_by: str = "",
-              infra: str = "", external: str = "each", max_edges: int = 0):
+              infra: str = "", external: str = "each", max_edges: int = 0, max_nodes: int = 0):
         g = st.graph_v2(level, action, min_flows, source, include_external, crossing, environment, zone, applications, neighbors, group_by, infra)
         if max_edges:  # (external=group is left to the page, which can do it, too)
             edges = sorted(g["edges"], key=lambda e: -e["flows"])

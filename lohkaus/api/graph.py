@@ -38,12 +38,14 @@ def graph(
     ),
     external: Literal["each", "group"] = Query("each", description="group = all external addresses are one node"),
     max_edges: int = Query(0, ge=0, description="only the biggest edges; `hidden_edges` tells how many are left out. 0 = all"),
+    max_nodes: int = Query(0, ge=0, description="nodes with a returned edge and the biggest others up to this many; "
+                                                "`hidden_nodes` tells how many are left out. 0 = all"),
     db: Session = DB,
 ) -> dict:
     params = dict(level=level, action=action, min_flows=min_flows, source=source, include_external=include_external,
                   crossing=crossing or None, environment=environment, env_mode=env_mode, zone=zone, zone_mode=zone_mode,
                   applications=applications, app_mode=app_mode, neighbors=neighbors, group_by=group_by or None,
-                  infra=infra or None, group_external=external == "group", max_edges=max_edges)
+                  infra=infra or None, group_external=external == "group", max_edges=max_edges, max_nodes=max_nodes)
     index = load_endpoint_index(db)
 
     def calculate() -> dict:
