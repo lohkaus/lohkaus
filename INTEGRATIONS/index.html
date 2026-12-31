@@ -811,7 +811,7 @@ JSON Lines, one event per line with the log line in <code>text</code> and epoch 
 is often one file per minute or second, in one folder per day.</p>
 <ul>
 <li><strong>UI:</strong> <em>Import</em>, then <strong>Choose a folder…</strong> or drop the folder. Subfolders are included, and thousands of files are sent
-  in parts of up to 1000 files or 32 MB. If it stops half way, import the same folder again: flows are stored once.</li>
+  in parts that take some seconds each (at most 1000 files or 32 MB). If it stops half way, import the same folder again: flows are stored once.</li>
 <li><strong>API:</strong> repeat the <code>file</code> field, or join the gzip files, which gives one valid gzip file:
   <code>cat 2026-12-20/*.jsonl.gz | curl --data-binary @- "https://lohkaus.example.com/api/v1/flows/import/file?source=nsx-dfw&amp;source_kind=nsx"</code></li>
 <li><strong>On the server:</strong> <code>cat 2026-12-20/*.jsonl.gz | lohkaus import - --source nsx-dfw --kind nsx</code></li>
