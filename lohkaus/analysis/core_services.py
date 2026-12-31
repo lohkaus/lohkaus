@@ -23,8 +23,8 @@ SQL Server
 ``mssql`` owns the default ports and the static ports an admin defined (``sql_ports`` of the graph, see
 ``POST /api/v1/settings/sql-ports``). Unlike the other detected roles it holds the data of single
 applications, so it keeps per-subnet firewall rules (``broad``) and stays visible on the flow map and the Risk page
-(``hide``). MSDTC, the distributed transaction coordinator, makes the SQL server connect back to its client on the
-RPC endpoint mapper (tcp/135): see :func:`msdtc_callbacks`. The transaction itself then uses a port of the
+(``hide``). MSDTC, the distributed transaction coordinator, makes the SQL server connect to the application
+server on the RPC endpoint mapper (tcp/135): see :func:`msdtc_callbacks`. The transaction itself then uses a port of the
 destination's dynamic RPC range, which an admin can set per environment (``rpc_ranges`` of the graph): see :class:`Msdtc`.
 
 Nodes with a high fan-in on some other single service are reported as ``generic`` suggestions (role
@@ -40,6 +40,7 @@ A node's ``core_service`` attribute (from the endpoint label ``core_service``, s
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter, defaultdict
 from typing import Any, Iterable
 
@@ -47,6 +48,8 @@ NONE = "none"
 GENERIC = "shared"
 SQL_ROLE = "mssql"
 MSDTC = ("tcp", 135)
+_KERBEROS = {("tcp", 88), ("udp", 88)}
+_SQL_TYPE = re.compile(r"(ms|microsoft)?[ _-]*sql([ _-]*(server|srv|db|database|node|cluster))?s?$", re.IGNORECASE)
 RPC_RANGE = (49152, 65535)  # dynamic ports of Windows Server 2008 and later
 
 # role -> label, fan-in ports (clients connect to the service), fan-out ports (the service connects out),
@@ -95,8 +98,7 @@ ROLES: dict[str, dict[str, Any]] = {
         "label": "SQL Server",
         "in": [("tcp", 1433), ("udp", 1434)],  # default instance, SQL Server Browser
         "out": [],
-        "shared": [("tcp", 135)],  # MSDTC, in both directions
-        "shared_out": [("tcp", 135)],
+        "shared_out": [("tcp", 135)],  # MSDTC: the SQL server calls the application server
         "broad": False,
         "hide": False,
     },
@@ -143,27 +145,49 @@ def sql_services(graph: dict[str, Any]) -> set[tuple[str, int]]:
     return {*ROLES[SQL_ROLE]["in"], *(("tcp", int(p)) for p in graph.get("sql_ports") or [])}
 
 
-def msdtc_callbacks(graph: dict[str, Any]) -> set[tuple[str, str]]:
-    """(SQL server, client) node pairs with an MSDTC callback: the client uses a SQL port of the server, and the
-    server connects back to that client on tcp/135. Judged by traffic, so it needs no core service mark."""
+def sql_servers(graph: dict[str, Any]) -> set[str]:
+    """Nodes that are SQL servers: marked as ``mssql``, of a server type such as "SQL", or used by anyone on a SQL
+    port. The mark ``none`` or another role wins over the server type and the traffic."""
     sql = sql_services(graph)
-    clients: set[tuple[str, str]] = set()
+    out = set()
+    for n in graph.get("nodes", []):
+        kind = n.get("server_type") or (n.get("labels") or {}).get("type") or ""
+        if n.get("core_service") == SQL_ROLE or (not n.get("core_service") and _SQL_TYPE.match(str(kind).strip())):
+            out.add(str(n["id"]))
+    marked = {str(n["id"]) for n in graph.get("nodes", []) if n.get("core_service")}
+    for e in graph.get("edges", []):
+        actions = e.get("actions")
+        t = str(e["target"])
+        if t not in marked and str(e["source"]) != t and (not actions or "allow" in actions) \
+                and any(_svc(sv) in sql for sv in e.get("services") or []):
+            out.add(t)
+    return out
+
+
+def msdtc_callbacks(graph: dict[str, Any]) -> set[tuple[str, str]]:
+    """(SQL server, application server) node pairs with MSDTC traffic: the SQL server connects to the application
+    server on tcp/135. The application server's own SQL connection need not be in the flows: it can use a port nobody
+    defined, or not pass a firewall that logs. RPC to a domain controller is something else, and so is tcp/135 *to* a
+    SQL server."""
+    sql = sql_servers(graph)
     rpc: set[tuple[str, str]] = set()
+    dcs = {str(n["id"]) for n in graph.get("nodes", []) if n.get("core_service") == "directory"}
+    external = {str(n["id"]) for n in graph.get("nodes", []) if n.get("type") == "external"}
     for e in graph.get("edges", []):
         s, t = str(e["source"]), str(e["target"])
         actions = e.get("actions")
         if s == t or (actions and "allow" not in actions):
             continue
         keys = {_svc(sv) for sv in e.get("services") or []}
-        if keys & sql:
-            clients.add((t, s))
-        if MSDTC in keys:
+        if keys & _KERBEROS:
+            dcs.add(t)
+        if MSDTC in keys and s in sql:
             rpc.add((s, t))
-    return clients & rpc
+    return {(s, t) for s, t in rpc if t not in dcs and not external & {s, t}}
 
 
 class Msdtc:
-    """MSDTC traffic of a graph: tcp/135 and the dynamic RPC ports between SQL servers and the clients they call back.
+    """MSDTC traffic of a graph: tcp/135 and the dynamic RPC ports from SQL servers to application servers.
 
     Dynamic ports change, so firewall rules get the whole range of the destination's environment instead of the ports
     seen so far. ``rpc_ranges`` of the graph: ``[{environment (None = default), port_from, port_to}]``."""
@@ -184,8 +208,7 @@ class Msdtc:
         """(MSDTC ports to allow ``src`` -> ``dst`` as (from, to) -> connections, the other services)."""
         services = list(services)
         ports: Counter = Counter()
-        if not ((src, dst) in self.callbacks or (dst, src) in self.callbacks) or not any(map(is_msdtc, services)) \
-                or "external" in ((self.nodes.get(x) or {}).get("type") for x in (src, dst)):
+        if (src, dst) not in self.callbacks:
             return ports, services
         wanted = [(MSDTC[1], MSDTC[1]), *self.ranges(dst)]
         ports.update(dict.fromkeys(wanted, 0))

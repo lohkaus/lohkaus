@@ -105,8 +105,8 @@ def build_rules(
 
     ``flows``: [{"src_subnet", "dst_subnet", "services": [{"protocol", "port", "connections", "port_end"?}],
     "applications": ["a->b"], "external_addresses": [...]}]; ``cidrs``: subnet name -> CIDR.
-    Flows with ``callback`` (MSDTC) come before the ``deny`` entries with ``callbacks`` (one-way boundaries), and
-    after every other deny.
+    Flows with ``callback`` (``msdtc`` traffic that a one-way boundary lets through) come before the ``deny`` entries
+    with ``callbacks`` (one-way boundaries), and after every other deny.
     """
     agg: dict[tuple[str, str, str, int | None, int | None, bool], dict] = {}
     for f in flows:
@@ -118,18 +118,19 @@ def build_rules(
             port = sv.get("port")
             port = int(port) if port is not None and int(port) >= 0 else None
             key = (src, dst, proto, port, sv.get("port_end"), bool(f.get("callback")))
-            rec = agg.setdefault(key, {"connections": 0.0, "applications": set(), "external": set()})
+            rec = agg.setdefault(key, {"connections": 0.0, "applications": set(), "external": set(), "msdtc": True})
+            rec["msdtc"] = rec["msdtc"] and bool(f.get("msdtc"))  # only when all of its traffic is
             rec["connections"] += float(sv.get("connections") or 0)
             rec["applications"].update(f.get("applications") or [])
             rec["external"].update(f.get("external_addresses") or [])
 
     # (src, dst, proto) -> sorted ports; collapse contiguous runs
-    grouped: dict[tuple[str, str, str, int | None, bool], list[tuple[int | None, dict]]] = defaultdict(list)
+    grouped: dict[tuple[str, str, str, int | None, bool, bool], list[tuple[int | None, dict]]] = defaultdict(list)
     for (src, dst, proto, port, end, callback), rec in agg.items():
-        grouped[(src, dst, proto, end, callback)].append((port, rec))
+        grouped[(src, dst, proto, end, callback, rec["msdtc"])].append((port, rec))
 
     raw: list[dict] = []
-    for (src, dst, proto, end, callback), items in grouped.items():
+    for (src, dst, proto, end, callback, msdtc), items in grouped.items():
         items.sort(key=lambda x: (-1 if x[0] is None else x[0]))
         runs: list[list[tuple[int | None, dict]]] = []
         for port, rec in items:
@@ -167,6 +168,7 @@ def build_rules(
                     "applications": sorted(apps),
                     "external_addresses": sorted(ext)[:MAX_LISTED_ADDRESSES],
                     "callback": callback,
+                    "msdtc": msdtc,
                 }
             )
 
@@ -209,8 +211,8 @@ def build_rules(
         if r["action"] == "deny":
             r["name"] = "deny_" + r["name"]
             r["comment"] = r.pop("deny_comment")
-        if r.get("callback"):
-            r["comment"] = "MSDTC callback of a SQL server to its client; " + r["comment"]
+        if r.get("msdtc"):
+            r["comment"] = "MSDTC, SQL server to application server; " + r["comment"]
         if INTERNAL in (r["src_subnet"], r["dst_subnet"]):
             r["comment"] = "core service, every internal subnet; " + r["comment"]
         out = {k: r[k] for k in RULE_KEYS}

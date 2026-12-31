@@ -85,7 +85,7 @@ def _forbidden_traffic(graph: dict, index: dict[str, dict[str, Any]], policy: di
                 if not bd.blocks_pair(sep.get("labels") or {}, tep.get("labels") or {}):
                     continue
                 svcs = e.get("services") or []
-                if bd.callbacks and (s, t) in msdtc.callbacks:  # the callback of a SQL server to its client is allowed
+                if bd.callbacks and (s, t) in msdtc.callbacks:  # MSDTC, SQL server to application server, is allowed
                     hit = sum(float(sv.get("connections") or 0) for sv in msdtc.split(s, t, svcs)[1])
                 elif not bd.services or not svcs:
                     hit = float(e.get("connections") or 0)
@@ -206,8 +206,7 @@ def summarize(
     target = None
     if tgt is not None and tgt_ev is not None:
         result = _target_result(tgt, tgt_ev)
-        rules = [r for r in tgt_ev["firewall_rules"] if r.get("action") == "allow"
-                 and r.get("port") is not None and risk.risky(r.get("protocol"), r.get("port"))]
+        rules = risk.risky_rules(tgt_ev["firewall_rules"])
         target = side("target", tgt_ev, risk.target_reach(result), sum(int(r.get("connections") or 0) for r in rules),
                       len(rules), tgt_ev["warnings"])
 

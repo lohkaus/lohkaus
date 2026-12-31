@@ -1,7 +1,9 @@
-"""Core service SQL Server: default and admin-defined ports, MSDTC callbacks, per-subnet rules."""
+"""Core service SQL Server: default and admin-defined ports, MSDTC to application servers, per-subnet rules."""
 
 from __future__ import annotations
 
+from lohkaus.analysis.firewall import build_rules
+from lohkaus.analysis.risk import risky_rules
 from lohkaus.analysis import core_services as core
 from lohkaus.analysis.optimizer import recommend
 from lohkaus.analysis.plans import compare
@@ -26,17 +28,50 @@ def msdtc_graph(sql_port=1433, **extra):
             "edges": [edge("shop", "orders", sql_port, 135), edge("orders", "shop", 135), edge("orders", "portal", 135)]}
 
 
-def test_callback_needs_a_sql_client():
-    assert core.msdtc_callbacks(msdtc_graph()) == {("app:orders", "app:shop")}  # portal is no client of orders
-    assert core.msdtc_callbacks(msdtc_graph(14330)) == set()
-    assert core.msdtc_callbacks(msdtc_graph(14330, sql_ports=[14330])) == {("app:orders", "app:shop")}
+def test_msdtc_goes_from_the_sql_server_to_any_application_server():
+    both = {("app:orders", "app:shop"), ("app:orders", "app:portal")}  # portal's own SQL connection was never seen
+    assert core.msdtc_callbacks(msdtc_graph()) == both
+    assert core.msdtc_callbacks(msdtc_graph(14330)) == both  # by server type
+    g = msdtc_graph(14330)
+    g["nodes"][1]["labels"] = {}
+    assert core.msdtc_callbacks(g) == set()  # nothing tells that orders is a SQL server
+    assert core.msdtc_callbacks({**g, "sql_ports": [14330]}) == both
+    g["nodes"][1]["core_service"] = "mssql"
+    assert core.msdtc_callbacks(g) == both
+    for mark in ("none", "monitoring"):  # the mark wins over type and traffic
+        g = msdtc_graph()
+        g["nodes"][1]["core_service"] = mark
+        assert core.msdtc_callbacks(g) == set()
+    # RPC to a domain controller or an external address is not MSDTC
+    g = msdtc_graph()
+    g["nodes"][0]["core_service"] = "directory"
+    g["nodes"][2]["type"] = "external"
+    assert core.msdtc_callbacks(g) == set()
+    g = msdtc_graph()
+    g["edges"].append(edge("shop", "portal", 88))
+    assert core.msdtc_callbacks(g) == {("app:orders", "app:shop")}
+
+
+def test_sql_server_types():
+    is_sql = lambda t: bool(core.sql_servers({"nodes": [node("a", t, 0)]}))  # noqa: E731
+    assert all(map(is_sql, ("SQL", "sql", "MSSQL", "MS SQL", "SQL Server", "SQL-Servers", "Microsoft SQL Server", "SQLDB")))
+    assert not any(map(is_sql, ("WEB", "DB", "MySQL", "PostgreSQL", "NoSQL", "")))
+
+
+def test_rule_shared_with_other_rpc_traffic_is_not_called_msdtc():
+    fl = lambda src, **kw: {"src_subnet": "a", "dst_subnet": "b", "applications": [src],  # noqa: E731
+                            "services": [{"protocol": "tcp", "port": 135, "connections": 5}], **kw}
+    (rule,) = build_rules([fl("sql->web", msdtc=True), fl("web->web")], {}, default_deny=False)
+    assert rule["connections"] == 10 and not rule["comment"].startswith("MSDTC") and risky_rules([rule])
+    (rule,) = build_rules([fl("sql->web", msdtc=True)], {}, default_deny=False)
+    assert rule["comment"].startswith("MSDTC") and not risky_rules([rule])
 
 
 def _rules(res):
     return [(r["action"], r["src_subnet"], r["dst_subnet"], r["port"]) for r in res["firewall_rules"]]
 
 
-def test_one_way_policy_lets_only_the_callback_through():
+def test_one_way_policy_lets_only_msdtc_through():
     g = msdtc_graph()
     g["edges"][1] = edge("orders", "shop", 135, 443)
     res = recommend(g, [ONE_WAY], {"core_services": "off"})
@@ -45,7 +80,7 @@ def test_one_way_policy_lets_only_the_callback_through():
     back = [r for r in rules if r[1:3] == (where["orders"], where["shop"])]
     assert [(r[0], r[3]) for r in back] == [("allow", 135), ("allow", 49152), ("deny", None)]  # first match wins
     details = " ".join(v["detail"] for v in res["violations"])
-    assert "orders -> shop: 10 connections on tcp/443" in details and "orders -> portal" in details
+    assert "orders -> shop: 10 connections on tcp/443" in details and "orders -> portal" not in details
 
     # an explicit boundary on RPC still wins, in the violations and in the rule order
     rpc = {"name": "no rpc", "kind": "boundary", "params": {"src": {"type": "SQL"}, "dst": {"type": "WEB"},
@@ -99,33 +134,35 @@ def test_admin_ports_risk_and_summary(client):
     client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows})
     forbidden = lambda: client.get(f"{API}/summary").json()["requirements"][0]["current"]["forbidden_connections"]  # noqa: E731
     hidden = lambda: client.get(f"{API}/risk", params={"infra": "hide"}).json()  # noqa: E731
-    assert forbidden() == 9 and hidden()["infra"]["hidden_msdtc"] == 0
+    assert forbidden() == 0  # the SQL server is known by its type, also without a known SQL port
+    client.post(f"{API}/flows/import", json={"source": "fw", "flows": [
+        {"src_ip": "10.1.1.2", "dst_ip": "10.1.2.1", "dst_port": 135, "connections": 1},
+        {"src_ip": "10.1.2.1", "dst_ip": "10.1.1.1", "dst_port": 445, "connections": 4}]})
+    assert forbidden() == 4  # SMB is not MSDTC
+    for risk in (client.get(f"{API}/risk").json(), hidden()):  # tcp/135 to the SQL server is ordinary RPC
+        assert {(c["src"], c["dst"], c["port"]) for c in risk["crossings"]} == {("10.1.1.2", "10.1.2.1", 135), ("10.1.2.1", "10.1.1.1", 445)}
+        assert risk["msdtc_crossings"] == 2 and risk["summary"]["risky_crossings"] == 2
 
     added = client.post(url, json={"port": 14330, "description": "FINANCE"})
     assert added.status_code == 201 and client.post(url, json={"port": 14330}).status_code == 409
     roles = {r["role"]: r for r in client.get(f"{API}/core-services").json()["roles"]}
-    assert {"tcp/1433", "tcp/14330", "tcp/135"} <= set(roles["mssql"]["in"]) and roles["mssql"]["out"] == ["tcp/135"]
-    assert forbidden() == 2  # the callback to a server that is no client stays forbidden
-    risk = hidden()
-    assert risk["infra"]["hidden_msdtc"] == 1 and [c["dst"] for c in risk["crossings"]] == ["10.1.1.2"]
-    assert len(client.get(f"{API}/risk").json()["crossings"]) == 2
+    assert {"tcp/1433", "tcp/14330"} <= set(roles["mssql"]["in"]) and "tcp/135" not in roles["mssql"]["in"] and roles["mssql"]["out"] == ["tcp/135"]
 
     assert client.delete(f"{url}/{added.json()['id']}").status_code == 204
     assert client.delete(f"{url}/{added.json()['id']}").status_code == 404
-    assert forbidden() == 9
 
 
 def test_dynamic_rpc_range_of_the_destination_environment():
     g = msdtc_graph(rpc_ranges=[{"environment": None, "port_from": 50000, "port_to": 50100},
                                 {"environment": "Test", "port_from": 5000, "port_to": 5100}])
     g["nodes"][0]["environment"] = "test"
-    g["edges"] = [edge("shop", "orders", 1433, 135, 50007, 50042, 60000), edge("orders", "shop", 135, 5050)]
+    g["edges"] = [edge("shop", "orders", 1433, 135, 50007), edge("orders", "shop", 135, 5050, 5060)]
     for policies in ([], [ONE_WAY]):
         res = recommend(g, policies, {"core_services": "off", "max_hosts_per_subnet": 2})
         where = res["assignments"]
         ports = {(r["src_subnet"], r["port"], r["port_end"], r["connections"]) for r in res["firewall_rules"] if r["action"] == "allow"}
-        assert ports == {(where["shop"], 1433, None, 10), (where["shop"], 135, None, 10), (where["shop"], 50000, 50100, 20),
-                         (where["shop"], 60000, None, 10), (where["orders"], 135, None, 10), (where["orders"], 5000, 5100, 10)}
+        assert ports == {(where["shop"], 1433, None, 10), (where["shop"], 135, None, 10), (where["shop"], 50007, None, 10),
+                         (where["orders"], 135, None, 10), (where["orders"], 5000, 5100, 20)}
         assert not res["violations"]
 
 

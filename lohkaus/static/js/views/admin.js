@@ -33,7 +33,7 @@ export async function render(el) {
       <div id="sql-list">${loading()}</div>
     </div>
     <div class="card flush" style="margin-bottom:16px">
-      <div class="card-head" style="padding:12px 16px"><h2>Dynamic RPC ports</h2><span class="sub small muted">MSDTC between SQL servers and their clients uses tcp/135 and this range of the destination's environment</span>
+      <div class="card-head" style="padding:12px 16px"><h2>Dynamic RPC ports</h2><span class="sub small muted">MSDTC from a SQL server to an application server uses tcp/135 and this range of the application server's environment</span>
         <span class="spacer"></span><button class="btn primary" id="rpc-new">Set range</button></div>
       <div id="rpc-list">${loading()}</div>
     </div>

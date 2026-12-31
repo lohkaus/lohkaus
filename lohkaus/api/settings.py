@@ -84,7 +84,7 @@ def list_sql_ports(db: Session = DB) -> list[dict[str, Any]]:
     builtin = [{"id": None, "protocol": proto, "port": port, "description": text, "builtin": True, "created_by": None,
                 "created_at": None}
                for proto, port, text in (("tcp", 1433, "Default instance"), ("udp", 1434, "SQL Server Browser"),
-                                         ("tcp", 135, "MSDTC (RPC), also from the SQL server back to its client"))]
+                                         ("tcp", 135, "MSDTC (RPC), from the SQL server to the application server"))]
     return builtin + [_sql_out(p) for p in db.scalars(select(SqlPort).order_by(SqlPort.port))]
 
 
