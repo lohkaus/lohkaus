@@ -134,7 +134,7 @@ def _cmd_sample(args: argparse.Namespace) -> int:
 def _cmd_summary(args: argparse.Namespace) -> int:
     import logging
 
-    from . import db
+    from . import db, slowlog
     from .services import summary
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(message)s")
@@ -148,6 +148,7 @@ def _cmd_summary(args: argparse.Namespace) -> int:
                     f.write("1000")  # when memory runs out, stop this process and not the web server
             except OSError:
                 pass  # not Linux
+            slowlog.watch(f"summary {args.job[0]}")
             gc.disable()  # looking for garbage among millions of flows takes a quarter of the time, and the process ends soon
             return 0 if summary.run(session, *args.job) else 1
         targets = summary.list_targets(session)
@@ -157,6 +158,22 @@ def _cmd_summary(args: argparse.Namespace) -> int:
         n = summary.run_queued(session)
     print(f"{n} calculated")
     return 0
+
+
+def _cmd_compare(args: argparse.Namespace) -> int:
+    import logging
+
+    from . import db, slowlog
+    from .services import plancompare
+
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s:     %(message)s")  # to stderr
+    slowlog.watch("plan comparison")
+
+    if hasattr(os, "nice"):
+        os.nice(5)
+    gc.disable()  # as in the summary job
+    db.init_engine(args.db)
+    return plancompare.main(sys.stdin.read, sys.stdout.write)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -208,6 +225,10 @@ def build_parser() -> argparse.ArgumentParser:
     su.add_argument("--job", nargs=2, help=argparse.SUPPRESS)
     su.add_argument("--db", help="SQLAlchemy URL")
     su.set_defaults(func=_cmd_summary)
+
+    co = sub.add_parser("compare")  # started by the web server: compare a subnet plan, JSON from stdin to stdout
+    co.add_argument("--db", help="SQLAlchemy URL")
+    co.set_defaults(func=_cmd_compare)
 
     sm = sub.add_parser("sample", help="load a synthetic sample environment into the database")
     sm.add_argument("--count", type=int, default=5000, help="number of flow records to generate")

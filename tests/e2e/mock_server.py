@@ -1755,6 +1755,19 @@ def _add_region_routes(app: FastAPI, st: Store, V: str) -> None:
     def region_overview():
         return core.overview(sorted(regions, key=lambda r: r["name"]), graph())
 
+    @app.get(V + "/regions/subnets/proposals")
+    def subnet_proposals(prefix: int = 24):
+        subnets = [{"cidr": f"10.77.{i}.0/{prefix}", "endpoints": 9 - i, "applications": ["crm"], "application_count": 1,
+                    "environments": [{"environment": "prod", "endpoints": 2}], "overlaps": ["10.77.2.0/28"] if i == 2 else []}
+                   for i in range(3)]
+        return {"prefix": prefix, "prefix6": 64, "without_subnet": 27, "covered": 2, "skipped": 1, "subnets": subnets}
+
+    @app.post(V + "/regions/subnets/proposals")
+    async def accept_subnets(request: Request):
+        n = len((await request.json())["cidrs"])
+        return {"received": n, "created": n, "updated": 0, "failed": 0, "errors": [], "regions_created": [], "ranges_added": 0,
+                "servers_updated": 19, "outside_regions": 0, "outside_examples": []}
+
     @app.post(V + "/regions", status_code=201)
     async def region_create(request: Request):
         body = await request.json()

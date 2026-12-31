@@ -7,6 +7,8 @@ const LAYOUTS = [['current', 'Current'], ['recommendation', 'Recommendation'], [
 const FORMATS = [['csv', 'CSV'], ['iptables', 'iptables'], ['nftables', 'nftables'], ['paloalto', 'Palo Alto (set)'], ['fortigate', 'FortiGate'], ['cisco-asa', 'Cisco ASA'], ['aerleon', 'Aerleon policy (zip)'], ['json', 'JSON']];
 const EXT = { json: 'json', csv: 'csv', iptables: 'sh', nftables: 'nft', paloalto: 'txt', fortigate: 'txt', 'cisco-asa': 'txt', labels: 'json', aerleon: 'zip' };
 const MAX_ROWS = 300;
+const SLOW = 5; // seconds: a slower comparison is not repeated after every change
+const WAIT = 20; // seconds the server holds the request: less than the time limits of proxies
 
 let root = null;
 let currentId = null;
@@ -14,6 +16,7 @@ let state = null; // editable plan: {id, name, base_cidr, recommendation_id, sub
 let cmp = null; // latest /plans/compare result
 let dirty = false;
 let seq = 0;
+let slow = false;
 let recs = [];
 const cys = {};
 const ui = { q: '', zone: '', show: 'all', selected: new Set(), expanded: new Set(), onlyChanged: false };
@@ -42,7 +45,7 @@ export async function render(el, args, query = {}) {
   selectPlan(id);
   if (query.rec) newPlanDialog(Number(query.rec));
   window.addEventListener('beforeunload', guard);
-  return () => { destroyCys(); window.removeEventListener('beforeunload', guard); root = null; currentId = null; state = null; cmp = null; dirty = false; };
+  return () => { destroyCys(); window.removeEventListener('beforeunload', guard); root = null; currentId = null; state = null; cmp = null; dirty = false; slow = false; };
 }
 
 function guard(e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } }
@@ -238,7 +241,8 @@ function markDirty(reeval = true) {
   if (s) s.disabled = false;
   renderSubnets();
   renderEditor();
-  if (reeval) evaluateSoon();
+  if (!reeval) return;
+  if (slow) showStale(); else evaluateSoon();
 }
 
 const evaluateSoon = debounce(() => evaluate(), 300);
@@ -246,17 +250,37 @@ const evaluateSoon = debounce(() => evaluate(), 300);
 async function evaluate() {
   if (!state) return;
   const my = ++seq;
+  const box = root.querySelector('#plan-compare');
+  const started = Date.now();
   const body = { plan: { base_cidr: state.base_cidr, subnets: state.subnets, assignments: state.assignments }, recommendation_id: state.recommendation_id };
   try {
-    const res = await api.post('/plans/compare', body);
-    if (my !== seq || !root) return;
+    let res;
+    do { // with many flows the server answers "running" until the comparison is done
+      res = await api.post('/plans/compare', body, { page: true, wait: WAIT });
+      if (my !== seq || !root) return;
+      if (res.status === 'running') setHTML(box, html`<div class="card" id="plan-running">${loading(`Comparing layouts… ${fmtNum(res.seconds)} seconds so far. This can take a few minutes on a large network.`)}</div>`);
+    } while (res.status === 'running');
+    slow = Date.now() - started > SLOW * 1000;
     cmp = res;
     renderAll();
   } catch (e) {
     if (my !== seq || !root) return;
-    const box = root.querySelector('#plan-compare');
     if (box) setHTML(box, html`<div class="card"><div class="violation"><b>Can't evaluate this plan:</b> ${e.message}</div></div>`);
   }
+}
+
+/** Changes are not compared yet: with many flows only on request. */
+function showStale() {
+  const box = root && root.querySelector('#plan-compare');
+  if (!box || box.querySelector('#plan-stale')) return;
+  seq += 1; // a comparison under way is of the plan before this change
+  const note = document.createElement('div');
+  note.className = 'card';
+  note.id = 'plan-stale';
+  setHTML(note, html`<div class="toolbar" style="align-items:center"><span>The comparison doesn't include your latest changes.</span><button class="btn small primary" id="plan-recompare">Compare again</button></div>`);
+  if (box.querySelector('#plan-running')) setHTML(box, '');
+  box.prepend(note);
+  note.querySelector('#plan-recompare').onclick = () => evaluate();
 }
 
 async function save() {
@@ -389,7 +413,11 @@ function renderTopologies() {
     if (!ev) { setHTML(overlay, emptyState('No recommendation selected', 'Choose one under “Compare with”.')); setHTML(sub, ''); continue; }
     setHTML(sub, ` ${fmtPct(ev.metrics.crossing_ratio)} crossing · ${fmtNum(ev.metrics.firewall_rule_count)} rules`);
     if (!hasCytoscape()) { setHTML(overlay, emptyState('Graph library not loaded')); continue; }
-    const used = ev.subnets.filter((s) => s.endpoint_count);
+    const linked = new Set(ev.links.flatMap((l) => [l.source, l.target]));
+    let used = ev.subnets.filter((s) => s.endpoint_count);
+    if (used.length > MAX_ROWS) used = used.filter((s) => linked.has(s.name));
+    const hidden = (ev.link_count || 0) - ev.links.length;
+    if (hidden > 0) setHTML(sub, ` ${fmtPct(ev.metrics.crossing_ratio)} crossing · ${fmtNum(ev.metrics.firewall_rule_count)} rules · the ${fmtNum(ev.links.length)} biggest of ${fmtNum(ev.link_count)} paths`);
     const nodes = used.map((s) => s.kind === 'host'
       ? { id: `sn:${s.name}`, label: s.name.replace(/^host-/, ''), type: 'unmapped', zone: s.zone, environment: s.environment, subnet: s.cidr, flows: s.boundary_flows }
       : { id: `sn:${s.name}`, label: s.name, type: 'subnet', zone: s.zone, environment: s.environment, subnet: s.cidr,
@@ -455,6 +483,8 @@ function renderEditor() {
     return true;
   });
   const scroll = wrap.scrollTop;
+  // hundreds of subnets in hundreds of lists are too much for the browser: a list is filled when it is opened
+  const options = (first, own) => html`<option value="">${first}</option>${(names.length > 100 ? names.filter((sn) => sn === own) : names).map((sn) => html`<option value="${sn}" ${sn === own ? 'selected' : ''}>${sn}</option>`)}`;
   const shown = rows.slice(0, MAX_ROWS);
   setHTML(wrap, rows.length ? html`<table class="tbl" id="ed-table"><thead><tr><th class="write-only"><input type="checkbox" id="ed-all" aria-label="Select all shown"></th><th>Application / server</th><th>Zone</th><th>Env</th><th class="num">Endpoints</th><th class="num">Traffic</th><th>Current subnet</th><th>Recommended</th><th>Your plan</th></tr></thead>
     <tbody>${shown.map((n) => {
@@ -469,7 +499,7 @@ function renderEditor() {
         <td>${n.zone ? html`<span class="badge accent">${n.zone}</span>` : ''}</td><td class="small">${n.environment || ''}</td>
         <td class="num">${servers.length ? html`<a href="javascript:void 0" data-expand-link="${n.key}" title="Move single servers">${fmtNum(n.endpoint_count)} server${n.endpoint_count > 1 ? 's' : ''}</a>` : fmtNum(n.endpoint_count)}</td><td class="num">${fmtCompact(n.flows)}</td>
         <td class="nowrap">${placement(n.current)}</td><td class="nowrap">${n.recommendation ? placement(n.recommendation) : html`<span class="faint">–</span>`}</td>
-        <td><select data-assign="${n.key}" aria-label="Subnet for ${n.label}" class="${assigned ? 'assigned' : ''}"><option value="">keep current</option>${names.map((sn) => html`<option value="${sn}" ${sn === assigned ? 'selected' : ''}>${sn}</option>`)}</select>
+        <td><select data-assign="${n.key}" aria-label="Subnet for ${n.label}" class="${assigned ? 'assigned' : ''}">${options('keep current', assigned)}</select>
           ${overrides ? html` <span class="badge warn" title="${servers.filter((e) => state.assignments[e.key]).map((e) => `${e.label} → ${state.assignments[e.key]}`).join('\n')}">${overrides} server${overrides > 1 ? 's' : ''} moved separately</span>` : ''}</td></tr>`;
       if (!open) return appRow;
       const follow = `↑ with app (${assigned || 'keep current'})`;
@@ -481,13 +511,21 @@ function renderEditor() {
           <td>${e.zone && e.zone !== n.zone ? html`<span class="badge accent">${e.zone}</span>` : ''}</td><td class="small">${e.environment && e.environment !== n.environment ? e.environment : ''}</td>
           <td class="num faint">1</td><td></td>
           <td class="mono small nowrap">${e.current}</td><td class="mono small nowrap">${e.recommendation || html`<span class="faint">–</span>`}</td>
-          <td><select data-assign="${e.key}" aria-label="Subnet for server ${e.label}" class="${own ? 'assigned' : ''}"><option value="">${follow}</option>${names.map((sn) => html`<option value="${sn}" ${sn === own ? 'selected' : ''}>${sn}</option>`)}</select></td></tr>`;
+          <td><select data-assign="${e.key}" aria-label="Subnet for server ${e.label}" class="${own ? 'assigned' : ''}">${options(follow, own)}</select></td></tr>`;
       })}`;
     })}</tbody></table>${rows.length > MAX_ROWS ? html`<div class="small muted" style="padding:8px 16px">Showing ${MAX_ROWS} of ${fmtNum(rows.length)}; narrow the search to see the rest.</div>` : ''}`
     : emptyState('Nothing matches', 'Change the search or filters.'));
   wrap.scrollTop = scroll;
   root.querySelector('#ed-count').textContent = String(ui.selected.size);
-  wrap.querySelectorAll('select[data-assign]').forEach((sel) => (sel.onchange = () => { assign(sel.dataset.assign, sel.value); markDirty(); }));
+  wrap.querySelectorAll('select[data-assign]').forEach((sel) => {
+    sel.onchange = () => { assign(sel.dataset.assign, sel.value); markDirty(); };
+    if (names.length > 100) sel.onpointerdown = sel.onfocus = () => {
+      sel.onpointerdown = sel.onfocus = null;
+      const own = sel.value;
+      setHTML(sel, html`<option value="">${sel.options[0].text}</option>${names.map((n) => html`<option value="${n}">${n}</option>`)}`);
+      sel.value = own;
+    };
+  });
   wrap.querySelectorAll('input[data-sel]').forEach((cb) => (cb.onchange = () => {
     if (cb.checked) ui.selected.add(cb.dataset.sel); else ui.selected.delete(cb.dataset.sel);
     root.querySelector('#ed-count').textContent = String(ui.selected.size);

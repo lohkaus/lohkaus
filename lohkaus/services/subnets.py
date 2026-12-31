@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from itertools import groupby
 from typing import Any
@@ -18,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from ..analysis.regions import UNMAPPED, RegionMatcher
-from ..models import CidrMapping, Endpoint, Region, RegionRange
+from ..models import Application, CidrMapping, Endpoint, Region, RegionRange
 from .formats import _ParseError
 from .mapping import apply_mappings, load_matcher
 
@@ -148,6 +149,65 @@ def import_subnets(db: Session, records: Iterable[Any], overwrite: bool = False,
     return {"received": received, "created": created, "updated": updated, "failed": failed, "errors": errors,
             "regions_created": new_regions, "ranges_added": ranges_added, "servers_updated": servers,
             "outside_regions": len(outside), "outside_examples": outside[:10]}
+
+
+def _proposable(ip: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return None
+    odd = addr.is_multicast or addr.is_loopback or addr.is_link_local or addr.is_unspecified or ip == "255.255.255.255"
+    return None if odd else addr
+
+
+def propose_subnets(db: Session, prefix: int = 24, prefix6: int = 64) -> dict[str, Any]:
+    """Subnets of one size for the internal endpoints that have none. Changes nothing.
+
+    ``subnets``, most endpoints first: ``endpoints`` without a subnet in it, their ``applications`` and
+    ``environments``, and known subnets it ``overlaps``. ``covered``: endpoints that a known subnet contains, so that
+    applying the mappings is enough."""
+    known = load_matcher(db)
+    found: dict[Any, dict[str, Any]] = {}
+    total = covered = skipped = 0
+    rows = db.execute(select(Endpoint.ip, Endpoint.environment, Application.name, Application.environment)
+                      .outerjoin(Application, Application.id == Endpoint.application_id)
+                      .where(Endpoint.subnet_id.is_(None), Endpoint.external == False)).all()  # noqa: E712
+    for ip, env, app, app_env in rows:
+        total += 1
+        addr = _proposable(ip)
+        if addr is None:
+            skipped += 1
+            continue
+        if known.match(ip).subnet:
+            covered += 1
+            continue
+        net = ipaddress.ip_network((int(addr), prefix) if addr.version == 4 else (addr, prefix6), strict=False)
+        s = found.setdefault(net, {"endpoints": 0, "applications": Counter(), "environments": Counter()})
+        s["endpoints"] += 1
+        if app:
+            s["applications"][app] += 1
+        if env or app_env:
+            s["environments"][env or app_env] += 1
+    inside: dict[Any, list[str]] = defaultdict(list)
+    for cidr in db.scalars(select(CidrMapping.cidr).where(CidrMapping.is_subnet == True).distinct().order_by(CidrMapping.cidr)):  # noqa: E712
+        net = ipaddress.ip_network(cidr, strict=False)
+        size = prefix if net.version == 4 else prefix6
+        if net.prefixlen > size:  # a wider one contains the endpoints, they are ``covered``
+            inside[net.supernet(new_prefix=size)].append(cidr)
+    subnets = [{"cidr": str(net), "endpoints": s["endpoints"],
+                "applications": [a for a, _ in s["applications"].most_common(5)], "application_count": len(s["applications"]),
+                "environments": [{"environment": e, "endpoints": n} for e, n in s["environments"].most_common()],
+                "overlaps": inside.get(net, [])}
+               for net, s in sorted(found.items(), key=lambda kv: (-kv[1]["endpoints"], kv[0].version, kv[0]))]
+    return {"prefix": prefix, "prefix6": prefix6, "without_subnet": total, "covered": covered, "skipped": skipped, "subnets": subnets}
+
+
+def accept_subnets(db: Session, cidrs: Iterable[str], actor: str | None = None) -> dict[str, Any]:
+    """Add subnets and give them to the endpoints without one, also those that a known subnet covers. Does not commit."""
+    out = import_subnets(db, [{"cidr": c, "description": "Proposed from known addresses"} for c in cidrs], actor=actor)
+    ips = db.scalars(select(Endpoint.ip).where(Endpoint.subnet_id.is_(None), Endpoint.external == False)).all()  # noqa: E712
+    out["servers_updated"] += apply_mappings(db, ips=ips, subnets_only=True)
+    return out
 
 
 def _ranges(regions: Iterable[Region]) -> list[dict[str, Any]]:

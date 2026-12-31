@@ -125,8 +125,8 @@ python3 -m syslog_exporter '/var/log/firewalls/*.log' --state /var/lib/lohkaus/e
 | `LOHKAUS_SESSION_MAX_AGE` | `28800` | oidc: session lifetime in seconds |
 | `LOHKAUS_PUBLIC_URL` | request URL | External base URL; redirect URI = `<url>/auth/callback`; https makes cookies `Secure` |
 | `LOHKAUS_READ_ONLY` | `0` | `1` = read-only server (public demo): every request that would change data gets 403 and the UI treats every visitor as a viewer |
-| `LOHKAUS_SUMMARY_AUTO` | `1` | The management summary is calculated in the background, in its own process, when imports have finished and the data has changed enough, or when the requirements or the planned target change. `0` = only when an admin presses Recalculate (or `lohkaus summary` runs, e.g. from cron) |
-| `LOHKAUS_SUMMARY_MIN_CHANGE` | `5` | Percent of flows or endpoints that must be new or gone before the summary is calculated again by itself |
+| `LOHKAUS_SUMMARY_AUTO` | `0` | The management summary is calculated in the background, in its own process, when an admin presses Recalculate (or `lohkaus summary` runs, e.g. from cron). `1` = also by itself, when imports have finished and the data has changed enough, or when the requirements or the planned target change |
+| `LOHKAUS_SUMMARY_MIN_CHANGE` | `5` | Percent of flows or endpoints that must be new or gone before the summary is calculated again by itself (with `LOHKAUS_SUMMARY_AUTO=1`) |
 | `LOHKAUS_EGRESS_ENABLED` | `1` | Set to `0` to hide the Internet egress view and its `/api/v1/egress` API |
 | `LOHKAUS_EXPOSURE_FETCH` | `0` | Set to `1` to let the Internet exposure view fetch Shodan InternetDB and DNSDumpster data itself (sends your public addresses / domain to those services) |
 | `LOHKAUS_DNSDUMPSTER_API_KEY` | empty | DNSDumpster API key for the fetch; `LOHKAUS_INTERNETDB_URL` / `LOHKAUS_DNSDUMPSTER_URL` override the service URLs |
@@ -256,7 +256,7 @@ python3 -m syslog_exporter ... --source fw-dc1 --api-key nfv_...      # sent as 
 
 ## Docker
 
-Released images are published to `ghcr.io/lohkaus/lohkaus` (tags `latest`, `0.9`, `0.9.31`, for linux/amd64 and linux/arm64). Each [GitHub release](https://github.com/lohkaus/lohkaus/releases) ships a `docker-compose.yml` pinned to its image, the Swarm stack and the syslog exporter `.pyz`. To publish a release, push a `vX.Y.Z` tag (see `.github/workflows/release.yml`).
+Released images are published to `ghcr.io/lohkaus/lohkaus` (tags `latest`, `0.9`, `0.9.32`, for linux/amd64 and linux/arm64). Each [GitHub release](https://github.com/lohkaus/lohkaus/releases) ships a `docker-compose.yml` pinned to its image, the Swarm stack and the syslog exporter `.pyz`. To publish a release, push a `vX.Y.Z` tag (see `.github/workflows/release.yml`).
 
 The image includes the SQLite, PostgreSQL and SQL Server (ODBC Driver 18) drivers, both AI providers and OIDC support. Every `LOHKAUS_*`, `ANTHROPIC_*` and `OPENAI_*` setting can also be read from a file by setting `<NAME>_FILE`, for example from Docker secrets: `LOHKAUS_DATABASE_URL_FILE=/run/secrets/lohkaus_db_url`. The file wins over a plain `<NAME>` value (the image itself sets `LOHKAUS_DATABASE_URL` to SQLite in `/data`), and a file that cannot be read stops startup instead of falling back to SQLite.
 
@@ -282,7 +282,7 @@ SQL Server needs about 2 GB of RAM. To run only the app on SQLite instead, use `
 printf '%s' 'mssql+pyodbc://lohkaus:PASSWORD@sql01.example.com:1433/lohkaus?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes' \
   | docker secret create lohkaus_db_url -
 openssl rand -hex 32 | docker secret create lohkaus_session_secret -
-LOHKAUS_IMAGE=ghcr.io/lohkaus/lohkaus:0.9.31 docker stack deploy -c deploy/swarm/stack.yml lohkaus
+LOHKAUS_IMAGE=ghcr.io/lohkaus/lohkaus:0.9.32 docker stack deploy -c deploy/swarm/stack.yml lohkaus
 ```
 
 The database must already exist. The SQL login needs `db_ddladmin`, because tables are created and upgraded on startup, plus `db_datareader` and `db_datawriter`. Sessions and OIDC login state live in signed cookies, so any replica can serve any request. Put a TLS-terminating proxy in front and set `LOHKAUS_PUBLIC_URL` when you use OIDC.

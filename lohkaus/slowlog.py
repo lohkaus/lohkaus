@@ -30,6 +30,19 @@ def busy_threads() -> list[str]:
     return out
 
 
+def watch(what: str) -> None:
+    """The same for a calculation in a process of its own: until it ends, a thread logs where it is."""
+    start = time.monotonic()
+
+    def report() -> None:
+        while True:
+            time.sleep(REPEAT)
+            log.warning("%s has been running for %.0f s. Working on: %s", what, time.monotonic() - start,
+                        "; ".join(busy_threads()) or "waiting (no Lohkaus code running)")
+
+    threading.Thread(target=report, name="slowlog", daemon=True).start()
+
+
 class SlowRequestMiddleware:
     def __init__(self, app: ASGIApp):
         self.app = app

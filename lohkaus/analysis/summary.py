@@ -23,6 +23,7 @@ from . import risk
 from .core_services import Msdtc
 from .optimizer import EXTERNAL_ZONE
 from .plans import (
+    Facts,
     Layout,
     _net,
     _policy_problem,
@@ -154,9 +155,10 @@ def summarize(
         tgt = recommendation_layout(index, recommendation)
 
     all_prob = _policy_problem(policies)
-    cur_ev = evaluate(graph, index, cur, all_prob, light=True)
+    facts = Facts(graph)
+    cur_ev = evaluate(graph, index, cur, all_prob, light=True, facts=facts)
     del cur_ev["firewall_rules"]  # not used, and gigabytes on a large network
-    tgt_ev = evaluate(graph, index, tgt, all_prob, light=True) if tgt else None
+    tgt_ev = evaluate(graph, index, tgt, all_prob, light=True, facts=facts) if tgt else None
     if tgt and tgt_ev:
         def moved(ip: str) -> bool:  # re-addressed = different network, as in plans.compare
             a, b = _net(tgt.cidrs.get(tgt.subnet_of[ip])), _net(cur.cidrs.get(cur.subnet_of[ip]))

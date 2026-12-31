@@ -39,10 +39,10 @@ Each flow is stored once, per `(src_ip, dst_ip, protocol, dst_port, action)`, wh
 
 ### Management summary
 The UI front page ("Summary"): how well today's production network and a planned target meet the segmentation requirements (`analysis/summary.py`, `api/summary.py`).
-The server calculates the summary in the background, in a separate process, and stores it. No request calculates it. It is calculated again by itself when
+The server calculates the summary in the background, in a separate process, and stores it. No request calculates it. It is calculated when an admin asks for it. With `LOHKAUS_SUMMARY_AUTO=1` it is also calculated again by itself when
 no flow import has arrived for 2 minutes (or, with imports all the time, at most once an hour) and at least `LOHKAUS_SUMMARY_MIN_CHANGE` percent of the flows, endpoints or mapped endpoints
 are new or gone, a new ruleset analysis, vulnerability scan or exposure import exists, or the requirements, applications' zones / environments, CIDR mappings, SQL Server or RPC ports or the target changed.
-Only the default target is kept up to date; other targets are calculated when somebody opens them. `LOHKAUS_SUMMARY_AUTO=0` turns all of this off.
+Only the default target is kept up to date; other targets are calculated when somebody opens them.
 - `POST /api/v1/summary/recalculate?target=&target_id=` (admin) -> 202 and the `job` below: calculates it now. Poll `GET /api/v1/summary`. `lohkaus summary [--all]` does the same from the command line.
 - `GET /api/v1/summary?target=auto|plan|recommendation|none&target_id=` -> `{endpoints, current, target, requirements, changes, notes, disabled_requirements, target_info, targets, hygiene, job}`.
   `job`: `{status: none|queued|running|ok|failed, calculated_at, started_at, seconds, error, flows (now), flows_calculated (at the last calculation)}`. Before the first calculation `current` and `target` are null.
@@ -350,7 +350,7 @@ Endpoints:
 - `POST /api/v1/plans` `{"name", "seed": "current" | "recommendation" | "empty", "recommendation_id", "base_cidr"?}` -> 201 plan. `current` lists today's subnets and assigns nothing; `recommendation` copies the recommendation's subnets / CIDRs and assigns every application to its proposed subnet (per endpoint for applications the optimizer split); `subnets` / `assignments` in the body override the seed.
 - `GET /api/v1/plans/{id}`, `PUT /api/v1/plans/{id}` (any subset of the plan fields), `DELETE /api/v1/plans/{id}` (admin)
 - `GET /api/v1/plans/{id}/compare[?recommendation_id=]` (defaults to the plan's `recommendation_id`)
-- `POST /api/v1/plans/compare` `{"plan": {...plan fields}, "recommendation_id"}` - same result for an unsaved plan (live preview; viewer role, not audited)
+- `POST /api/v1/plans/compare[?page=true][&wait=20]` `{"plan": {...plan fields}, "recommendation_id"}` - same result for an unsaved plan (live preview; viewer role, not audited). `page=true` = what the UI shows: the 300 biggest `links` of each layout (`link_count` = all) and no `firewall_rules`. With 200,000 flows or more, comparisons run one at a time in a process of their own; with `wait`, a request that takes longer than that many seconds gets 202 `{"status": "running", "seconds"}`, and the same request again gets the result
 - `GET /api/v1/plans/{id}/firewall-rules?format=json|csv|iptables|nftables|paloalto|fortigate|cisco-asa|labels|aerleon[&aerleon_targets=]` - allow rules the plan needs (deny_flow traffic gets none) + default deny
 
 Compare result:
@@ -378,6 +378,8 @@ Region fields: `{"id", "name", "kind": "on-prem" | "private-cloud" | "public-clo
 - `GET /api/v1/regions/overview` -> `{"regions": [{"name", "kind", "provider", "location", "endpoints", "external_endpoints", "applications", "subnets", "flows_within", "flows_out", "flows_in", "ranges": [{"cidr", "description", "endpoints"}]}], "unmapped": {...same counters, "top_subnets", "networks": [{"cidr", "endpoints"}], "servers": [{"ip", "label", "application", "environment", "subnet", "network"}]} | null, "matrix": [{"source", "target", "flows", "edges", "services"}], "subnets": [{"cidr", "region", "mapped", "environment", "description", "server_environments": [{"environment", "endpoints"}], "endpoints"}], "spanning_subnets": [{"subnet", "regions": [{"region", "endpoints"}]}], "spanning_applications": [{"application", "regions"}], "summary": {"regions", "endpoints", "unmapped_endpoints", "flows", "cross_region_flows"}, "warnings"}` (allowed flows, endpoint level). Counts every server in the inventory, also without flows; only bare addresses seen solely in traffic that was not allowed (no name, type, environment, zone or tags, e.g. targets of a blocked scan) are left out. The migration planner uses the same servers. `unmapped.servers` lists the servers outside every range (by address, at most 10000) and `unmapped.networks` the /24 (IPv6: /64) networks they are in, most servers first.
 
 #### Subnet import
+- `GET /api/v1/regions/subnets/proposals?prefix=24` -> subnets of that size (IPv6: /64) for the internal endpoints without a current subnet: `{"prefix", "prefix6", "without_subnet", "covered", "skipped", "subnets": [{"cidr", "endpoints", "applications", "application_count", "environments": [{"environment", "endpoints"}], "overlaps": ["10.0.0.0/26"]}]}`. `covered` = endpoints that a known subnet contains (applying the mappings is enough), `skipped` = multicast, link-local and similar addresses, `overlaps` = known smaller subnets inside. Nothing is saved.
+- `POST /api/v1/regions/subnets/proposals` `{"cidrs": [...]}` (admin): saves the chosen ones as CIDR mappings with `is_subnet` and gives every endpoint without a subnet its subnet. Same result as the import below. UI: "Regions → Propose subnets".
 - `POST /api/v1/regions/subnets/import[?format=csv|json|ndjson][&overwrite=true]` (admin; multipart `file` or raw body): subnets with their environment and region. UI: "Regions → Import subnets".
 
   ```csv
