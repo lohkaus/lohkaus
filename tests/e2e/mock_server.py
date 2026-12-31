@@ -1921,4 +1921,14 @@ def _add_summary_routes(app: FastAPI, st: Store, V: str) -> None:
         out.update(disabled_requirements=sum(1 for p in st.policies if not p.get("enabled", True)), target_info=chosen,
                    targets=targets, hygiene={"inventory": {"endpoints": out["endpoints"], "unmapped": 0, "mapped_ratio": 1.0},
                                              "risk": None, "exposure": None, "egress": None, "rules": None})
+        # a calculation is answered once as running, then as done
+        busy = getattr(st, "summary_busy", False)
+        st.summary_busy = False
+        out["job"] = {"status": "running" if busy else "ok", "calculated_at": "2026-01-01T10:00:00Z", "started_at": "2026-01-01T09:59:00Z",
+                      "seconds": 1.0, "error": None, "flows": out["endpoints"] + 7, "flows_calculated": out["endpoints"]}
         return out
+
+    @app.post(V + "/summary/recalculate", status_code=202)
+    def recalculate(target: str = "auto", target_id: int | None = None):
+        st.summary_busy = True
+        return {"status": "queued"}

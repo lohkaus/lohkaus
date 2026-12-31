@@ -254,23 +254,23 @@ def test_summary_requirements_today_vs_target():
     assert all(r["target"] is None for r in only_today["requirements"])
 
 
-def test_summary_api(client, session):
+def test_summary_api(client, session, fresh_summary):
     load_sample(session, count=1500, seed=5)
-    s = client.get("/api/v1/summary").json()
+    s = fresh_summary()
     assert s["current"]["requirements_total"] >= 1 and s["target"] is None and s["target_info"] is None
     assert s["hygiene"]["inventory"]["endpoints"] > 0
     rec = client.post("/api/v1/recommendations", json={"name": "r", "use_ai": False}).json()
-    s = client.get("/api/v1/summary").json()
+    s = fresh_summary()
     assert s["target_info"]["type"] == "recommendation" and s["target"]["requirements_total"] == s["current"]["requirements_total"]
     p = client.post("/api/v1/plans", json={"name": "p", "seed": "recommendation", "recommendation_id": rec["id"]}).json()
-    s = client.get("/api/v1/summary").json()
+    s = fresh_summary()
     assert s["target_info"] == {**s["target_info"], "type": "plan", "id": p["id"]}
-    assert client.get("/api/v1/summary", params={"target": "none"}).json()["target"] is None
+    assert fresh_summary(target="none")["target"] is None
     assert client.get("/api/v1/summary", params={"target": "plan", "target_id": 999}).status_code == 404
     assert client.get("/api/v1/summary", params={"target": "plan"}).status_code == 422
 
 
-def test_dedicated_zone_mark_reaches_recommendation_plan_and_summary(client, session):
+def test_dedicated_zone_mark_reaches_recommendation_plan_and_summary(client, session, fresh_summary):
     from lohkaus.models import Application
     from lohkaus.sample import load_sample
 
@@ -284,7 +284,7 @@ def test_dedicated_zone_mark_reaches_recommendation_plan_and_summary(client, ses
     session.commit()
 
     def summary_row():
-        return next((r for r in client.get("/api/v1/summary").json()["requirements"] if r["kind"] == "dedicated_zone"), None)
+        return next((r for r in fresh_summary()["requirements"] if r["kind"] == "dedicated_zone"), None)
 
     before = client.post("/api/v1/recommendations", json={"name": "before", "use_ai": False}).json()
     assert summary_row() is None

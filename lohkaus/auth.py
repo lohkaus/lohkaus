@@ -92,6 +92,8 @@ def required_role(method: str, path: str) -> str:
         return "admin"
     if method in SAFE_METHODS:
         return "viewer"
+    if path == "/api/v1/summary/recalculate":
+        return "admin"  # takes a CPU core for minutes on a large network
     if path.startswith("/api/v1/egress/ranges"):
         return "admin"  # the organisation's own address space decides what counts as egress
     if path.startswith("/api/v1/regions"):

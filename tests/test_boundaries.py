@@ -141,7 +141,7 @@ def test_server_type_access_is_one_way():
     assert any("does not cover shop" in n for n in recommend(g, pol)["notes"])
 
 
-def test_server_type_access_api_and_summary(client):
+def test_server_type_access_api_and_summary(client, fresh_summary):
     post = lambda params: client.post(f"{API}/policies", json={"name": "web to sql", "kind": "server_type_access",  # noqa: E731
                                                                "params": params})
     for bad in ({}, {"from": ["WEB"]}, {"from": ["WEB"], "to": []}, {"from": ["WEB"], "to": ["SQL", "WEB"]}):
@@ -153,7 +153,7 @@ def test_server_type_access_api_and_summary(client):
         client.post(f"{API}/mappings", json={"cidr": cidr, "server_type": stype, "is_subnet": True})
     flows = [{"src_ip": "10.1.1.1", "dst_ip": "10.1.2.1", "dst_port": 1433}]
     client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows})
-    req = lambda: client.get(f"{API}/summary").json()["requirements"][0]  # noqa: E731
+    req = lambda: fresh_summary()["requirements"][0]  # noqa: E731
     assert req()["kind_label"] == "Server type access" and req()["current"]["met"] is True
     flows = [{"src_ip": "10.1.2.1", "dst_ip": "10.1.1.1", "dst_port": 443}]
     client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows})

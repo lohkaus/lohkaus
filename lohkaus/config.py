@@ -67,6 +67,12 @@ class Settings:
     # treats every visitor as a viewer.
     read_only: bool = field(default_factory=lambda: os.environ.get("LOHKAUS_READ_ONLY", "0") == "1")
 
+    # The management summary is calculated in the background when the data has changed enough. "0" = only when an
+    # admin asks for it.
+    summary_auto: bool = field(default_factory=lambda: os.environ.get("LOHKAUS_SUMMARY_AUTO", "1") != "0")
+    # Percent of flows or endpoints that must be new (or gone) before it is calculated again by itself.
+    summary_min_change: float = field(default_factory=lambda: _float_env("LOHKAUS_SUMMARY_MIN_CHANGE", 5.0))
+
     # Internet exposure view: let the server fetch Shodan InternetDB / DNSDumpster data itself. Off by
     # default because it sends our public addresses and domains to those services.
     exposure_fetch: bool = field(default_factory=lambda: os.environ.get("LOHKAUS_EXPOSURE_FETCH", "0") == "1")

@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import Application, Endpoint, Flow, RpcRange, SqlPort
@@ -44,6 +44,7 @@ def build_graph(
     facets: bool = True,
     include_idle: bool = False,
     infra: str | None = None,
+    detection: bool = False,
 ) -> dict:
     """Build the flow graph.
 
@@ -57,6 +58,8 @@ def build_graph(
     ``infra``: ``hide`` drops the traffic of infrastructure servers (:func:`load_infra`) unless their application is
     selected in ``applications``, ``show`` keeps it; both flag infra nodes (``infra`` = role) and add ``infra`` to
     the result. None skips the detection.
+    ``detection`` (endpoint level, no filters) builds the graph for ``core_services.detect``: all nodes, but only the
+    services the detection looks at. The database leaves out the rest, which is most of the flows.
     """
     infra = infra or None
     if infra is not None and infra not in INFRA_MODES:
@@ -102,9 +105,7 @@ def build_graph(
             return f"app:{ep['app']}"
         return f"ip:{ip}"
 
-    def is_external(ip: str) -> bool:
-        ep = endpoints.get(ip)
-        return bool(ep and ep["external"] and not ep["app"])
+    external_ips = {ip for ip, ep in endpoints.items() if ep["external"] and not ep["app"]}
 
     # --- flows -> edges -------------------------------------------------------------
     stmt = select(Flow.src_ip, Flow.dst_ip, Flow.protocol, Flow.dst_port, Flow.action)
@@ -112,12 +113,18 @@ def build_graph(
         stmt = stmt.where(Flow.action == action)
     if source:
         stmt = stmt.where(seen_by(source))
+    sql_ports = sorted(db.scalars(select(SqlPort.port)))
+    flow_ips: set[str] = set()
+    if detection:
+        flow_ips = _internal_flow_ips(db, stmt, bool(external_ips))
+        stmt = _detection_flows(stmt, sql_ports)
 
     facet_acc = FacetCounter() if facets else None
     empty: dict[str, Any] = {}
+    keys = {ip: node_key(ip) for ip in endpoints}
     edges: dict[tuple[str, str], dict[str, Any]] = {}
     for src_ip, dst_ip, proto, port, act in db.execute(stmt):
-        if not include_external and (is_external(src_ip) or is_external(dst_ip)):
+        if not include_external and (src_ip in external_ips or dst_ip in external_ips):
             continue
         se, de = endpoints.get(src_ip, empty), endpoints.get(dst_ip, empty)
         if facet_acc is not None:
@@ -129,7 +136,7 @@ def build_graph(
             if src_ip in hidden_ips or dst_ip in hidden_ips:
                 infra_flows += 1
                 continue
-        s, t = node_key(src_ip), node_key(dst_ip)
+        s, t = keys.get(src_ip) or node_key(src_ip), keys.get(dst_ip) or node_key(dst_ip)
         e = edges.get((s, t))
         if e is None:
             e = edges[(s, t)] = {"flows": 0, "actions": set(),
@@ -184,10 +191,11 @@ def build_graph(
         elif e["flows"] < min_flows:
             continue
         services = [{"protocol": p, "port": port, "flows": c}
-                    for (p, port), c in sorted(e["services"].items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1]))]
+                    for (p, port), c in (sorted(e["services"].items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1]))
+                                         if len(e["services"]) > 1 else e["services"].items())]
         sn, tn = ensure_node(s), ensure_node(t)
         edge = {
-            "id": f"{s}->{t}", "source": s, "target": t, "flows": e["flows"], "actions": sorted(e["actions"]), "services": services[:MAX_SERVICES],
+            "id": f"{s}->{t}", "source": s, "target": t, "flows": e["flows"], "actions": sorted(e["actions"]), "services": services if detection else services[:MAX_SERVICES],
             **border_flags(sn.get("zone"), tn.get("zone"), sn.get("environment"), tn.get("environment")),
         }
         if s == t:  # intra-node traffic never crosses a border
@@ -198,19 +206,22 @@ def build_graph(
 
     out = finalize_graph(level, nodes, member_edges, min_flows=min_flows,
                          group_by=group_by if group_by in GROUP_KINDS else None)
+    if detection:
+        for ip in flow_ips:
+            ensure_node(f"ip:{ip}")
+        out["nodes"] = sorted(nodes.values(), key=lambda n: (n["type"], n["id"]))
     if include_idle:
         present = {n["id"] for n in out["nodes"]}
         in_flows = set(db.scalars(select(Flow.src_ip).union(select(Flow.dst_ip))))
         idle = [ensure_node(f"ip:{ip}") for ip, ep in endpoints.items()
                 if f"ip:{ip}" not in present and _known_server(ep, ip in in_flows)
-                and (include_external or not is_external(ip))]
+                and (include_external or ip not in external_ips)]
         out["nodes"] = sorted(out["nodes"] + idle, key=lambda n: (n["type"], n["id"]))
     out["group_by"] = group_by
     out["filters"] = flt.describe()
     if infra:
         out["infra"] = {"mode": infra, "servers": len(infra_seen), "hidden_servers": len(infra_seen & hidden_ips),
                         "hidden_flows": infra_flows}
-    sql_ports = sorted(db.scalars(select(SqlPort.port)))
     if sql_ports:
         out["sql_ports"] = sql_ports  # for the core service detection
     rpc = [{"environment": r.environment or None, "port_from": r.port_from, "port_to": r.port_to}
@@ -466,8 +477,29 @@ def load_endpoint_index(db: Session) -> tuple[dict[str, dict[str, Any]], dict[st
 
 def load_infra(db: Session, endpoints: dict[str, dict[str, Any]]) -> dict[str, str]:
     """ip -> role of the infrastructure servers; same detection as Inventory -> Core services."""
-    graph = build_graph(db, level="endpoint", action="allow", include_external=False, facets=False)
+    graph = build_graph(db, level="endpoint", action="allow", include_external=False, facets=False, detection=True)
     return core_services.infra_ips(endpoints, graph)
+
+
+def _internal_flow_ips(db: Session, flows: Select, has_external: bool) -> set[str]:
+    """Addresses in ``flows`` whose both ends are internal."""
+    if has_external:
+        ext = select(Endpoint.ip).where(Endpoint.external == True, Endpoint.application_id.is_(None))  # noqa: E712
+        flows = flows.where(Flow.src_ip.not_in(ext), Flow.dst_ip.not_in(ext))
+    return {ip for col in (Flow.src_ip, Flow.dst_ip) for ip in db.scalars(flows.with_only_columns(col).distinct())}
+
+
+def _detection_flows(flows: Select, sql_ports: list[int]) -> Select:
+    """The ``flows`` that matter for the core service detection: known services, and services with several clients."""
+    service = (Flow.dst_ip, Flow.protocol, Flow.dst_port)
+    popular = (flows.with_only_columns(*service).group_by(*service)
+               .having(func.count() >= core_services.GENERIC_MIN_CLIENTS).subquery())
+    ports: dict[str, list[int]] = defaultdict(list)
+    for proto, port in core_services.known_services(sql_ports):
+        ports[proto].append(port)
+    known = [and_(Flow.protocol == proto, Flow.dst_port.in_(p)) for proto, p in ports.items()]
+    return flows.outerjoin(popular, and_(*(c == popular.c[c.key] for c in service))).where(
+        or_(popular.c.dst_ip.is_not(None), *known))
 
 
 def _known_server(ep: dict[str, Any], in_flows: bool) -> bool:
