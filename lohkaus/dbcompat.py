@@ -2,17 +2,19 @@
 
 * SQL Server caps one statement at 2100 bound parameters, so IN-lists are chunked
   (:func:`chunks`, :data:`MAX_IN_PARAMS`).
-* T-SQL has no row-value IN (``(a, b) IN ((?, ?), ...)``): :func:`pair_in` falls back to
-  ``(a = ? AND b = ?) OR ...`` there.
+* T-SQL has no row-value IN (``(a, b) IN ((?, ?), ...)``) and plans long IN-lists slowly: :func:`row_in` sends the
+  rows as JSON there.
 * T-SQL has no ``IS 0`` / ``IS 1``: compare booleans with ``==`` (``col == True``), not ``.is_(True)``.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator, Sequence
 from typing import Any, TypeVar
 
-from sqlalchemy import and_, or_, tuple_
+from sqlalchemy import UnicodeText, bindparam, text, tuple_
+from sqlalchemy.dialects import mssql
 from sqlalchemy.orm import Session
 
 T = TypeVar("T")
@@ -35,8 +37,22 @@ def dialect_name(db: Session) -> str:
         return ""
 
 
-def pair_in(col_a: Any, col_b: Any, pairs: Sequence[tuple[Any, Any]], dialect: str) -> Any:
-    """``(col_a, col_b) IN pairs`` that also works on SQL Server."""
+def row_in(cols: Sequence[Any], rows: Sequence[tuple[Any, ...]], dialect: str) -> Any:
+    """``(col, ...) IN rows``. SQL Server gets the rows as one JSON parameter (OPENJSON, SQL Server 2016+): a long list
+    of parameters takes it 0.1 s and more to plan, every time."""
     if dialect == "mssql":
-        return or_(*[and_(col_a == a, col_b == b) for a, b in pairs])
-    return tuple_(col_a, col_b).in_(list(pairs))
+        columns = [getattr(c, "expression", c) for c in cols]
+        shape = ", ".join(f"k{i} {c.type.compile(mssql.dialect())} '$[{i}]'" for i, c in enumerate(columns))
+        same = " AND ".join(f"k.k{i} = {c.table.name}.{c.name}" for i, c in enumerate(columns))
+        return text(f"EXISTS (SELECT 1 FROM OPENJSON(:row_keys) WITH ({shape}) AS k WHERE {same})").bindparams(
+            bindparam("row_keys", json.dumps([list(r) for r in rows]), type_=UnicodeText(), unique=True))
+    if len(cols) == 1:
+        return cols[0].in_([r[0] for r in rows])
+    return tuple_(*cols).in_(list(rows))
+
+
+def row_chunks(rows: Sequence[T], dialect: str, size: int = 400) -> Iterator[Sequence[T]]:
+    """Parts of ``rows`` for :func:`row_in`: ``size`` rows, or many on SQL Server."""
+    size = 20_000 if dialect == "mssql" else size
+    for i in range(0, len(rows), size):
+        yield rows[i : i + size]

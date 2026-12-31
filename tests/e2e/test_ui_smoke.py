@@ -138,7 +138,7 @@ def test_import(page, tmp_path):
 def test_import_folder_of_nsx_logs(page, tmp_path):
     day = tmp_path / "aria-export" / "2026-12-20"
     day.mkdir(parents=True)
-    for i in range(1001):  # one more than fits in a request
+    for i in range(1001):  # sent as 20, 80, 320, 581
         (day / f"{i:06}.jsonl.gz").write_bytes(b"x")
     (day / "notes.log").write_text("not a flow file")
     goto(page, "import")
@@ -149,8 +149,8 @@ def test_import_folder_of_nsx_logs(page, tmp_path):
     page.click("#imp-btn")
     page.wait_for_selector("#imp-result .tile")
     text = page.inner_text("#imp-result")
-    assert "10,010 log lines from 1,001 files" in text and "sent in 2 parts" in text
-    assert "2 lines are not NSX" in text and "not a <firewall> line" in text
+    assert "10,010 log lines from 1,001 files" in text and "sent in 4 parts" in text
+    assert "4 lines are not NSX" in text and "not a <firewall> line" in text
     no_errors(page)
 
 

@@ -182,10 +182,15 @@ export async function render(el) {
     let done = 0;
     let r = null;
     try {
-      for (const part of uploads(todo)) {
+      let limit = FIRST_UPLOAD;
+      while (done < todo.length) {
+        const part = nextUpload(todo, done, limit);
         if (todo.length > 1) setHTML(res, loading(`Importing… ${fmtNum(done)} of ${fmtNum(todo.length)} files done`));
+        const started = performance.now();
         r = addResult(r, await api.upload('/flows/import/file', part, query));
         done += part.length;
+        const rate = part.length / ((performance.now() - started) / 1000);
+        limit = Math.round(Math.max(1, Math.min(UPLOAD_FILES, limit * 4, rate * UPLOAD_SECONDS)));
       }
       showResult(res, r);
       invalidate('sources', 'apps');
@@ -306,17 +311,18 @@ async function entryFiles(entry) {
 
 const UPLOAD_FILES = 1000;
 const UPLOAD_BYTES = 32 * 1024 * 1024;
+const FIRST_UPLOAD = 20;   // files
+const UPLOAD_SECONDS = 8;  // aim: progress moves often, without a request per file
 const typeOf = (f) => (f.name.match(FLOW_FILE) || [])[1];
-/** Split the files into requests of a reasonable size, each with one type of file. */
-function* uploads(list) {
-  let part = [];
-  let size = 0;
-  for (const f of list) {
-    if (part.length && (part.length >= UPLOAD_FILES || size + f.size > UPLOAD_BYTES || typeOf(f) !== typeOf(part[0]))) { yield part; part = []; size = 0; }
-    part.push(f);
-    size += f.size;
+/** Files for the next request, from `start`: at most `limit`, 32 MB, and of one type. */
+function nextUpload(list, start, limit) {
+  let size = list[start].size;
+  let end = start + 1;
+  while (end < list.length && end - start < limit && size + list[end].size <= UPLOAD_BYTES && typeOf(list[end]) === typeOf(list[start])) {
+    size += list[end].size;
+    end += 1;
   }
-  yield part;
+  return list.slice(start, end);
 }
 
 /** Sum of the results of several requests. */
