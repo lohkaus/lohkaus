@@ -1648,7 +1648,13 @@
 </ul>
 <h3 id="management-summary">Management summary<a class="headerlink" href="#management-summary" title="Permanent link">&para;</a></h3>
 <p>The UI front page ("Summary"): how well today's production network and a planned target meet the segmentation requirements (<code>analysis/summary.py</code>, <code>api/summary.py</code>).
-- <code>GET /api/v1/summary?target=auto|plan|recommendation|none&amp;target_id=</code> -&gt; <code>{endpoints, current, target, requirements, changes, notes, disabled_requirements, target_info, targets, hygiene}</code>.
+The server calculates the summary in the background, in a separate process, and stores it. No request calculates it. It is calculated again by itself when
+no flow import has arrived for 2 minutes (or, with imports all the time, at most once an hour) and at least <code>LOHKAUS_SUMMARY_MIN_CHANGE</code> percent of the flows, endpoints or mapped endpoints
+are new or gone, a new ruleset analysis, vulnerability scan or exposure import exists, or the requirements, applications' zones / environments, CIDR mappings, SQL Server or RPC ports or the target changed.
+Only the default target is kept up to date; other targets are calculated when somebody opens them. <code>LOHKAUS_SUMMARY_AUTO=0</code> turns all of this off.
+- <code>POST /api/v1/summary/recalculate?target=&amp;target_id=</code> (admin) -&gt; 202 and the <code>job</code> below: calculates it now. Poll <code>GET /api/v1/summary</code>. <code>lohkaus summary [--all]</code> does the same from the command line.
+- <code>GET /api/v1/summary?target=auto|plan|recommendation|none&amp;target_id=</code> -&gt; <code>{endpoints, current, target, requirements, changes, notes, disabled_requirements, target_info, targets, hygiene, job}</code>.
+  <code>job</code>: <code>{status: none|queued|running|ok|failed, calculated_at, started_at, seconds, error, flows (now), flows_calculated (at the last calculation)}</code>. Before the first calculation <code>current</code> and <code>target</code> are null.
   <code>target=auto</code> (default) picks the most recently saved re-subnet plan, else the approved (or newest) completed recommendation; <code>plan</code> / <code>recommendation</code> need <code>target_id</code> (404 when it doesn't exist); <code>none</code> evaluates today only. <code>targets</code> lists every plan and completed recommendation that can be picked.
   <code>requirements</code>: one row per enabled segmentation policy, each checked on its own on the endpoint-level graph of allowed flows: <code>{name, kind, kind_label, description, current: {met, findings, details, forbidden_flows}, target: {met, findings, details, blocked_flows} | null, change: fixed|broken|still_open|kept|null}</code>. Subnet findings are the plan evaluator's violations (mixed zones / environments, apps apart or together, isolated apps, <a href="#applications">dedicated zones</a>, subnet size, both sides of a boundary in one subnet). Today, observed allowed traffic that a <code>deny_flow</code> policy or a deny-first boundary forbids is a finding too; in the target that traffic is denied by the generated rules (<code>blocked_flows</code>).
   <code>current</code> / <code>target</code>: <code>{requirements_total, requirements_met, score (met / total), status: good|warning|bad|unknown, findings, warnings, security: {total_flows, crossing_flows, crossing_ratio, subnets, firewall_rules, risky_paths, mean_reach: {direct_hosts, lateral_hosts}, endpoints_moved}}</code>. Today's risky numbers are observed flows on risky ports crossing a border (as <code>/risk</code>); the target's are its allow rules on risky ports. <code>mean_reach</code> is the mean blast radius (see <code>/risk/blast-radius</code>).
@@ -2384,6 +2390,12 @@ list<span class="w"> </span>services<span class="w"> </span>&gt;<span class="w">
 </tr>
 <tr>
 <td><code>POST /api/v1/recommendations/{id}/approve</code></td>
+<td>-</td>
+<td>-</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/summary/recalculate</code></td>
 <td>-</td>
 <td>-</td>
 <td>yes</td>
