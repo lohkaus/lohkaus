@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from ..services.graph import build_graph, crossing_summary
+from ..services.graph import build_graph, crossing_summary, load_endpoint_index, remember
 from .common import DB
 
 router = APIRouter(prefix="/api/v1", tags=["graph"])
@@ -36,14 +36,21 @@ def graph(
     infra: Literal["", "show", "hide"] = Query(
         "", description="hide = leave out infrastructure servers, show = keep and flag them, empty = no detection"
     ),
+    external: Literal["each", "group"] = Query("each", description="group = all external addresses are one node"),
+    max_edges: int = Query(0, ge=0, description="only the biggest edges; `hidden_edges` tells how many are left out. 0 = all"),
     db: Session = DB,
 ) -> dict:
-    try:
-        return build_graph(db, level=level, action=action, min_flows=min_flows, source=source,
-                           include_external=include_external, crossing=crossing or None,
-                           environment=environment, env_mode=env_mode, zone=zone, zone_mode=zone_mode,
-                           applications=applications, app_mode=app_mode, neighbors=neighbors,
-                           group_by=group_by or None, infra=infra or None)
+    params = dict(level=level, action=action, min_flows=min_flows, source=source, include_external=include_external,
+                  crossing=crossing or None, environment=environment, env_mode=env_mode, zone=zone, zone_mode=zone_mode,
+                  applications=applications, app_mode=app_mode, neighbors=neighbors, group_by=group_by or None,
+                  infra=infra or None, group_external=external == "group", max_edges=max_edges)
+    index = load_endpoint_index(db)
+
+    def calculate() -> dict:
+        return build_graph(db, **params, index=index)
+
+    try:  # all edges can be hundreds of MB: only what the map shows is kept
+        return remember(db, index, "graph", tuple(params.values()), calculate) if max_edges else calculate()
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

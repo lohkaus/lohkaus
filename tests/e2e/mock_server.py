@@ -623,8 +623,12 @@ def create_app() -> FastAPI:
     @app.get(V + "/graph")
     def graph(level: str = "application", action: str = "all", min_flows: int = 0, source: str = "", include_external: bool = True,
               crossing: str = "", environment: str = "", zone: str = "", applications: str = "", neighbors: bool = True, group_by: str = "",
-              infra: str = ""):
-        return st.graph_v2(level, action, min_flows, source, include_external, crossing, environment, zone, applications, neighbors, group_by, infra)
+              infra: str = "", external: str = "each", max_edges: int = 0):
+        g = st.graph_v2(level, action, min_flows, source, include_external, crossing, environment, zone, applications, neighbors, group_by, infra)
+        if max_edges:  # (external=group is left to the page, which can do it, too)
+            edges = sorted(g["edges"], key=lambda e: -e["flows"])
+            g.update(edges=edges[:max_edges], hidden_edges=max(0, len(edges) - max_edges))
+        return g
 
     @app.get(V + "/crossings")
     def crossings(type: str = "any", action: str = "allow", source: str = ""):

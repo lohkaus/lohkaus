@@ -9,17 +9,19 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import heapq
 import threading
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
-from sqlalchemy import Select, and_, func, literal, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import Application, Endpoint, Flow, FlowSource, ImportBatch, RpcRange, SqlPort
 from ..dbcompat import dialect_name, row_chunks, row_in
 from .flows import seen_by
+from .flowsql import AddressGroups, flow_only_ips
 from ..analysis import core_services, labels as label_model
 
 LEVELS = ("application", "endpoint")
@@ -53,6 +55,8 @@ def build_graph(
     services: set[tuple[str, int]] | None = None,
     hosts: Iterable[str] = (),
     index: tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]] | None = None,
+    group_external: bool = False,
+    max_edges: int = 0,
 ) -> dict:
     """Build the flow graph.
 
@@ -66,6 +70,8 @@ def build_graph(
     ``infra``: ``hide`` drops the traffic of infrastructure servers (:func:`load_infra`) unless their application is
     selected in ``applications``, ``show`` keeps it; both flag infra nodes (``infra`` = role) and add ``infra`` to
     the result. None skips the detection.
+    ``group_external`` puts all external addresses into one node ``external``. ``max_edges`` keeps only the biggest edges
+    (and those inside a node); ``hidden_edges`` of the result says how many are left out. Nodes count all of their flows.
     The database does the work that would otherwise read every flow. These need the endpoint level and one ``action``:
     ``detection`` builds the graph for ``core_services.detect`` with these thresholds (internal traffic, no filters): all
     nodes, but only the flows of possible core services. ``services`` keeps only flows on these (protocol, port), plus
@@ -127,7 +133,9 @@ def build_graph(
     extra_ips: set[str] = set()
     more: dict[tuple[str, str], int] = {}
     rows: Iterable[Any] | None = None
-    single = level == "endpoint" and action != "all"  # one row is one service of one edge
+    all_services = bool(detection) or services is not None
+    # each row is one service of one edge; else the database adds the flows up
+    single = all_services or (level == "endpoint" and action != "all" and not group_external and not max_edges)
     if detection:
         extra_ips = _internal_flow_ips(db, stmt, bool(external_ips))
         rows = _detection_flows(db, stmt, sql_ports, detection, len(extra_ips))
@@ -136,46 +144,91 @@ def build_graph(
         stmt = stmt.where(_on_services(services))
     elif single:
         stmt, more = _first_services(db, stmt)
-    all_services = bool(detection) or services is not None
     shared: dict[tuple[str, int], dict[str, Any]] = {}  # the same services on many edges: one object each
 
     facet_acc = FacetCounter() if facets else None
     empty: dict[str, Any] = {}
     keys = {ip: node_key(ip) for ip in endpoints}
     edges: dict[tuple[str, str], dict[str, Any]] = {}
-    for src_ip, dst_ip, proto, port, act in db.execute(stmt) if rows is None else rows:
-        if not include_external and (src_ip in external_ips or dst_ip in external_ips):
-            continue
-        se, de = endpoints.get(src_ip, empty), endpoints.get(dst_ip, empty)
-        n = 1 + more.pop((src_ip, dst_ip), 0) if more else 1
+
+    def count(se: dict[str, Any], de: dict[str, Any], infra_ips: list[str], n: int) -> bool:
+        """Count ``n`` flows between two endpoints; whether they are on the map."""
+        nonlocal infra_flows
         if facet_acc is not None:
             facet_acc.add(se, de, n)
         if flt.active and not flt.matches(se, de):
+            return False
+        infra_seen.update(infra_ips)
+        if any(ip in hidden_ips for ip in infra_ips):
+            infra_flows += n
+            return False
+        return True
+
+    for src_ip, dst_ip, proto, port, act in () if not single else db.execute(stmt) if rows is None else rows:
+        if not include_external and (src_ip in external_ips or dst_ip in external_ips):
             continue
-        if infra_roles:
-            infra_seen.update(ip for ip in (src_ip, dst_ip) if ip in infra_roles)
-            if src_ip in hidden_ips or dst_ip in hidden_ips:
-                infra_flows += n
-                continue
-        if single:
-            sv = shared.get((proto, port))
-            if sv is None:
-                sv = shared[(proto, port)] = {"protocol": proto, "port": port, "flows": 1}
-            e = edges.get((src_ip, dst_ip))
-            if e is None:
-                edges[(src_ip, dst_ip)] = {"flows": n, "actions": (act,), "services": [sv]}
-            else:
-                e["flows"] += n
-                e["services"].append(sv)
+        n = 1 + more.pop((src_ip, dst_ip), 0) if more else 1
+        if not count(endpoints.get(src_ip, empty), endpoints.get(dst_ip, empty),
+                     [ip for ip in (src_ip, dst_ip) if ip in infra_roles] if infra_roles else [], n):
             continue
-        s, t = keys.get(src_ip) or node_key(src_ip), keys.get(dst_ip) or node_key(dst_ip)
-        e = edges.get((s, t))
+        sv = shared.get((proto, port))
+        if sv is None:
+            sv = shared[(proto, port)] = {"protocol": proto, "port": port, "flows": 1}
+        e = edges.get((src_ip, dst_ip))
         if e is None:
-            e = edges[(s, t)] = {"flows": 0, "actions": set(),
-                                 "services": Counter()}
-        e["flows"] += 1
-        e["actions"].add(act)
-        e["services"][(proto, port)] += 1
+            edges[(src_ip, dst_ip)] = {"flows": n, "actions": {act}, "services": [sv]}
+        else:
+            e["flows"] += n
+            e["actions"].add(act)
+            e["services"].append(sv)
+
+    # Not ``single``: addresses that the filters, the facets and the map treat the same are one group (``cls``)
+    node_ids: dict[str, int] = {}
+    outside: list[str] = []  # the addresses behind the node ``external``
+    groups = None
+    if not single:
+        classes: dict[tuple, int] = {}
+        members: list[tuple[str, dict[str, Any], list[str]]] = []  # cls -> node, any of its endpoints, infra address
+        table = []
+        for ip in [*endpoints, *flow_only_ips(db)]:
+            external = ip in external_ips
+            if external and not include_external:
+                continue
+            ep = endpoints.get(ip, empty)
+            node = EXTERNAL_NODE if external and group_external else keys.get(ip) or node_key(ip)
+            role_ip = [ip] if ip in infra_roles else []
+            key = (node, ep.get("environment"), ep.get("zone"), ep.get("app"), *role_ip)
+            cls = classes.setdefault(key, len(classes))
+            if cls == len(members):
+                members.append((node, ep, role_ip))
+            table.append((ip, cls, node_ids.setdefault(node, len(node_ids)), int(ip in hidden_ips), *flt.hits(ep)))
+        groups = AddressGroups(db, ["cls", "node", "hidden", *flt.HITS], table)
+        flow_where = [c for c in (Flow.action == action if action != "all" else None, seen_by(source) if source else None) if c is not None]
+        shown = [*flow_where, groups.src.c.hidden == 0, groups.dst.c.hidden == 0, *flt.conditions(groups.src.c, groups.dst.c)]
+        for a, b, act, n in groups.sums("cls", flow_where):
+            (s, se, si), (d, de, di) = members[a], members[b]
+            if not count(se, de, [*si, *di], n):
+                continue
+            e = edges.get((s, d))
+            if e is None:
+                e = edges[(s, d)] = {"flows": 0, "actions": set(), "services": []}
+            e["flows"] += n
+            e["actions"].add(act)
+            if EXTERNAL_NODE in (s, d):  # external addresses can have a zone, too
+                flags = border_flags(se.get("zone"), de.get("zone"), se.get("environment"), de.get("environment"))
+                e["flags"] = {k: v or e.get("flags", flags)[k] for k, v in flags.items()}
+        if any(EXTERNAL_NODE in pair for pair in edges):
+            outside = groups.addresses("node", node_ids[EXTERNAL_NODE], shown)
+            if len(outside) == 1:  # shown as itself
+                keys[outside[0]] = own = f"ip:{outside[0]}"
+                node_ids[own] = node_ids[EXTERNAL_NODE]
+                edges = {(own if s == EXTERNAL_NODE else s, own if d == EXTERNAL_NODE else d): e for (s, d), e in edges.items()}
+
+    def add_services(wanted: list[dict[str, Any]], every: bool) -> None:
+        ids = {(node_ids[e["source"]], node_ids[e["target"]]): e for e in wanted}
+        for pair, found in groups.top_services("node", MAX_SERVICES, shown, None if every else ids).items():
+            if pair in ids:
+                ids[pair]["services"] = [{"protocol": p, "port": port, "flows": n} for p, port, n in found]
 
     # --- nodes ----------------------------------------------------------------------
     nodes: dict[str, dict[str, Any]] = {}
@@ -184,7 +237,11 @@ def build_graph(
         node = nodes.get(key)
         if node is not None:
             return node
-        if key.startswith("app:"):
+        if key == EXTERNAL_NODE:
+            node = {"id": key, "label": f"external ({len(outside)})", "type": "external", "application": None, "zone": None,
+                    "environment": None, "server_type": None, "subnet": None, "endpoint_count": len(outside), "ip": None,
+                    "flows": 0, "ips": outside[:MAX_MEMBERS], "ips_truncated": len(outside) > MAX_MEMBERS, "collapsed": True}
+        elif key.startswith("app:"):
             name = key[4:]
             members = sorted(app_members.get(name, []))
             subnet = app_subnets[name].most_common(1)[0][0] if app_subnets.get(name) else None
@@ -216,6 +273,18 @@ def build_graph(
         nodes[key] = node
         return node
 
+    grouped = group_by if group_by in GROUP_KINDS else None
+    all_edges, node_flows, hidden_edges = len(edges), Counter(), 0
+    if max_edges and not grouped and not crossing:  # most edges can go before any work is done on them
+        kept = {pair: e for pair, e in edges.items() if e["flows"] >= max(min_flows, 1)}
+        for (s, d), e in kept.items():
+            for key in {s, d}:
+                node_flows[key] += e["flows"]
+        edges = {pair: e for pair, e in kept.items() if pair[0] == pair[1]}
+        biggest = heapq.nsmallest(max_edges, (p for p in kept if p[0] != p[1]), key=lambda p: (-kept[p]["flows"], f"{p[0]}->{p[1]}"))
+        hidden_edges = len(kept) - len(edges) - len(biggest)
+        edges.update((p, kept[p]) for p in biggest)
+
     member_edges = []
     while edges:  # taken apart while the graph grows: both hold every edge
         (s, t), e = edges.popitem()
@@ -225,17 +294,13 @@ def build_graph(
             pass  # threshold applies to the aggregated group edges
         elif e["flows"] < min_flows:
             continue
-        if single:
-            edge_services = e["services"]
-            if len(edge_services) > 1:
-                edge_services.sort(key=lambda sv: (sv["protocol"], sv["port"]))
-        else:
-            edge_services = [{"protocol": p, "port": port, "flows": c}
-                             for (p, port), c in sorted(e["services"].items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1]))]
+        edge_services = e["services"]
+        if len(edge_services) > 1:
+            edge_services.sort(key=lambda sv: (sv["protocol"], sv["port"]))
         sn, tn = ensure_node(s), ensure_node(t)
         edge = {
             "id": f"{s}->{t}", "source": s, "target": t, "flows": e["flows"], "actions": sorted(e["actions"]), "services": edge_services if all_services or len(edge_services) <= MAX_SERVICES else edge_services[:MAX_SERVICES],
-            **border_flags(sn.get("zone"), tn.get("zone"), sn.get("environment"), tn.get("environment")),
+            **(e.get("flags") or border_flags(sn.get("zone"), tn.get("zone"), sn.get("environment"), tn.get("environment"))),
         }
         if s == t:  # intra-node traffic never crosses a border
             edge["crosses_zone"] = edge["crosses_environment"] = edge["border_unknown"] = False
@@ -243,8 +308,19 @@ def build_graph(
             continue
         member_edges.append(edge)
 
-    out = finalize_graph(level, nodes, member_edges, min_flows=min_flows,
-                         group_by=group_by if group_by in GROUP_KINDS else None)
+    if groups is not None and grouped:  # groups add up the services of their members
+        add_services(member_edges, True)
+    out = finalize_graph(level, nodes, member_edges, min_flows=min_flows, group_by=grouped)
+    if max_edges:
+        out["hidden_edges"] = hidden_edges + _keep_biggest(out, max_edges)
+    if node_flows:
+        for key, n in node_flows.items():
+            ensure_node(key)["flows"] = n
+        out["nodes"] = sorted(nodes.values(), key=lambda n: (n["type"], n["id"]))
+    if groups is not None:
+        if not grouped and out["edges"]:
+            add_services(out["edges"], 2 * len(out["edges"]) > all_edges)
+        groups.drop()
     if extra_ips:
         for ip in extra_ips:
             ensure_node(f"ip:{ip}")
@@ -275,6 +351,7 @@ def build_graph(
 # --------------------------------------------------------------------------- filters / grouping
 # Pure helpers (no DB access): also used by the mock API in tests/e2e/mock_server.py.
 
+EXTERNAL_NODE = "external"  # all external addresses in one node
 GROUP_KINDS = ("zone", "environment", "subnet")
 GROUP_BY = GROUP_KINDS + ("application",)
 MODES = ("either", "both")
@@ -333,6 +410,19 @@ class FlowFilter:
             return False
         return True
 
+    # The same in SQL, on a table with ``hits`` of each address
+    HITS = ("in_env", "in_zone", "in_app")
+
+    def hits(self, ep: dict[str, Any]) -> tuple[int, int, int]:
+        return int(ep.get("environment") in self._env), int(ep.get("zone") in self._zone), int(ep.get("app") in self._apps)
+
+    def conditions(self, src: Any, dst: Any) -> list[Any]:
+        out = []
+        for name, values, both in zip(self.HITS, (self._env, self._zone, self._apps), (self.env_both, self.zone_both, self.app_both)):
+            if values:
+                out.append((and_ if both else or_)(src[name] == 1, dst[name] == 1))
+        return out
+
     def describe(self) -> dict[str, Any]:
         return {"environment": self.environments, "env_mode": self.env_mode, "zone": self.zones,
                 "zone_mode": self.zone_mode, "applications": self.applications, "app_mode": self.app_mode,
@@ -390,6 +480,19 @@ def finalize_graph(level: str, nodes: dict[str, dict[str, Any]], edges: list[dic
         "nodes": sorted((n for k, n in nodes.items() if k in used), key=lambda n: (n["type"], n["id"])),
         "edges": out_edges,
     }
+
+
+def _keep_biggest(graph: dict[str, Any], limit: int) -> int:
+    """Keep the ``limit`` biggest edges (they are sorted) and the edges inside a node; returns how many are gone."""
+    kept, n = [], 0
+    for e in graph["edges"]:
+        inside = e["source"] == e["target"]
+        if inside or n < limit:
+            kept.append(e)
+            n += not inside
+    hidden = len(graph["edges"]) - len(kept)
+    graph["edges"] = kept
+    return hidden
 
 
 def _single(values: set[Any]) -> Any:
@@ -514,28 +617,39 @@ def load_endpoint_index(db: Session) -> tuple[dict[str, dict[str, Any]], dict[st
     return endpoints, {a["name"]: a for a in apps.values()}
 
 
-_detected: dict[tuple, list[dict[str, Any]]] = {}  # the last results, newest last
-_detecting = threading.Lock()
+_remembered: dict[tuple, Any] = {}  # the last results, newest last
+_locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
+
+
+def remember(db: Session, index: tuple[dict, dict], name: str, params: tuple, calculate: Callable[[], Any]) -> Any:
+    """The result of ``calculate``, kept until the flows, the inventory or the settings change. Do not change it.
+
+    Pages that ask for the same thing at the same time wait for one calculation."""
+    flows = (*db.execute(select(func.count(), func.max(Flow.id))).one(), db.scalar(select(func.max(ImportBatch.id))))
+    seen = db.scalar(select(func.count()).select_from(FlowSource))
+    settings = [sorted(tuple(r) for r in db.execute(select(*cols))) for cols in
+                ((SqlPort.port,), (RpcRange.environment, RpcRange.port_from, RpcRange.port_to))]
+    data = hashlib.sha256(repr((settings, *(sorted(part.items()) for part in index))).encode()).hexdigest()
+    key = (name, params, str(db.get_bind().url), flows, seen, data)
+    with _locks[name]:
+        if key not in _remembered:
+            _remembered[key] = calculate()
+            while len(_remembered) > 16:
+                _remembered.pop(next(iter(_remembered)), None)
+        return _remembered[key]
 
 
 def detect_core_services(db: Session, endpoints: dict[str, dict[str, Any]], limits: core_services.Thresholds | None = None,
                          source: str | None = None) -> list[dict[str, Any]]:
-    """``core_services.detect`` on the internal endpoints. Core services, Risk, the flow map and the crossings all need
-    it, and it counts the clients of every flow, so results are kept until the flows or the inventory change."""
+    """``core_services.detect`` on the internal endpoints, for Core services, Risk, the flow map and the crossings."""
     limits = limits or core_services.Thresholds()
-    flows = (*db.execute(select(func.count(), func.max(Flow.id))).one(), db.scalar(select(func.max(ImportBatch.id))))
-    seen = db.scalar(select(func.count()).select_from(FlowSource)) if source else None
-    key = (str(db.get_bind().url), flows, source, seen, limits, tuple(sorted(db.scalars(select(SqlPort.port)))),
-           hashlib.sha256(repr(sorted(endpoints.items())).encode()).hexdigest())
-    with _detecting:  # pages that need the same result wait for one calculation
-        found = _detected.get(key)
-        if found is None:
-            graph = build_graph(db, level="endpoint", action="allow", source=source, include_external=False, facets=False,
-                                detection=limits, index=(endpoints, {}))
-            found = _detected[key] = core_services.detect(graph, limits)
-            while len(_detected) > 8:
-                del _detected[next(iter(_detected))]
-    return copy.deepcopy(found)
+
+    def calculate() -> list[dict[str, Any]]:
+        graph = build_graph(db, level="endpoint", action="allow", source=source, include_external=False, facets=False,
+                            detection=limits, index=(endpoints, {}))
+        return core_services.detect(graph, limits)
+
+    return copy.deepcopy(remember(db, (endpoints, {}), "core services", (limits, source), calculate))
 
 
 def load_infra(db: Session, endpoints: dict[str, dict[str, Any]]) -> dict[str, str]:
@@ -688,7 +802,7 @@ def crossing_summary(
 
     Computed per flow on the endpoints' *effective* zone / environment. ``infra="hide"`` leaves out the
     traffic of infrastructure servers (also from the totals). Without ``details`` (only the number of flows, no
-    services and applications) the database adds up the flows of each pair of addresses.
+    services and applications) it is faster.
     """
     if type not in CROSSING_TYPES:
         raise ValueError(f"type must be one of {CROSSING_TYPES}")
@@ -699,23 +813,28 @@ def crossing_summary(
     endpoints, _ = load_endpoint_index(db)
     hidden_ips = load_infra(db, endpoints) if infra == "hide" else {}
     kinds = ("zone", "environment") if type == "any" else (type,)
-    pair = (Flow.src_ip, Flow.dst_ip)
-    stmt = (select(*pair, Flow.protocol, Flow.dst_port, literal(1)) if details
-            else select(*pair, literal(""), literal(0), func.count()).group_by(*pair))
-    if action != "all":
-        stmt = stmt.where(Flow.action == action)
-    if source:
-        stmt = stmt.where(seen_by(source))
+    ids = {k: {None: 0} for k in kinds}  # value -> number; 0 = unknown
+    classes: dict[tuple, int] = {}  # addresses with the same zone, environment and name count as one
+    members: list[tuple[dict[str, Any], str]] = []
+    table = []
+    for ip in [*endpoints, *flow_only_ips(db)]:
+        if ip in hidden_ips:
+            continue
+        ep = endpoints.get(ip, {})
+        name = (ep.get("app") or ep.get("hostname") or ip) if details else ""
+        cls = classes.setdefault((*(ep.get(k) or None for k in kinds), name), len(classes))
+        if cls == len(members):
+            members.append((ep, name))
+        table.append((ip, cls, *(ids[k].setdefault(ep.get(k) or None, len(ids[k])) for k in kinds)))
+    groups = AddressGroups(db, ["cls", *kinds], table)
+    where = [c for c in (Flow.action == action if action != "all" else None, seen_by(source) if source else None) if c is not None]
     rows: dict[tuple[str, str, str], dict[str, Any]] = {}
     total = 0
     crossing_flows = {k: 0 for k in kinds}
     unknown = {k: 0 for k in kinds}
-    empty: dict[str, Any] = {}
-    for src_ip, dst_ip, proto, port, n in db.execute(stmt):
-        if src_ip in hidden_ips or dst_ip in hidden_ips:
-            continue
+    for s, d, _action, n in groups.sums("cls", where):
+        (se, sa), (de, da) = members[s], members[d]
         total += n
-        se, de = endpoints.get(src_ip, empty), endpoints.get(dst_ip, empty)
         for kind in kinds:
             a, b = se.get(kind), de.get(kind)
             if not a or not b:
@@ -726,22 +845,23 @@ def crossing_summary(
             crossing_flows[kind] += n
             r = rows.get((kind, a, b))
             if r is None:
-                r = rows[(kind, a, b)] = {"kind": kind, "src": a, "dst": b, "flows": 0, "services": Counter(), "applications": Counter()}
+                r = rows[(kind, a, b)] = {"kind": kind, "src": a, "dst": b, "flows": 0, "services": [], "applications": Counter()}
             r["flows"] += n
-            if not details:
-                continue
-            r["services"][(proto, port)] += 1
-            sa = se.get("app") or (se.get("hostname") or src_ip)
-            da = de.get("app") or (de.get("hostname") or dst_ip)
-            r["applications"][f"{sa}->{da}"] += 1
+            r["applications"][f"{sa}->{da}"] += n
+    if details:
+        for kind in kinds:
+            names = {i: name for name, i in ids[kind].items()}
+            src, dst = groups.src.c[kind], groups.dst.c[kind]
+            for (s, d), services in groups.top_services(kind, 5, [*where, src != 0, dst != 0, src != dst]).items():
+                rows[(kind, names[s], names[d])]["services"] = services
+    groups.drop()
     out = []
     for r in sorted(rows.values(), key=lambda x: (-x["flows"], x["kind"], x["src"], x["dst"]))[:limit]:
-        services = sorted(r["services"].items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1]))[:5]
         apps = sorted(r["applications"].items(), key=lambda kv: (-kv[1], kv[0]))[:5]
         out.append({
             "kind": r["kind"], "src": r["src"], "dst": r["dst"],
             "flows": r["flows"], 
-            "services": [{"protocol": p, "port": port, "flows": c} for (p, port), c in services],
+            "services": [{"protocol": p, "port": port, "flows": c} for p, port, c in r["services"]],
             "applications": [a for a, _ in apps],
             "application_pairs": len(r["applications"]),
         })
