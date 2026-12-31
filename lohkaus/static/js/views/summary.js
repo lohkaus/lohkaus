@@ -1,11 +1,12 @@
-// Management summary (front page): how well today's production network and the planned target (a re-subnet plan or
-// a recommendation) meet the segmentation requirements, their security posture side by side, and production hygiene
+// Management summary (front page): how well today's network and the planned target (a re-subnet plan or
+// a recommendation) meet the segmentation requirements, their security posture side by side, and hygiene
 // numbers from the other views. The server calculates it in the background; this page shows the last result and polls
 // while a calculation runs. API: GET /api/v1/summary, POST /api/v1/summary/recalculate (see services/summary.py).
 import { api, hasRole, session } from '../api.js';
 import { html, raw, setHTML, fmtNum, fmtPct, fmtDate, loading, emptyState, toastError } from '../util.js';
 
 const STORE = 'lohkaus.summary.target';
+const ENV = 'lohkaus.summary.environment'; // auto = production
 const STATUS = {
   good: ['good', '✓', 'Meets all requirements'],
   warning: ['warn', '!', 'Partly meets requirements'],
@@ -20,8 +21,9 @@ let latest = 0; // the newest request; older answers are dropped
 export async function render(el, _args, query) {
   root = el;
   setHTML(el, html`
-    <div class="page-head"><h1>Security summary</h1><span class="sub">Production today vs the planned target, against your segmentation requirements</span>
+    <div class="page-head"><h1>Security summary</h1>
       <span class="spacer"></span>
+      <label class="field inline" for="sm-env">Environment <select id="sm-env" aria-label="Environment"><option>Loading…</option></select></label>
       <label class="field inline" for="sm-target">Planned target <select id="sm-target" aria-label="Planned target"><option>Loading…</option></select></label>
       <button class="btn" type="button" id="sm-recalc" hidden title="Calculate the summary again from the current data, in the background">↻ Recalculate</button>
       <button class="btn" type="button" id="sm-print" title="Print or save as PDF">⎙ Print</button></div>
@@ -31,6 +33,10 @@ export async function render(el, _args, query) {
   el.querySelector('#sm-target').onchange = (e) => {
     localStorage.setItem(STORE, e.target.value);
     load(e.target.value);
+  };
+  el.querySelector('#sm-env').onchange = (e) => {
+    localStorage.setItem(ENV, e.target.value);
+    load(el.querySelector('#sm-target').value);
   };
   const pick = query && query.target ? query.target : localStorage.getItem(STORE) || 'auto';
   await load(pick);
@@ -68,6 +74,7 @@ async function load(pick, quiet = false) {
   if (!quiet) setHTML(body, loading());
   const [type, id] = String(pick || 'auto').split(':');
   const params = type === 'plan' || type === 'recommendation' ? { target: type, target_id: id } : { target: type === 'none' ? 'none' : 'auto' };
+  params.environment = localStorage.getItem(ENV) || 'auto';
   let d;
   const ticket = ++latest;
   try {
@@ -75,13 +82,19 @@ async function load(pick, quiet = false) {
   } catch (e) {
     if (!root || ticket !== latest) return;
     if (quiet) { timer = setTimeout(() => load(pick, true), POLL); return; }  // e.g. the server restarts
-    if (pick !== 'auto') { localStorage.removeItem(STORE); return load('auto'); }  // the stored target was deleted
+    if (pick !== 'auto' || params.environment !== 'auto') {  // the stored target or environment was deleted
+      const env = e.message.includes(': environment ');
+      localStorage.removeItem(env ? ENV : STORE);
+      if (!env && pick === 'auto') localStorage.removeItem(ENV);  // not again and again
+      return load(env ? pick : 'auto');
+    }
     setHTML(body, emptyState('Could not load the summary'));
     toastError(e);
     return;
   }
   if (!root || ticket !== latest) return;
   renderTargets(d, pick);
+  renderEnvironments(d);
   renderJob(d.job, pick, params);
   if (d.job.flows && !d.current) {
     const busy = d.job.status === 'queued' || d.job.status === 'running';
@@ -90,19 +103,32 @@ async function load(pick, quiet = false) {
       : 'An administrator can start the calculation with Recalculate. It runs in the background.')}</div>`);
     return;
   }
+  if (!d.endpoints && d.environment && d.job.flows) {
+    setHTML(body, html`<div class="card">${emptyState(`No traffic in ${d.environment}`, 'No flows to or from its endpoints. Choose another environment above.')}</div>`);
+    return;
+  }
   if (!d.endpoints) {
     setHTML(body, html`<div class="card">${emptyState('No flows yet', html`Import flows on the <a href="#/import">Import</a> page (or run <code>lohkaus sample</code>) to see how today's network meets your requirements.`)}</div>`);
     return;
   }
+  const where = d.environment ? `${fmtNum(d.endpoints)} endpoints in ${d.environment}` : 'All environments';
+  const unknown = d.environment && d.without_environment;
   setHTML(body, html`
+    ${unknown ? html`<p class="small muted" id="sm-unknown">${fmtNum(unknown)} endpoints have no environment, so they are only in All environments. Set it on the <a href="#/inventory">Inventory</a> page.</p>` : ''}
     <div class="grid cols-2 sm-sides">
-      ${sideCard('Production today', 'Observed traffic and today\'s subnets', d.current, null, d)}
+      ${sideCard('Current network', `${where} · observed traffic and today's subnets`, d.current, null, d)}
       ${d.target ? sideCard('Planned target', targetLabel(d.target_info), d.target, d.current, d) : noTargetCard()}
     </div>
     ${d.target ? changeStrip(d) : ''}
     ${requirementsCard(d)}
     ${hygieneCard(d.hygiene)}
     ${d.notes && d.notes.length ? html`<p class="faint small">${d.notes.join(' · ')}</p>` : ''}`);
+}
+
+function renderEnvironments(d) {
+  const sel = root.querySelector('#sm-env');
+  setHTML(sel, html`<option value="all">All environments</option>${d.environments.map((e) => html`<option value="${e}">${e}</option>`)}`);
+  sel.value = d.environment || 'all';
 }
 
 function renderTargets(d, pick) {
@@ -198,7 +224,7 @@ function requirementsCard(d) {
   const reqs = d.requirements;
   return html`<div class="card flush sm-reqs"><div class="card-head" style="padding:14px 16px 0"><h2>Requirements</h2><span class="spacer"></span><a class="small" href="#/policies">Edit requirements →</a></div>
     ${reqs.length ? html`<div class="table-wrap"><table class="tbl">
-      <thead><tr><th>Requirement</th><th>Production today</th>${d.target ? html`<th>Planned target</th>` : ''}${d.target ? html`<th>Change</th>` : ''}</tr></thead>
+      <thead><tr><th>Requirement</th><th>Current network</th>${d.target ? html`<th>Planned target</th>` : ''}${d.target ? html`<th>Change</th>` : ''}</tr></thead>
       <tbody>${reqs.map((r) => html`<tr>
         <td><div><b>${r.name}</b></div><div class="faint small">${r.kind_label}${r.description ? ` · ${r.description}` : ''}</div></td>
         ${cell(r.current, 'current')}${d.target ? cell(r.target, 'target') : ''}
@@ -210,7 +236,7 @@ function hygieneCard(h) {
   const tile = (label, value, sub, href, cls = '') => html`<a class="tile sm-tile ${cls}" href="${href}"><div class="label">${label}</div><div class="value">${value}</div><div class="delta">${sub}</div></a>`;
   const none = (label, href, what) => tile(label, '–', what, href);
   const inv = h.inventory, rk = h.risk, ex = h.exposure, eg = h.egress, ru = h.rules;
-  return html`<div class="card sm-hygiene"><h3>Production hygiene</h3><div class="tiles">
+  return html`<div class="card sm-hygiene"><h3>Hygiene <span class="faint small">all environments</span></h3><div class="tiles">
     ${inv && inv.mapped_ratio != null ? tile('Inventory coverage', fmtPct(inv.mapped_ratio, 0), `${fmtNum(inv.unmapped)} of ${fmtNum(inv.endpoints)} servers without an application`, '#/inventory', inv.unmapped ? 'warn' : '') : none('Inventory coverage', '#/inventory', 'no servers yet')}
     ${rk ? tile('High-risk hosts', fmtNum(rk.hosts_high_risk), `${fmtNum(rk.vulnerable_hosts)} hosts with known vulnerabilities`, '#/risk/hosts', rk.hosts_high_risk ? 'bad' : '') : none('High-risk hosts', '#/risk', 'not available')}
     ${ex ? tile('Internet exposure', fmtNum(ex.open_vulns), raw(`open CVEs · ${fmtNum(ex.findings_high)} high findings on ${fmtNum(ex.public_ips)} public IPs`), '#/exposure', ex.open_vulns || ex.findings_high ? 'bad' : '') : none('Internet exposure', '#/exposure', 'no exposure data imported')}

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import ipaddress
 from bisect import bisect_left
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any, Iterable
 
 from . import core_services
@@ -386,15 +386,16 @@ def blast_radius(ip: str, graph: dict[str, Any] | Reach, result: dict[str, Any] 
     return out
 
 
-def mean_reach(reach: Reach) -> dict[str, float]:
-    """Average direct and lateral (risky multi-hop) reach over all hosts."""
-    if not reach.subnet_of:
+def mean_reach(reach: Reach, hosts: Iterable[str] | None = None) -> dict[str, float]:
+    """Average direct and lateral (risky multi-hop) reach over all hosts, or over ``hosts``."""
+    chosen = Counter(reach.subnet_of.values() if hosts is None else (reach.subnet_of[ip] for ip in hosts if ip in reach.subnet_of))
+    if not chosen:
         return {"direct_hosts": 0.0, "lateral_hosts": 0.0}
     size = {sn: len(ips) for sn, ips in reach.members.items() if ips}
     lateral = reach.lateral_hosts()
-    tot_d = sum(n * (sum(size.get(s, 0) for s in {sn} | reach.edges.get(sn, set())) - 1) for sn, n in size.items())
-    tot_l = sum(n * lateral[sn] for sn, n in size.items())
-    n = len(reach.subnet_of)
+    tot_d = sum(n * (sum(size.get(s, 0) for s in {sn} | reach.edges.get(sn, set())) - 1) for sn, n in chosen.items())
+    tot_l = sum(n * lateral[sn] for sn, n in chosen.items())
+    n = sum(chosen.values())
     return {"direct_hosts": round(tot_d / n, 1), "lateral_hosts": round(tot_l / n, 1)}
 
 

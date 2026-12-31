@@ -1911,9 +1911,15 @@ def _add_risk_routes(app: FastAPI, st: Store, V: str) -> None:
 def _add_summary_routes(app: FastAPI, st: Store, V: str) -> None:
     """/api/v1/summary: the real (pure) management summary over the mock endpoint graph, plans and recommendations."""
     from lohkaus.analysis.summary import summarize
+    from lohkaus.services.summary import default_environment
 
     @app.get(V + "/summary")
-    def summary(target: str = "auto", target_id: int | None = None):
+    def summary(target: str = "auto", target_id: int | None = None, environment: str = "auto"):
+        graph = st.graph(level="endpoint", action="allow")
+        environments = sorted({n["environment"] for n in graph["nodes"] if n.get("environment")})
+        env = default_environment(environments) if environment == "auto" else None if environment == "all" else environment
+        if env and env not in environments:
+            raise HTTPException(404, f"environment {env} not found")
         plans = sorted(getattr(st, "plans", []), key=lambda p: -p["id"])
         recs = [r for r in sorted(st.recs, key=lambda r: -r["id"]) if r.get("status", "completed") == "completed"]
         targets = ([{"type": "plan", "id": p["id"], "name": p["name"], "updated_at": None} for p in plans]
@@ -1934,8 +1940,8 @@ def _add_summary_routes(app: FastAPI, st: Store, V: str) -> None:
             rec = next(r for r in recs if r["id"] == chosen["id"])["result"]
         marked = [a["name"] for a in st.apps if a.get("dedicated_zone")]
         dedicated = [{"name": "Dedicated zones", "kind": "dedicated_zone", "params": {"applications": marked}}] if marked else []
-        out = summarize(st.graph(level="endpoint", action="allow"), st.policies + dedicated, plan=plan, recommendation=rec)
-        out.update(disabled_requirements=sum(1 for p in st.policies if not p.get("enabled", True)), target_info=chosen,
+        out = summarize(graph, st.policies + dedicated, plan=plan, recommendation=rec, environment=env)
+        out.update(environment=env, environments=environments, disabled_requirements=sum(1 for p in st.policies if not p.get("enabled", True)), target_info=chosen,
                    targets=targets, hygiene={"inventory": {"endpoints": out["endpoints"], "unmapped": 0, "mapped_ratio": 1.0},
                                              "risk": None, "exposure": None, "egress": None, "rules": None})
         # a calculation is answered once as running, then as done
@@ -1946,6 +1952,6 @@ def _add_summary_routes(app: FastAPI, st: Store, V: str) -> None:
         return out
 
     @app.post(V + "/summary/recalculate", status_code=202)
-    def recalculate(target: str = "auto", target_id: int | None = None):
+    def recalculate(target: str = "auto", target_id: int | None = None, environment: str = "auto"):
         st.summary_busy = True
         return {"status": "queued"}
