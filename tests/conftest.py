@@ -18,6 +18,7 @@ TEST_DB_URL = os.environ.get("LOHKAUS_TEST_DATABASE_URL", "")
 def app(tmp_path, monkeypatch):
     monkeypatch.delenv("LOHKAUS_API_KEY", raising=False)
     monkeypatch.setenv("LOHKAUS_AI_ENABLED", "0")
+    monkeypatch.setattr("lohkaus.services.graph._detected", {})  # tests can share one database
     # no background thread and process: tests calculate the summary with ``summary`` below
     monkeypatch.setattr("lohkaus.services.summary.Worker.start", lambda self: None)
     monkeypatch.setattr("lohkaus.services.summary.Worker.stop", lambda self: None)

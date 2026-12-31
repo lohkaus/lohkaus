@@ -6,6 +6,7 @@ from __future__ import annotations
 import csv
 import io
 from collections import Counter
+from collections.abc import Iterable
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -17,7 +18,7 @@ from ..analysis import risk as core
 from ..analysis import vuln_import
 from ..audit import record
 from ..auth import current_principal
-from ..models import Recommendation, VulnScan
+from ..models import Recommendation, SqlPort, VulnScan
 from ..services.formats import iso
 from ..services.graph import build_graph, load_endpoint_index, load_infra
 from .common import DB, not_found
@@ -29,8 +30,8 @@ CROSSING_FIELDS = ["score", "service", "protocol", "port", "src", "src_label", "
                    "crossings", "dst_max_cvss"]
 
 
-def _graph(db: Session, source: str | None = None) -> dict[str, Any]:
-    return build_graph(db, level="endpoint", action="allow", source=source, include_external=True, facets=False)
+def _graph(db: Session) -> dict[str, Any]:
+    return build_graph(db, level="endpoint", action="allow", include_external=True, facets=False)
 
 
 def _findings(db: Session) -> list[dict[str, Any]]:
@@ -38,6 +39,13 @@ def _findings(db: Session) -> list[dict[str, Any]]:
     for scan in db.scalars(select(VulnScan).order_by(VulnScan.id)):
         out.extend(scan.findings or [])
     return out
+
+
+def _risky_graph(db: Session, source: str | None, vulns: Iterable[str], index: tuple) -> dict[str, Any]:
+    """The part of the graph that crossings and host scores need: a few percent of the flows."""
+    services = core.services(db.scalars(select(SqlPort.port)))
+    return build_graph(db, level="endpoint", action="allow", source=source, include_external=True, facets=False,
+                       services=services, hosts=vulns, index=index)
 
 
 INFRA = Query("", description="hide = leave out crossings to or from infrastructure servers")
@@ -54,9 +62,9 @@ def _crossing_types(value: str) -> list[str]:
     return types
 
 
-def _without_infra(db: Session, crossings: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+def _without_infra(db: Session, crossings: list[dict[str, Any]], index: tuple) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Crossings between other hosts than infrastructure servers (as the flow map hides them) + what was hidden."""
-    infra = load_infra(db, load_endpoint_index(db)[0])
+    infra = load_infra(db, index[0])
     kept = [c for c in crossings if c["src"] not in infra and c["dst"] not in infra]
     servers = {ip for c in crossings for ip in (c["src"], c["dst"]) if ip in infra}
     return kept, {"hidden_servers": len(servers), "hidden_crossings": len(crossings) - len(kept)}
@@ -74,13 +82,15 @@ def risk_overview(source: str | None = None, limit: int = Query(500, ge=1, le=co
     """Risky crossings and host scores, highest first, with a summary. ``infra=hide`` and ``crosses`` filter the
     crossings and their summary counts (``crosses`` not the per-border counts); host scores always use all traffic."""
     types = _crossing_types(crosses)
-    graph = _graph(db, source)
     vulns = core.vuln_summary(_findings(db))
-    crossings = core.risky_crossings(graph, vulns)
+    index = load_endpoint_index(db)
+    graph = _risky_graph(db, source, vulns, index)
+    msdtc: list[dict[str, Any]] = []
+    crossings = core.risky_crossings(graph, vulns, msdtc)
     hosts = core.host_scores(graph, vulns, crossings)
     hidden = {"hidden_servers": 0, "hidden_crossings": 0}
     if infra == "hide":
-        crossings, hidden = _without_infra(db, crossings)
+        crossings, hidden = _without_infra(db, crossings, index)
     by_type = Counter(t for c in crossings for t in core.crossing_types(c))
     total = len(crossings)
     crossings = core.filter_crossings(crossings, types)
@@ -100,7 +110,7 @@ def risk_overview(source: str | None = None, limit: int = Query(500, ge=1, le=co
             "by_service": by_service,
         },
         "infra": hidden,
-        "msdtc_crossings": len(core.risky_crossings(graph, msdtc=True)),  # left out: expected traffic of SQL servers
+        "msdtc_crossings": len(msdtc),  # left out: expected traffic of SQL servers
         "crosses": {"types": {t: by_type[t] for t in core.CROSSING_TYPES}, "hidden_crossings": total - len(crossings)},
         "crossings": crossings[:limit],
         "hosts": hosts[:limit],
@@ -112,10 +122,11 @@ def risk_overview(source: str | None = None, limit: int = Query(500, ge=1, le=co
 def risky_crossings_csv(source: str | None = None, infra: Literal["", "show", "hide"] = INFRA,
                         crosses: str = CROSSES, db: Session = DB) -> Response:
     types = _crossing_types(crosses)
-    graph = _graph(db, source)
+    index = load_endpoint_index(db)
+    graph = _risky_graph(db, source, (), index)
     rows = core.risky_crossings(graph, core.vuln_summary(_findings(db)))
     if infra == "hide":
-        rows, _ = _without_infra(db, rows)
+        rows, _ = _without_infra(db, rows, index)
     rows = core.filter_crossings(rows, types)
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=CROSSING_FIELDS, extrasaction="ignore", lineterminator="\n")

@@ -257,11 +257,12 @@ class Flow(Base):
     __tablename__ = "flows"
     __table_args__ = (
         UniqueConstraint("src_ip", "dst_ip", "protocol", "dst_port", "action", name="uq_flow_key"),
-        Index("ix_flow_pair", "src_ip", "dst_ip"),
+        # Holds every column of the flow graph, by service: Risk and Core services look at some services only.
+        Index("ix_flow_service", "protocol", "dst_port", "dst_ip", "src_ip", "action"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    src_ip: Mapped[str] = mapped_column(String(64), index=True)
+    src_ip: Mapped[str] = mapped_column(String(64))  # uq_flow_key starts with it
     dst_ip: Mapped[str] = mapped_column(String(64), index=True)
     # Lowercase protocol name: tcp, udp, icmp, icmpv6, gre, esp, ... or the IANA number as text.
     protocol: Mapped[str] = mapped_column(String(16), default="tcp")

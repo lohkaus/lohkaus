@@ -107,7 +107,7 @@ def test_detected_sql_server_keeps_per_subnet_rules_and_stays_visible():
          "edges": [edge(f"web{i}", "sql", 14330) for i in range(4)] + [edge("sql", "web0", 135)]}
     (c,) = core.detect(g)
     assert (c["role"], c["applied"], c["services"]) == ("mssql", True, ["tcp/135", "tcp/14330"])
-    assert core.infra_ips({}, g) == {} and core.infra_ips({"10.0.9.1": {"core_service": "mssql"}}, g) == {}
+    assert core.infra_ips({}, core.detect(g)) == {} and core.infra_ips({"10.0.9.1": {"core_service": "mssql"}}, core.detect(g)) == {}
     rules = [r for r in recommend(g, options={"core_services": "auto"})["firewall_rules"] if r["action"] == "allow"]
     assert {r["port"] for r in rules} == {14330, 135, 49152}
     assert all("internal" not in (r["src_subnet"], r["dst_subnet"]) for r in rules)

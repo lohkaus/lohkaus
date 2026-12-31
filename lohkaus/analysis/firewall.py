@@ -109,20 +109,25 @@ def build_rules(
     with ``callbacks`` (one-way boundaries), and after every other deny.
     """
     agg: dict[tuple[str, str, str, int | None, int | None, bool], dict] = {}
+    names: dict[frozenset[str], list[str]] = {}  # set of applications -> its sorted list, shared by many rules
     for f in flows:
         src, dst = f["src_subnet"], f["dst_subnet"]
         if src == dst:
             continue
+        flow_apps, flow_ext = frozenset(f.get("applications") or ()), frozenset(f.get("external_addresses") or ())
         for sv in f.get("services") or []:
             proto = str(sv.get("protocol") or ANY).lower()
             port = sv.get("port")
             port = int(port) if port is not None and int(port) >= 0 else None
             key = (src, dst, proto, port, sv.get("port_end"), bool(f.get("callback")))
-            rec = agg.setdefault(key, {"flows": 0.0, "applications": set(), "external": set(), "msdtc": True})
+            rec = agg.get(key)
+            if rec is None:  # sets are shared until a second flow adds to them
+                rec = agg[key] = {"flows": 0.0, "applications": flow_apps, "external": flow_ext, "msdtc": True}
+            else:
+                rec["applications"] |= flow_apps
+                rec["external"] |= flow_ext
             rec["msdtc"] = rec["msdtc"] and bool(f.get("msdtc"))  # only when all of its traffic is
             rec["flows"] += float(sv.get("flows") or 0)
-            rec["applications"].update(f.get("applications") or [])
-            rec["external"].update(f.get("external_addresses") or [])
 
     # (src, dst, proto) -> sorted ports; collapse contiguous runs
     grouped: dict[tuple[str, str, str, int | None, bool, bool], list[tuple[int | None, dict]]] = defaultdict(list)
@@ -147,8 +152,8 @@ def build_rules(
             else:
                 runs.append([(port, rec)])
         for run in runs:
-            apps: set[str] = set()
-            ext: set[str] = set()
+            apps: frozenset[str] = frozenset()
+            ext: frozenset[str] = frozenset()
             count = 0.0
             for _, rec in run:
                 apps |= rec["applications"]
@@ -166,7 +171,7 @@ def build_rules(
                     "port_end": last if last != first else None,
                     "action": "allow",
                     "flows": max(1, round(count)) if count else 0,
-                    "applications": sorted(apps),
+                    "applications": names.get(apps) or names.setdefault(apps, sorted(apps)),
                     "external_addresses": sorted(ext)[:MAX_LISTED_ADDRESSES],
                     "callback": callback,
                     "msdtc": msdtc,

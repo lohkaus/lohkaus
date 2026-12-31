@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..analysis.exposure import (
+    is_public,
     FINDING_FIELDS,
     SERVICE_FIELDS,
     VULN_FIELDS,
@@ -38,6 +39,7 @@ from ..analysis.loadbalancers import ParsedLb
 from ..audit import record
 from ..auth import current_principal
 from ..config import get_settings
+from ..dbcompat import dialect_name, row_chunks, row_in
 from ..models import (
     ExposureImport,
     ExposureNat,
@@ -386,10 +388,14 @@ def delete_nat(nat_id: int, db: Session = DB) -> Response:
 
 
 # --------------------------------------------------------------------------- analysis
-def _flows(db: Session) -> list[dict[str, Any]]:
+def _inbound_flows(db: Session) -> list[dict[str, Any]]:
+    """Flows from public addresses: the only ones the analysis counts."""
     cols = (Flow.src_ip, Flow.dst_ip, Flow.protocol, Flow.dst_port, Flow.action)
+    dialect = dialect_name(db)
+    public = [(ip,) for ip in db.scalars(select(Flow.src_ip).distinct()) if is_public(ip)]
     return [{"src_ip": s, "dst_ip": d, "protocol": p, "dst_port": port, "action": a}
-            for s, d, p, port, a in db.execute(select(*cols))]
+            for part in row_chunks(public, dialect)
+            for s, d, p, port, a in db.execute(select(*cols).where(row_in([Flow.src_ip], part, dialect)))]
 
 
 def _analysis(db: Session) -> dict:
@@ -403,7 +409,8 @@ def _analysis(db: Session) -> dict:
     endpoints, _ = load_endpoint_index(db)
     marks = {(v.ip, v.cve): {"status": v.status, "note": v.note, "marked_by": v.marked_by, "marked_at": iso(v.marked_at)}
              for v in db.scalars(select(ExposureVulnStatus))}
-    result = analyze(data["internetdb"], data["scan"], data["dns"], lbs, nat, endpoints, _flows(db), marks)
+    flows = _inbound_flows(db) if data["internetdb"] or data["scan"] else []  # observed traffic of the services in these
+    result = analyze(data["internetdb"], data["scan"], data["dns"], lbs, nat, endpoints, flows, marks)
     result["imports"] = [import_out(i) for i in reversed(imports)]
     result["load_balancers"] = [{"id": x["id"], "name": x["name"], "vendor": x["vendor"]} for x in lbs]
     s = get_settings()

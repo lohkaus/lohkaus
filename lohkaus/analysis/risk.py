@@ -91,9 +91,9 @@ def _node_ips(n: dict) -> list[str]:
 
 
 def risky_crossings(graph: dict[str, Any], vulns: dict[str, dict[str, Any]] | None = None,
-                    msdtc: bool = False) -> list[dict[str, Any]]:
-    """Observed allowed traffic on risky ports that crosses a border, highest score first. ``msdtc``: only the MSDTC
-    connections that are otherwise left out."""
+                    msdtc: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Observed allowed traffic on risky ports that crosses a border, highest score first. MSDTC connections are left
+    out and go to the list ``msdtc``."""
     expected = core_services.msdtc_callbacks(graph)
     vulns = vulns or {}
     nodes = {str(n["id"]): n for n in graph.get("nodes", [])}
@@ -120,14 +120,17 @@ def risky_crossings(graph: dict[str, Any], vulns: dict[str, dict[str, Any]] | No
             continue
         for sv in e.get("services") or []:
             r = risky(sv.get("protocol"), sv.get("port"))
-            if r is None or msdtc != (core_services.is_msdtc(sv) and (str(e["source"]), str(e["target"])) in expected):
+            if r is None:
+                continue
+            left_out = core_services.is_msdtc(sv) and (str(e["source"]), str(e["target"])) in expected
+            if left_out and msdtc is None:
                 continue
             name, weight = r
             dst_ip = _node_ip(t)
             v = vulns.get(dst_ip or "", {})
             factor = max(CROSSING_FACTOR[c] for c in crossings)
             score = weight * factor * (1 + float(v.get("max_cvss") or 0) / 10)
-            rows.append({
+            (msdtc if left_out else rows).append({
                 "src": _node_ip(s) or s.get("label"), "src_label": s.get("label"), "src_application": s.get("application"),
                 "src_zone": s.get("zone"), "src_environment": s.get("environment"),
                 "dst": dst_ip or t.get("label"), "dst_label": t.get("label"), "dst_application": t.get("application"),
@@ -139,6 +142,12 @@ def risky_crossings(graph: dict[str, Any], vulns: dict[str, dict[str, Any]] | No
             })
     rows.sort(key=lambda r: (-r["score"], str(r["src"]), str(r["dst"]), r["port"]))
     return rows
+
+
+def services(sql_ports: Iterable[int] = ()) -> set[tuple[str, int]]:
+    """The services that ``risky_crossings`` and ``host_scores`` look at: the risky ones, and those that tell which
+    servers are SQL servers and domain controllers (for MSDTC)."""
+    return {*RISKY_PORTS, *core_services.KERBEROS, *core_services.sql_services({"sql_ports": list(sql_ports)})}
 
 
 def crossing_types(row: dict[str, Any]) -> list[str]:

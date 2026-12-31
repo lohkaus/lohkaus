@@ -42,13 +42,14 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from typing import Any, Iterable
 
 NONE = "none"
 GENERIC = "shared"
 SQL_ROLE = "mssql"
 MSDTC = ("tcp", 135)
-_KERBEROS = {("tcp", 88), ("udp", 88)}
+KERBEROS = {("tcp", 88), ("udp", 88)}
 _SQL_TYPE = re.compile(r"(ms|microsoft)?[ _-]*sql([ _-]*(server|srv|db|database|node|cluster))?s?$", re.IGNORECASE)
 RPC_RANGE = (49152, 65535)  # dynamic ports of Windows Server 2008 and later
 
@@ -115,7 +116,7 @@ ROLE_NAMES = tuple(ROLES)
 MODES = ("auto", "confirmed", "off")
 
 _IN: dict[tuple[str, int], str] = {svc: role for role, d in ROLES.items() for svc in d["in"]}
-_SHARED: set[tuple[str, int]] = {svc for d in ROLES.values() for svc in d.get("shared", [])}
+SHARED: set[tuple[str, int]] = {svc for d in ROLES.values() for svc in d.get("shared", [])}
 _OUT: dict[tuple[str, int], str] = {svc: role for role, d in ROLES.items() for svc in d["out"]}
 
 
@@ -164,12 +165,25 @@ def sql_servers(graph: dict[str, Any]) -> set[str]:
     return out
 
 
-def known_services(sql_ports: Iterable[int] = ()) -> set[tuple[str, int]]:
-    """Every service that means something for the detection, whoever uses it."""
-    return {*_IN, *_SHARED, *_OUT, *_KERBEROS, MSDTC, *(("tcp", int(p)) for p in sql_ports)}
+def role_services(sql_ports: Iterable[int] = ()) -> tuple[dict[tuple[str, int], str], dict[tuple[str, int], str]]:
+    """service -> role that it identifies, for fan-in and for fan-out."""
+    return {**{("tcp", int(p)): SQL_ROLE for p in sql_ports}, **_IN}, dict(_OUT)
 
 
-GENERIC_MIN_CLIENTS = 5  # other services matter from this many clients
+@dataclass(frozen=True)
+class Thresholds:
+    """How many internal client hosts make a core service (see "Detection" above)."""
+
+    min_clients: int = 3
+    min_share: float = 0.1
+    generic_share: float = 0.25
+    generic_min_clients: int = 5
+
+    def need(self, hosts: int) -> int:
+        return max(int(self.min_clients), math.ceil(float(self.min_share) * hosts))
+
+    def need_generic(self, hosts: int) -> int:
+        return max(int(self.generic_min_clients), math.ceil(float(self.generic_share) * hosts))
 
 
 def msdtc_callbacks(graph: dict[str, Any]) -> set[tuple[str, str]]:
@@ -187,7 +201,7 @@ def msdtc_callbacks(graph: dict[str, Any]) -> set[tuple[str, str]]:
         if s == t or (actions and "allow" not in actions):
             continue
         keys = {_svc(sv) for sv in e.get("services") or []}
-        if keys & _KERBEROS:
+        if keys & KERBEROS:
             dcs.add(t)
         if MSDTC in keys and s in sql:
             rpc.add((s, t))
@@ -252,11 +266,7 @@ def out_services(role: str) -> set[tuple[str, int]]:
 
 def detect(
     graph: dict[str, Any],
-    *,
-    min_clients: int = 3,
-    min_share: float = 0.1,
-    generic_share: float = 0.25,
-    generic_min_clients: int = GENERIC_MIN_CLIENTS,
+    limits: Thresholds = Thresholds(),
 ) -> list[dict[str, Any]]:
     """Core service candidates of ``graph``, best first.
 
@@ -269,8 +279,8 @@ def detect(
     internal = {nid: n for nid, n in nodes.items() if n.get("type") not in ("external", "group")}
     size = {nid: max(int(n.get("endpoint_count") or len(n.get("ips") or []) or 1), 1) for nid, n in internal.items()}
     total = sum(size.values())
-    need = max(int(min_clients), math.ceil(float(min_share) * total)) if total else int(min_clients)
-    need_generic = max(int(generic_min_clients), math.ceil(float(generic_share) * total)) if total else 0
+    need = limits.need(total)
+    need_generic = limits.need_generic(total) if total else 0
 
     in_role = {**dict.fromkeys(sql_services(graph), SQL_ROLE), **_IN}
     # (node, role, direction) -> {"peers": set, "services": set}
@@ -288,7 +298,7 @@ def detect(
             key = _svc(sv)
             if key is None:
                 continue
-            if key in _SHARED:
+            if key in SHARED:
                 shared[(t, key)].add(s)
             role = in_role.get(key)
             if role:
@@ -388,15 +398,15 @@ def detect(
     return out
 
 
-def infra_ips(endpoints: dict[str, dict[str, Any]], graph: dict[str, Any]) -> dict[str, str]:
+def infra_ips(endpoints: dict[str, dict[str, Any]], detected: list[dict[str, Any]]) -> dict[str, str]:
     """ip -> role of the infrastructure servers the flow map hides by default.
 
-    ``endpoints``: ip -> ``{core_service, server_type, external}``; ``graph``: endpoint-level graph of the
-    allowed internal traffic (what :func:`detect` gets for Inventory -> Core services). A server counts when it is a
+    ``endpoints``: ip -> ``{core_service, server_type, external}``; ``detected``: what :func:`detect` finds in the
+    endpoint-level graph of the allowed internal traffic (as Inventory -> Core services). A server counts when it is a
     confirmed or detected core service (except roles with ``hide`` = False) or has the server type ``infra``; ``core_service=none`` always wins.
     """
     out: dict[str, str] = {}
-    for c in detect(graph):
+    for c in detected:
         if c["applied"] and ROLES[c["role"]].get("hide", True):
             out.update(dict.fromkeys(c["ips"], c["role"]))
     for ip, ep in endpoints.items():

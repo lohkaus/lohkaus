@@ -471,7 +471,7 @@ class Problem:
             self.core_candidates: list[dict] = []
         else:
             self.core_candidates = core_svc.detect(
-                self.graph, min_clients=self.options.core_min_clients, min_share=self.options.core_min_share
+                self.graph, core_svc.Thresholds(min_clients=self.options.core_min_clients, min_share=self.options.core_min_share)
             )
         self.core_roles: dict[str, str] = core_svc.applied_roles(self.core_candidates, mode)
         # "off" only stops the special placement: servers marked as domain controllers by hand keep their domain rules

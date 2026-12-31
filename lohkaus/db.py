@@ -138,6 +138,8 @@ def migrate(engine: Engine) -> list[str]:
                     conn.execute(text(f"ALTER TABLE {table} DROP COLUMN {conn.dialect.identifier_preparer.quote(column)}"))
         if "flows" in tables and "source_id" in {c["name"] for c in insp.get_columns("flows")}:
             _rebuild_flows(conn, [i["name"] for i in insp.get_indexes("flows") if i["name"] != "uq_flow_key"])
+        elif "flows" in tables:
+            _flow_indexes(conn, {i["name"] for i in insp.get_indexes("flows")})
     return added
 
 
@@ -156,6 +158,18 @@ def _move_names(conn: Connection, old: str | None, new: str, table: str) -> None
     conn.execute(text(f"INSERT INTO {table} (name) SELECT DISTINCT {value} FROM endpoints WHERE {value} <> '' "
                       f"AND NOT EXISTS (SELECT 1 FROM {table} n WHERE n.name = {value})"))
     conn.execute(text(f"UPDATE endpoints SET {new} = (SELECT n.id FROM {table} n WHERE n.name = {value})"))
+
+
+def _flow_indexes(conn: Connection, existing: set[str | None]) -> None:
+    """Add the index by service and drop two that ``uq_flow_key`` covers, which only made imports slower."""
+    from .models import Flow
+
+    for index in Flow.__table__.indexes:
+        if index.name not in existing:
+            index.create(conn)
+    for name in ("ix_flow_pair", "ix_flows_src_ip"):
+        if name in existing:
+            conn.execute(text(f"DROP INDEX {name}" + (" ON flows" if conn.dialect.name == "mssql" else "")))
 
 
 def _rebuild_flows(conn: Connection, indexes: list[str]) -> None:

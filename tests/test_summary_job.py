@@ -178,13 +178,65 @@ def test_slow_requests_are_logged(monkeypatch, caplog):
 
 
 def test_detection_graph_finds_the_same_core_services(client, session):
-    from lohkaus.analysis.core_services import detect
+    from lohkaus.analysis.core_services import Thresholds, detect
     from lohkaus.services.graph import build_graph
 
     load_sample(session, count=3000, seed=7)
     full = build_graph(session, level="endpoint", action="all", include_external=False, facets=False)
-    small = build_graph(session, level="endpoint", action="all", include_external=False, facets=False, detection=True)
+    small = build_graph(session, level="endpoint", action="all", include_external=False, facets=False, detection=Thresholds())
     assert detect(full) and detect(small) == detect(full)
+
+
+def test_risk_page_reads_only_the_risky_flows(client, session, monkeypatch):
+    from lohkaus.api import risk as api
+    from lohkaus.services.graph import build_graph
+
+    load_sample(session, count=3000, seed=7)
+    scan = "ip,cve,cvss,severity,port\n" + "".join(f"{e['ip']},CVE-2020-1,9.8,critical,445\n" for e in
+                                                    client.get(f"{API}/endpoints", params={"limit": 40}).json()["items"])
+    assert client.post(f"{API}/risk/vulns/import", content=scan + "10.99.99.99,CVE-2020-2,9.8,critical,445\n").status_code == 201
+    graphs = []
+
+    def small(db, **kw):
+        graphs.append(build_graph(db, **kw))
+        return graphs[-1]
+
+    monkeypatch.setattr(api, "build_graph", small)
+    part = client.get(f"{API}/risk").json()
+    monkeypatch.setattr(api, "build_graph", lambda db, services, hosts, **kw: build_graph(db, **kw))
+    full = client.get(f"{API}/risk").json()
+    assert part == full and part["crossings"] and part["summary"]["vulnerable_hosts"] > 10
+    assert len(graphs[0]["edges"]) < len(build_graph(session, level="endpoint", facets=False)["edges"]) / 2
+
+
+def test_edges_with_many_services(client, session):
+    from lohkaus.services.graph import MAX_SERVICES, build_graph
+
+    flows = [{"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 50000 + i} for i in range(30)]
+    flows += [{"src_ip": "10.0.0.1", "dst_ip": "10.0.0.3", "dst_port": 443}]
+    client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows})
+    g = build_graph(session, level="endpoint")
+    big, small = g["edges"]
+    assert big["flows"] == 30 and [s["port"] for s in big["services"]] == list(range(50000, 50000 + MAX_SERVICES))
+    assert small["flows"] == 1 and small["services"] == [{"protocol": "tcp", "port": 443, "flows": 1}]
+    assert sum(n["flows"] for n in g["nodes"]) == 62
+
+
+def test_core_services_are_detected_again_after_a_change(client, session, monkeypatch):
+    from lohkaus.services import graph
+
+    add = lambda first, n: client.post(f"{API}/flows/import", json={"source": "fw", "flows": [  # noqa: E731
+        {"src_ip": f"10.0.1.{i}", "dst_ip": "10.0.0.53", "protocol": "udp", "dst_port": 53} for i in range(first, first + n)]})
+    clients = lambda: [i["clients"] for i in client.get(f"{API}/core-services").json()["items"]]  # noqa: E731
+    built = []
+    build = graph.build_graph
+    monkeypatch.setattr(graph, "build_graph", lambda *a, **k: built.append(1) or build(*a, **k))
+    add(1, 5)
+    assert clients() == [5] and clients() == [5] and len(built) == 1
+    add(6, 1)
+    assert clients() == [6]
+    client.put(f"{API}/core-services", json={"ips": ["10.0.0.53"], "role": "none"})
+    assert not client.get(f"{API}/core-services").json()["items"][0]["applied"]
 
 
 def test_mean_reach_equals_the_blast_radius_of_each_host(client, session):
