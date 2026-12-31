@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -50,6 +51,7 @@ from ..models import (
 )
 from .formats import iso
 from .graph import build_graph
+from .names import names_in_use
 
 log = logging.getLogger(__name__)
 
@@ -131,13 +133,46 @@ def _hygiene(db: Session, graph: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def target_key(chosen: dict[str, Any] | None) -> str:
-    return f"{chosen['type']}:{chosen['id']}" if chosen else "none"
+def list_environments(db: Session) -> list[str]:
+    """Environments of the inventory. Names that differ only in upper and lower case are one."""
+    return sorted({name.casefold(): name for name in reversed(names_in_use(db)["environments"])}.values(), key=str.casefold)
+
+
+def default_environment(names: list[str]) -> str | None:
+    """The production environment by its name; None = all environments."""
+    for pattern in (r"(prod|production)$", r"(prd|live|tuotanto)$", r"(prod|production|prd|live|tuotanto)(?![a-z])"):
+        for name in names:
+            if re.match(pattern, name.casefold()):
+                return name
+    return None
+
+
+def target_key(chosen: dict[str, Any] | None, environment: str | None = None) -> str:
+    """The key of a stored result: ``plan:<id>``, ``recommendation:<id>`` or ``none``, and ``@<hash>`` of the environment
+    (names can be too long for the column, and databases differ in how they compare them)."""
+    key = f"{chosen['type']}:{chosen['id']}" if chosen else "none"
+    return key if environment is None else f"{key}@{_env_hash(environment)}"
+
+
+def _env_hash(environment: str) -> str:
+    return hashlib.sha256(environment.casefold().encode()).hexdigest()[:16]
+
+
+def _environment(db: Session, key: str) -> str | None:
+    """The environment of ``key``, None = all."""
+    wanted = key.partition("@")[2]
+    if not wanted:
+        return None
+    name = next((n for n in list_environments(db) if _env_hash(n) == wanted), None)
+    if name is None:
+        raise PlanError("The environment no longer exists.")
+    return name
 
 
 def calculate(db: Session, key: str) -> dict[str, Any]:
-    """The summary of today's network vs the target ``key`` (``plan:<id>``, ``recommendation:<id>`` or ``none``)."""
-    kind, _, target_id = key.partition(":")
+    """The summary of today's network vs the target ``key`` (see ``target_key``)."""
+    kind, _, target_id = key.partition("@")[0].partition(":")
+    environment = _environment(db, key)
     plan = rec = None
     if kind != "none":
         row = db.get(SubnetPlan if kind == "plan" else Recommendation, int(target_id))
@@ -152,7 +187,7 @@ def calculate(db: Session, key: str) -> dict[str, Any]:
     policies = [{"name": p.name, "kind": p.kind, "params": p.params or {}, "enabled": p.enabled,
                  "description": p.description}
                 for p in db.scalars(select(SegmentationPolicy).order_by(SegmentationPolicy.id))] + dedicated_zone_policies(db)
-    out = summarize(graph, policies, plan=plan, recommendation=rec)
+    out = summarize(graph, policies, plan=plan, recommendation=rec, environment=environment)
     out["disabled_requirements"] = sum(1 for p in policies if not p["enabled"])
     out["hygiene"] = _hygiene(db, graph)
     return out
@@ -173,7 +208,7 @@ def config_state(db: Session, key: str) -> str:
         return [list(r) for r in db.execute(q if where is None else q.where(where))]
 
     P, A, M = SegmentationPolicy, Application, CidrMapping
-    kind, _, target_id = key.partition(":")
+    kind, _, target_id = key.partition("@")[0].partition(":")
     state: list[Any] = [__version__, rows(P.id, P.name, P.kind, P.params, P.enabled, P.description),
                         rows(A.id, A.name, A.zone, A.environment, A.dedicated_zone,
                              where=or_(A.zone.is_not(None), A.environment.is_not(None), A.dedicated_zone.is_not(None))),
@@ -334,10 +369,13 @@ class Worker:
     @staticmethod
     def _check(db: Session) -> None:
         targets = list_targets(db)
-        db.execute(delete(SummaryResult).where(
-            SummaryResult.target.not_in(["none", *(target_key(t) for t in targets)]), SummaryResult.status != "running"))
+        environments = list_environments(db)
+        known = {target_key(t, e) for t in (None, *targets) for e in (None, *environments)}
+        gone = [k for k in db.scalars(select(SummaryResult.target)).all() if k not in known]
+        if gone:
+            db.execute(delete(SummaryResult).where(SummaryResult.target.in_(gone), SummaryResult.status != "running"))
         db.commit()
-        key = target_key(default_target(targets))
+        key = target_key(default_target(targets), default_environment(environments))
         if is_due(db, key):
             enqueue(db, key)
 
@@ -375,7 +413,7 @@ class Worker:
     def _exists(key: str) -> bool:
         try:
             with dbmod.SessionLocal() as db:
-                return key in ("none", *(target_key(t) for t in list_targets(db)))
+                return key.partition("@")[0] in ("none", *(target_key(t) for t in list_targets(db)))
         except Exception:  # noqa: BLE001 - e.g. database restarting: go on
             log.exception("summary job")
             return True

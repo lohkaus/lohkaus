@@ -709,7 +709,7 @@ class SummaryResult(Base):
     __tablename__ = "summary_results"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    target: Mapped[str] = mapped_column(String(64), unique=True)  # none | plan:<id> | recommendation:<id>
+    target: Mapped[str] = mapped_column(String(64), unique=True)  # none | plan:<id> | recommendation:<id>, @<environment>
     status: Mapped[str] = mapped_column(String(16), default="queued")  # queued | running | ok | failed
     token: Mapped[str | None] = mapped_column(String(32), nullable=True)  # the run that may store its result
     attempts: Mapped[int] = mapped_column(Integer, default=0)

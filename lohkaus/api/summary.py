@@ -21,7 +21,9 @@ router = APIRouter(prefix="/api/v1/summary", tags=["summary"])
 Target = Literal["auto", "plan", "recommendation", "none"]
 TARGET = Query("auto", description="auto = the newest re-subnet plan, else the approved (or newest) recommendation")
 TARGET_ID = Query(None, description="plan or recommendation id (with target=plan|recommendation)")
-EMPTY = {"endpoints": None, "current": None, "target": None, "requirements": [], "changes": None, "notes": [],
+ENVIRONMENT = Query("auto", description="environment name; all = every environment; auto = production when an environment has "
+                                        "such a name, else all")
+EMPTY = {"endpoints": None, "without_environment": None, "current": None, "target": None, "requirements": [], "changes": None, "notes": [],
          "disabled_requirements": 0, "hygiene": None}
 
 
@@ -35,6 +37,17 @@ def _choose(targets: list[dict[str, Any]], target: str, target_id: int | None) -
     chosen = next((t for t in targets if t["type"] == target and t["id"] == target_id), None)
     if chosen is None:
         raise not_found(target, target_id)
+    return chosen
+
+
+def _choose_environment(names: list[str], environment: str) -> str | None:
+    if environment in ("auto", ""):
+        return jobs.default_environment(names)
+    if environment == "all":
+        return None
+    chosen = next((n for n in names if n.casefold() == environment.casefold()), None)
+    if chosen is None:
+        raise HTTPException(404, f"environment {environment} not found")
     return chosen
 
 
@@ -54,25 +67,31 @@ def _wake(request: Request) -> None:
 
 
 @router.get("")
-def get_summary(request: Request, target: Target = TARGET, target_id: int | None = TARGET_ID, db: Session = DB) -> dict[str, Any]:
+def get_summary(request: Request, target: Target = TARGET, target_id: int | None = TARGET_ID, environment: str = ENVIRONMENT, db: Session = DB) -> dict[str, Any]:
     """Requirement status and security posture of today's network vs a planned target, for managers.
 
     Returns the last calculated result; ``job`` says when that was and whether a new calculation runs."""
     targets = jobs.list_targets(db)
     chosen = _choose(targets, target, target_id)
-    key = jobs.target_key(chosen)
+    environments = jobs.list_environments(db)
+    env = _choose_environment(environments, environment)
+    key = jobs.target_key(chosen, env)
+    default = jobs.target_key(jobs.default_target(targets), jobs.default_environment(environments))
     # only the default target is kept up to date in the background, others when somebody looks at them
-    if get_settings().summary_auto and chosen != jobs.default_target(targets) and jobs.is_due(db, key):
+    if get_settings().summary_auto and key != default and jobs.is_due(db, key):
         jobs.enqueue(db, key)
         _wake(request)
     row = jobs.get_row(db, key)
-    return {**EMPTY, **((row.result if row else None) or {}), "target_info": chosen, "targets": targets, "job": _job(db, key)}
+    return {**EMPTY, **((row.result if row else None) or {}), "target_info": chosen, "targets": targets,
+            "environment": env, "environments": environments, "job": _job(db, key)}
 
 
 @router.post("/recalculate", status_code=202)
-def recalculate(request: Request, target: Target = TARGET, target_id: int | None = TARGET_ID, db: Session = DB) -> dict[str, Any]:
+def recalculate(request: Request, target: Target = TARGET, target_id: int | None = TARGET_ID, environment: str = ENVIRONMENT,
+                db: Session = DB) -> dict[str, Any]:
     """Calculate the summary again in the background (admins). Returns the job; poll ``GET /api/v1/summary``."""
-    key = jobs.target_key(_choose(jobs.list_targets(db), target, target_id))
+    env = _choose_environment(jobs.list_environments(db), environment)
+    key = jobs.target_key(_choose(jobs.list_targets(db), target, target_id), env)
     jobs.enqueue(db, key)
     _wake(request)
     return _job(db, key)

@@ -56,7 +56,16 @@ def test_summary_front_page(page):
     goto(page, "")
     page.wait_for_selector(".sm-reqs table")
     assert page.locator("#nav a.active").get_attribute("data-view") == "summary"
-    assert "Production today" in page.inner_text("#sm-body")
+    assert "Current network" in page.inner_text("#sm-body")
+    assert page.input_value("#sm-env") == "prod" and "endpoints in prod" in page.inner_text("#sm-body")  # by default
+    page.select_option("#sm-env", "all")
+    page.wait_for_selector("text=All environments · observed traffic")
+    page.evaluate("() => localStorage.setItem('lohkaus.summary.environment', 'gone')")
+    page.reload()
+    page.wait_for_selector("text=endpoints in prod")
+    page.wait_for_timeout(200)
+    assert [e for e in page.errors if "404" in e] == page.errors and len(page.errors) == 1  # asked once for the one that is gone
+    page.errors.clear()
     assert page.locator(".sm-reqs tbody tr").count() >= 1
     page.select_option("#sm-target", "none")
     page.wait_for_selector("text=No planned target")

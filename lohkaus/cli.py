@@ -153,8 +153,10 @@ def _cmd_summary(args: argparse.Namespace) -> int:
             return 0 if summary.run(session, *args.job) else 1
         targets = summary.list_targets(session)
         chosen = [None, *targets] if args.all else [summary.default_target(targets)]
+        default = summary.default_environment(summary.list_environments(session))
         for t in chosen:
-            summary.enqueue(session, summary.target_key(t))
+            for env in {default, None} if args.all else {default}:
+                summary.enqueue(session, summary.target_key(t, env))
         n = summary.run_queued(session)
     print(f"{n} calculated")
     return 0
@@ -221,7 +223,8 @@ def build_parser() -> argparse.ArgumentParser:
     ak.set_defaults(func=_cmd_import_akvorado)
 
     su = sub.add_parser("summary", help="calculate the management summary now, in this process")
-    su.add_argument("--all", action="store_true", help="for every plan and recommendation, not only the default target")
+    su.add_argument("--all", action="store_true", help="for every plan and recommendation, not only the default target, and for all environments "
+                    "as well as production")
     su.add_argument("--job", nargs=2, help=argparse.SUPPRESS)
     su.add_argument("--db", help="SQLAlchemy URL")
     su.set_defaults(func=_cmd_summary)

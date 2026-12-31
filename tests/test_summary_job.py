@@ -141,7 +141,7 @@ def test_worker_calculates_in_another_process(session, monkeypatch):
     try:
         end = time.monotonic() + 60
         while time.monotonic() < end:
-            row = jobs.get_row(session, "none")
+            row = jobs.get_row(session, jobs.target_key(None, "prod"))
             status = row and row.status
             session.rollback()
             if status in ("ok", "failed"):
