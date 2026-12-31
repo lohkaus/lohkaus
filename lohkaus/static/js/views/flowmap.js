@@ -185,6 +185,7 @@ async function load(el) {
       zone: state.zones.join(','), zone_mode: state.zonePeers ? 'either' : 'both',
       applications: state.apps.join(','), neighbors: state.neighbors,
       group_by: state.groupBy === 'none' ? '' : state.groupBy, infra: state.infra,
+      external: state.external === 'group' ? 'group' : 'each', max_edges: showsAllEdges() ? 0 : MAX_EDGES,
     });
     if (seq !== reqSeq || !cy || !el.isConnected) return;
     graph = g || { nodes: [], edges: [] };
@@ -198,17 +199,19 @@ async function load(el) {
   }
 }
 
+const showsAllEdges = () => state.showAll || MIN_STEPS[state.minIdx] > 0;
+
 /** Hide tiny edges on busy maps (unless "show all"); remembers how many were hidden. */
 function trimSmallEdges(g) {
-  g.hiddenEdges = 0;
+  g.hiddenEdges = g.hidden_edges || 0; // the server sends the biggest ones
   const edges = (g.edges || []).filter((e) => e.source !== e.target);
-  if (state.showAll || MIN_STEPS[state.minIdx] > 0 || edges.length <= MAX_EDGES_BEFORE_TRIM) return g;
+  if (showsAllEdges() || edges.length + g.hiddenEdges <= MAX_EDGES_BEFORE_TRIM) return g;
   const max = Math.max(0, ...edges.map((e) => e.flows || 0));
   const big = new Set(edges.slice().sort((a, b) => (b.flows || 0) - (a.flows || 0))
     .filter((e) => (e.flows || 0) >= max * SMALL_EDGE_SHARE).slice(0, MAX_EDGES));
   const keep = (g.edges || []).filter((e) => e.source === e.target || big.has(e));
   const out = { ...g, edges: keep };
-  out.hiddenEdges = (g.edges || []).length - keep.length;
+  out.hiddenEdges = g.hiddenEdges + (g.edges || []).length - keep.length;
   return out;
 }
 
@@ -300,6 +303,7 @@ function redraw(el, keepPositions) {
   closePanel(el);
   let shown = state.external === 'group' ? collapseExternal(graph) : graph;
   shown = trimSmallEdges(shown);
+  graph.hiddenEdges = shown.hiddenEdges;
   const { elements, scale } = buildElements(shown, { colorBy: state.colorBy, groupBy: 'none', colorDomain: ((graph.available || {})[{ zone: 'zones', environment: 'environments' }[state.colorBy]] || []).map((x) => x.name), edgeClass: (e) => borderClass(e, state.borders) });
   const oldPos = keepPositions ? new Map(cy.nodes().map((n) => [n.id(), { ...n.position() }])) : null;
   cy.elements().remove();
@@ -361,7 +365,7 @@ function updateStats(el) {
   setHTML(s, html`${fmtNum(n)} nodes · ${fmtNum(cy.edges().length)} edges${state.borders !== 'none' ? ` · ${fmtNum(crossing)} crossing` : ''}${hidden ? html` · <a href="#" id="show-all" title="Small edges are hidden to keep the map readable">${fmtNum(hidden)} small hidden, show</a>` : ''}${graph.infra?.hidden_servers ? html` · ${infraNote()}` : ''}`);
   bindInfraShow(el, s);
   const sa = s.querySelector('#show-all');
-  if (sa) sa.onclick = (ev) => { ev.preventDefault(); state.showAll = true; redraw(el, false); };
+  if (sa) sa.onclick = (ev) => { ev.preventDefault(); state.showAll = true; if (graph.hidden_edges) load(el); else redraw(el, false); };
 }
 
 let lastScale = null;
@@ -557,7 +561,7 @@ async function showNode(el, node) {
   };
   // flows of this node
   if (r.collapsed) {
-    setHTML(p.querySelector('#node-flows'), html`<div class="faint small">${r.ips.length} external addresses are grouped into this node. Switch External → “Each IP” to inspect them individually.</div>`);
+    setHTML(p.querySelector('#node-flows'), html`<div class="faint small">${fmtNum(r.endpoint_count)} external addresses are grouped into this node. Switch External → “Each IP” to inspect them individually.</div>`);
     return;
   }
   if (!flowQuery.application && !flowQuery.ip) { setHTML(p.querySelector('#node-flows'), ''); return; }

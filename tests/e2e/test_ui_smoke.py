@@ -388,6 +388,21 @@ def test_inventory_endpoint_core_service(page):
     no_errors(page)
 
 
+def test_flow_map_loads_all_edges_on_request(page):
+    page.route("**/api/v1/graph?*", lambda r: r.continue_(url=r.request.url.replace("max_edges=80", "max_edges=5")))
+    goto(page, "map")
+    page.wait_for_selector("#show-all")
+    assert cy_counts(page)["edges"] <= 5
+    hidden = int(page.inner_text("#show-all").split()[0])
+    assert hidden > 0
+    with page.expect_request(lambda r: "/graph?" in r.url and "max_edges=0" in r.url):
+        page.click("#show-all")
+    page.wait_for_function("() => document.querySelector('#cy')._cy.edges().length > 5")
+    page.wait_for_selector("#show-all", state="detached")
+    page.unroute("**/api/v1/graph?*")
+    no_errors(page)
+
+
 def test_flow_map_borders(page):
     goto(page, "map")
     ready = "() => { const c = document.querySelector('#cy')._cy; return c && c.nodes().length > 5; }"
