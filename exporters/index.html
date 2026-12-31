@@ -953,7 +953,7 @@ bad mapping), <code>3</code> output/API failure, <code>4</code> no input file ma
 <h2 id="output-records">Output records<a class="headerlink" href="#output-records" title="Permanent link">&para;</a></h2>
 <p>Each record has the canonical fields, in the CSV column order of <code>lohkaus.schemas.CANONICAL_FIELDS</code>
 (the list is copied into <code>syslog_exporter/__init__.py</code>, and a test checks that both stay the same):</p>
-<p><code>src_ip, dst_ip, src_port, dst_port, protocol, action, connections, bytes, packets, first_seen,
+<p><code>src_ip, dst_ip, src_port, dst_port, protocol, action, first_seen,
 last_seen, timestamp, src_hostname, dst_hostname, src_app, dst_app, src_zone, dst_zone, device,
 rule, application_hint, source, dst_fqdn, url, fqdn_only</code></p>
 <ul>
@@ -961,7 +961,7 @@ rule, application_hint, source, dst_fqdn, url, fqdn_only</code></p>
 <p><code>dst_fqdn</code> is the destination host name the client asked for (TLS SNI, HTTP Host, proxy
   CONNECT host, URL host, Azure Firewall application rule FQDN). With a name, <code>dst_ip</code> may be
   empty (FQDN-only record). <code>fqdn_only: true</code> marks records that only add a name to traffic a
-  firewall log already counts (Squid, PAN-OS URL logs); the server keeps them for the internet
+  firewall log already lists (Squid, PAN-OS URL logs); the server keeps them for the internet
   egress view and does not add them to flows. <code>url</code> is not written: its host becomes <code>dst_fqdn</code>.</p>
 </li>
 <li>
@@ -973,8 +973,8 @@ rule, application_hint, source, dst_fqdn, url, fqdn_only</code></p>
 <li>Timestamps are written as ISO-8601 in UTC.</li>
 </ul>
 <p><strong>Aggregation</strong> is on by default. Records are grouped by <code>(src_ip, dst_ip, protocol, dst_port,
-action, dst_fqdn, fqdn_only)</code> within one run (or one flush in follow/listen mode). For each group, <code>connections</code>,
-<code>bytes</code> and <code>packets</code> are summed, and <code>first_seen</code>/<code>last_seen</code> are the min/max event time.
+action, dst_fqdn, fqdn_only)</code> within one run (or one flush in follow/listen mode). For each group,
+<code>first_seen</code>/<code>last_seen</code> are the min/max event time.
 <code>device</code>, <code>rule</code>, the zones, the hostnames and <code>application_hint</code> come from the last event.</p>
 <h2 id="supported-vendors-and-messages">Supported vendors and messages<a class="headerlink" href="#supported-vendors-and-messages" title="Permanent link">&para;</a></h2>
 <table>
@@ -991,7 +991,7 @@ action, dst_fqdn, fqdn_only)</code> within one run (or one flush in follow/liste
 <td><code>paloalto</code></td>
 <td>PAN-OS TRAFFIC syslog CSV, 8.x–11.x</td>
 <td><code>end</code>, <code>drop</code>, <code>deny</code> (and <code>start</code> with <code>--count-session-start</code>)</td>
-<td>Field index map in <code>parsers/paloalto.py</code>: 7 src, 8 dst, 11 rule, 14 app, 16/17 zones, 23 repeat count (= connections), 24/25 ports, 29 proto, 30 action, 31 bytes, 34 packets, 46 session end reason, 52 device name. Actions <code>allow</code> → allow; <code>deny</code>, <code>drop</code>, <code>drop-icmp</code>, <code>reset-client/server/both</code> → deny. THREAT <code>url</code> logs (URL filtering) become <code>fqdn_only</code> records with the URL host as <code>dst_fqdn</code> (field 31); other THREAT/SYSTEM/CONFIG lines are skipped.</td>
+<td>Field index map in <code>parsers/paloalto.py</code>: 7 src, 8 dst, 11 rule, 14 app, 16/17 zones, 24/25 ports, 29 proto, 30 action, 46 session end reason, 52 device name. Actions <code>allow</code> → allow; <code>deny</code>, <code>drop</code>, <code>drop-icmp</code>, <code>reset-client/server/both</code> → deny. THREAT <code>url</code> logs (URL filtering) become <code>fqdn_only</code> records with the URL host as <code>dst_fqdn</code> (field 31); other THREAT/SYSTEM/CONFIG lines are skipped.</td>
 </tr>
 <tr>
 <td><code>cef</code></td>
@@ -1003,25 +1003,25 @@ action, dst_fqdn, fqdn_only)</code> within one run (or one flush in follow/liste
 <td><code>leef</code></td>
 <td>LEEF 1.0/2.0 (tab, <code>\|</code>, or a delimiter declared in LEEF 2.0)</td>
 <td>every event with src+dst</td>
-<td>Handles PAN-OS LEEF fields (<code>SourceZone</code>, <code>RuleName</code>, <code>totalBytes</code>, ...).</td>
+<td>Handles PAN-OS LEEF fields (<code>SourceZone</code>, <code>RuleName</code>, ...).</td>
 </tr>
 <tr>
 <td><code>fortinet</code></td>
 <td>FortiOS key=value, <code>type="traffic"</code></td>
 <td>everything except <code>action=start</code></td>
-<td>accept/close/timeout/server-rst/client-rst → allow; deny/blocked/ip-conn → deny. Time from <code>eventtime</code> (s/ms/µs/ns) or <code>date</code>+<code>time</code>+<code>tz</code>. Bytes = sentbyte+rcvdbyte. Zones = <code>srcintf</code>/<code>dstintf</code>. Rule = <code>policyname</code> or <code>policyid</code>. <code>hostname</code> (HTTP Host / SNI) → <code>dst_fqdn</code>.</td>
+<td>accept/close/timeout/server-rst/client-rst → allow; deny/blocked/ip-conn → deny. Time from <code>eventtime</code> (s/ms/µs/ns) or <code>date</code>+<code>time</code>+<code>tz</code>. Zones = <code>srcintf</code>/<code>dstintf</code>. Rule = <code>policyname</code> or <code>policyid</code>. <code>hostname</code> (HTTP Host / SNI) → <code>dst_fqdn</code>.</td>
 </tr>
 <tr>
 <td><code>cisco</code></td>
 <td>ASA / FTD <code>%ASA-</code>/<code>%FTD-</code></td>
-<td>302014/302016 teardown (TCP/UDP, with bytes), 302021 (ICMP), 106001, 106006/7, 106015, 106023, 106100 denied (hit-cnt = connections), 710002/710003, FTD 430003</td>
+<td>302014/302016 teardown (TCP/UDP), 302021 (ICMP), 106001, 106006/7, 106015, 106023, 106100 denied, 710002/710003, FTD 430003</td>
 <td>Built messages (302013/15/20) are not counted. They only record the direction of each connection id, so a teardown can tell initiator from responder (inbound: first endpoint is the source; outbound: the second). If a teardown arrives without its built message, the side with the lower port is taken as the responder. With <code>--count-session-start</code>, built and 430002 are counted and teardown/430003 are skipped. Either way a connection is never counted twice.</td>
 </tr>
 <tr>
 <td><code>checkpoint</code></td>
 <td>Log Exporter <code>[key:"value"; ...]</code> and LEA/legacy key=value</td>
 <td>logs with src+dst</td>
-<td>Keys: action (Accept → allow; Drop/Reject/Block → deny), src, dst, s_port, service (a port or a name), proto, origin (device), rule_name, inzone/outzone, time (epoch), client_* bytes and packets. CEF output is handled by the <code>cef</code> parser.</td>
+<td>Keys: action (Accept → allow; Drop/Reject/Block → deny), src, dst, s_port, service (a port or a name), proto, origin (device), rule_name, inzone/outzone, time (epoch). CEF output is handled by the <code>cef</code> parser.</td>
 </tr>
 <tr>
 <td><code>juniper</code></td>
@@ -1032,14 +1032,14 @@ action, dst_fqdn, fqdn_only)</code> within one run (or one flush in follow/liste
 <tr>
 <td><code>nsx</code></td>
 <td>VMware NSX distributed firewall packet logs (<code>dfwpktlogs</code>), NSX-V 6.x, NSX-T 3.x, NSX 4.x, with or without the <code>[nsx@6876 ...]</code> structured data</td>
-<td><code>TERM</code> (allowed session end, with packets and bytes) and <code>match DROP</code>/<code>REJECT</code> (<code>match PASS</code> with <code>--count-session-start</code>)</td>
-<td>Fields: <code>INET</code>/<code>INET6</code>, <code>match</code> + action or <code>TERM</code>, <code>[ruleset/]rule-id</code>, direction, length, protocol (<code>TCP</code>, <code>UDP</code>, <code>ICMP</code>, <code>PROTO n</code>), <code>src[/port]-&gt;dst[/port]</code>, TERM counters <code>pkts/pkts bytes/bytes</code>. Rule = the numeric rule id, which the NSX ruleset import keeps as the rule id, so hits count per rule. Device = ESXi host from the syslog header. Enable logging on the DFW rules you want to see.</td>
+<td><code>TERM</code> (allowed session end) and <code>match DROP</code>/<code>REJECT</code> (<code>match PASS</code> with <code>--count-session-start</code>)</td>
+<td>Fields: <code>INET</code>/<code>INET6</code>, <code>match</code> + action or <code>TERM</code>, <code>[ruleset/]rule-id</code>, direction, length, protocol (<code>TCP</code>, <code>UDP</code>, <code>ICMP</code>, <code>PROTO n</code>), <code>src[/port]-&gt;dst[/port]</code>. Rule = the numeric rule id, which the NSX ruleset import keeps as the rule id, so hits count per rule. Device = ESXi host from the syslog header. Enable logging on the DFW rules you want to see.</td>
 </tr>
 <tr>
 <td><code>pfsense</code></td>
 <td>pfSense / OPNsense <code>filterlog</code> CSV, IPv4 and IPv6</td>
 <td>every line (one line = first packet of a state)</td>
-<td>pass → allow; block/reject → deny. Rule = tracker id. Zone = interface. Bytes = IP length.</td>
+<td>pass → allow; block/reject → deny. Rule = tracker id. Zone = interface.</td>
 </tr>
 <tr>
 <td><code>iptables</code></td>
@@ -1090,8 +1090,8 @@ use <code>--assume-tz</code> (default UTC). Use <code>--assume-tz local</code> w
 <span class="p">}</span>
 </code></pre></div>
 <p><code>fields</code> adds key names in front of the built-in ones (<code>"replace": true</code> uses only yours).
-Canonical names you can map: <code>src_ip dst_ip src_port dst_port protocol action bytes bytes_in
-bytes_out packets packets_in packets_out connections timestamp src_zone dst_zone device rule
+Canonical names you can map: <code>src_ip dst_ip src_port dst_port protocol action timestamp
+src_zone dst_zone device rule
 application_hint src_hostname dst_hostname src_app dst_app</code>. Key matching ignores case and <code>-</code>/<code>_</code>/<code>.</code>.
 <code>match</code> limits the generic parser to lines that match a regex. An INI form with sections
 <code>[fields]</code>, <code>[actions]</code>, <code>[options]</code> and <code>[iptables_actions]</code> works too
@@ -1138,8 +1138,7 @@ with rsyslog <code>omprog</code>.</p>
     <span class="k">def</span><span class="w"> </span><span class="nf">parse</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">env</span><span class="p">):</span>             <span class="c1"># -&gt; list of records ([] = recognised but not counted)</span>
         <span class="n">f</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"="</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span> <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="n">env</span><span class="o">.</span><span class="n">message</span><span class="o">.</span><span class="n">split</span><span class="p">()</span> <span class="k">if</span> <span class="s2">"="</span> <span class="ow">in</span> <span class="n">x</span><span class="p">)</span>
         <span class="n">rec</span> <span class="o">=</span> <span class="n">make_record</span><span class="p">(</span><span class="n">env</span><span class="p">,</span> <span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"src"</span><span class="p">),</span> <span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"dst"</span><span class="p">),</span> <span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"sport"</span><span class="p">),</span> <span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"dport"</span><span class="p">),</span>
-                          <span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"proto"</span><span class="p">),</span> <span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"verdict"</span><span class="p">),</span> <span class="n">bytes_</span><span class="o">=</span><span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"bytes"</span><span class="p">),</span>
-                          <span class="n">rule</span><span class="o">=</span><span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"rule"</span><span class="p">),</span> <span class="n">src_zone</span><span class="o">=</span><span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"from"</span><span class="p">),</span> <span class="n">dst_zone</span><span class="o">=</span><span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"to"</span><span class="p">))</span>
+                          <span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"proto"</span><span class="p">),</span> <span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"verdict"</span><span class="p">),</span> <span class="n">rule</span><span class="o">=</span><span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"rule"</span><span class="p">),</span> <span class="n">src_zone</span><span class="o">=</span><span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"from"</span><span class="p">),</span> <span class="n">dst_zone</span><span class="o">=</span><span class="n">f</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"to"</span><span class="p">))</span>
         <span class="k">return</span> <span class="p">[</span><span class="n">rec</span><span class="p">]</span> <span class="k">if</span> <span class="n">rec</span> <span class="k">else</span> <span class="p">[]</span>
 </code></pre></div>
 <p><code>make_record</code> checks the IPs, normalises action, protocol and ports, and defaults <code>timestamp</code>
@@ -1167,8 +1166,7 @@ the exporter output through the real app.</p>
   no connection) is reported as a deny flow.</li>
 <li>PAN-OS: only the default (BSD/CSV) syslog format, plus CEF/LEEF if you configured those custom
   formats. Other custom formats need <code>--mapping</code> with the <code>kv</code> parser. Addresses are pre-NAT.</li>
-<li>iptables/pfSense log packets, not sessions. <code>connections</code> counts logged packets, so log only
-  NEW/SYN packets for meaningful numbers.</li>
+<li>iptables/pfSense log packets, not sessions. Log only NEW/SYN packets to keep the logs small.</li>
 <li>NVIDIA/Mellanox switches: Onyx ACLs have no per-flow syslog, and switch flow telemetry (sFlow)
   is not a syslog format, so there is no Onyx parser. Cumulus Linux ACL rules with a <code>LOG</code> action
   write netfilter kernel lines, which the <code>iptables</code> parser reads (<code>--iptables-action</code> maps the
@@ -1177,7 +1175,7 @@ the exporter output through the real app.</p>
   not write them, use <code>--count-session-start</code> to count <code>match PASS</code> instead.</li>
 <li>Azure Firewall: application rule logs carry the FQDN, not the destination IP, so they are not
   flows. Network, NAT and (with explicit IP destinations) legacy records are.</li>
-<li>Aggregation is per run or per flush. The server aggregates further on import.</li>
+<li>Aggregation is per run or per flush. The server stores each flow once.</li>
 <li>RFC 3164 timestamps have no zone. Set <code>--assume-tz</code> to match your syslog server.</li>
 <li>The built-in listener has no TLS (RFC 5425) and no rate limiting. For production ingestion,
   put rsyslog or syslog-ng in front and read their files.</li>

@@ -704,10 +704,10 @@
 <p>Akvorado collects flows from routers and switches, enriches them and stores them in ClickHouse. Lohkaus reads
 the raw <code>flows</code> table and imports one time window at a time. Use it <strong>next to</strong> firewall logs, not instead of them:</p>
 <ul>
-<li><strong>Sampled data.</strong> Volumes are scaled by <code>SamplingRate</code>, but at 1:1000 rare flows (backups, monitoring, failover) can be
+<li><strong>Sampled data.</strong> At 1:1000 rare flows (backups, monitoring, failover) can be
   missing entirely. Do not generate firewall rules from a sampled source alone.</li>
 <li><strong>No firewall semantics.</strong> No rule name, App-ID or FQDN. Rule analysis and the internet egress view still need firewall
-  or proxy logs. <code>connections</code> is the number of request-direction flow records, an estimate.</li>
+  or proxy logs.</li>
 <li><strong>One-way flows are folded.</strong> For TCP / UDP / SCTP a record whose source port is lower than its destination port is
   treated as the reply and flipped, so the server (lower port) becomes <code>dst_ip</code> / <code>dst_port</code> and each conversation is one edge.</li>
 <li><strong>Action</strong> comes from IPFIX <code>forwardingStatus</code>: 128–191 (dropped) = <code>deny</code>, 192–255 (consumed by the device) = <code>unknown</code>,
@@ -755,8 +755,9 @@ lohkaus<span class="w"> </span>import-akvorado<span class="w"> </span>--since<sp
 lohkaus<span class="w"> </span>import-akvorado<span class="w"> </span>--netname-as<span class="w"> </span>app<span class="w">                     </span><span class="c1"># Akvorado network names -&gt; applications</span>
 </code></pre></div>
 <p>Without <code>--since</code> / <code>since</code> the window starts at the newest <code>last_seen</code> already stored for the source and ends one minute
-ago, so repeated runs never count the same traffic twice. One run returns at most 500,000 aggregated rows
-(<code>--max-rows</code>); the result says <code>truncated: true</code> when it hit the cap.</p>
+ago, so repeated runs read only what is new. One run returns at most 500,000 aggregated rows
+(<code>--max-rows</code>); the result says <code>truncated: true</code> when it hit the cap, and the next run
+continues from there.</p>
 <p><code>--netname-as app|zone</code> uses the <code>SrcNetName</code> / <code>DstNetName</code> attributes from Akvorado's <code>networks</code> configuration as
 application or zone names.</p>
 <h3 id="offline-handoff-no-network-path-to-clickhouse">Offline handoff (no network path to ClickHouse)<a class="headerlink" href="#offline-handoff-no-network-path-to-clickhouse" title="Permanent link">&para;</a></h3>
