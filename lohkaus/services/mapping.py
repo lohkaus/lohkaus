@@ -21,6 +21,7 @@ from functools import lru_cache
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from ..dbcompat import dialect_name, row_chunks, row_in
 from ..models import CidrMapping, Endpoint
 from .names import Names
 
@@ -158,8 +159,9 @@ def apply_mappings(
             yield from db.execute(select(*cols)).all()
         else:
             ip_list = list(dict.fromkeys(ips))
-            for i in range(0, len(ip_list), CHUNK):
-                yield from db.execute(select(*cols).where(Endpoint.ip.in_(ip_list[i : i + CHUNK]))).all()
+            dialect = dialect_name(db)
+            for part in row_chunks([(ip,) for ip in ip_list], dialect, CHUNK):
+                yield from db.execute(select(*cols).where(row_in((Endpoint.ip,), part, dialect))).all()
 
     names = Names(db)
     changes: list[dict] = []

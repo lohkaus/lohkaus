@@ -45,6 +45,8 @@ def init_engine(url: str | None = None) -> Engine:
     kwargs: dict = {"future": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
+    elif url.startswith("mssql+pyodbc"):
+        kwargs["fast_executemany"] = True  # else imports send one row or a few hundred parameters at a time
     _engine = create_engine(url, **kwargs)
     if url.startswith("sqlite"):
 

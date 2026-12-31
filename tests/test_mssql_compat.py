@@ -13,7 +13,7 @@ from sqlalchemy.schema import CreateIndex, CreateTable
 
 from lohkaus import db as dbmod
 from lohkaus.db import Base, add_column_ddl
-from lohkaus.dbcompat import MSSQL_MAX_PARAMS, chunks, pair_in
+from lohkaus.dbcompat import MSSQL_MAX_PARAMS, chunks, row_chunks, row_in
 from lohkaus.models import ApiToken, AuditLog, Endpoint, Flow, SegmentationPolicy
 
 DIALECT = mssql.dialect()
@@ -75,10 +75,11 @@ def test_key_statements_compile():
     assert "ORDER BY" in s
     s = sql(select(AuditLog).order_by(AuditLog.id.desc()).limit(10).offset(0))
     assert "ORDER BY" in s
-    # row-value IN is not T-SQL: pair_in falls back to OR of ANDs
-    s = sql(select(Flow.id).where(pair_in(Flow.src_ip, Flow.dst_ip, [("a", "b"), ("c", "d")], "mssql")))
-    assert "IN (" not in s and " OR " in s
-    assert "IN" in str(select(Flow.id).where(pair_in(Flow.src_ip, Flow.dst_ip, [("a", "b")], "sqlite")))
+    # row-value IN is not T-SQL: row_in sends the rows as one JSON parameter
+    s = sql(select(Flow.id).where(row_in((Flow.src_ip, Flow.dst_ip), [("a", "b"), ("c", "d")], "mssql")))
+    assert "IN (" not in s and "OPENJSON(:row_keys_1) WITH (k0 VARCHAR(64) '$[0]', k1 VARCHAR(64) '$[1]')" in s
+    assert "k.k0 = flows.src_ip AND k.k1 = flows.dst_ip" in s
+    assert "IN" in str(select(Flow.id).where(row_in((Flow.src_ip, Flow.dst_ip), [("a", "b")], "sqlite")))
     # bulk insert / update compile
     sql(insert(Flow))
     sql(update(Endpoint).where(Endpoint.id == 1).values(zone="x"))
@@ -99,12 +100,13 @@ def test_chunks_keep_params_below_limit():
     for part in chunks(ips):
         compiled = select(Endpoint.ip).where(Endpoint.ip.in_(part)).compile(dialect=DIALECT)
         assert len(compiled.params) + 10 < MSSQL_MAX_PARAMS
-    from lohkaus.services.ingest import CHUNK
-
-    pairs = [(f"a{i}", f"b{i}") for i in range(CHUNK)]
-    compiled = select(Flow.id).where(Flow.id > 1, pair_in(Flow.src_ip, Flow.dst_ip, pairs, "mssql")) \
-        .compile(dialect=DIALECT)
-    assert len(compiled.params) < MSSQL_MAX_PARAMS
+    pairs = [(f"a{i}", f"b{i}") for i in range(30_000)]
+    parts = list(row_chunks(pairs, "mssql"))
+    assert [len(p) for p in parts] == [20_000, 10_000] and max(map(len, row_chunks(pairs, "sqlite"))) == 400
+    # two lists in one statement, one parameter each
+    compiled = select(Flow.id).where(row_in((Flow.src_ip, Flow.dst_ip), parts[0], "mssql"),
+                                     row_in((Flow.id,), [(1,)], "mssql")).compile(dialect=DIALECT)
+    assert len(compiled.params) == 2
 
 
 @pytest.fixture()

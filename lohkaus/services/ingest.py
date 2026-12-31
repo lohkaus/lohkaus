@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from sqlalchemy import func, insert, select, update
 from sqlalchemy.orm import Session
 
-from ..dbcompat import chunks, dialect_name, pair_in
+from ..dbcompat import dialect_name, row_chunks, row_in
 from ..models import Application, DnsRecord, Endpoint, Flow, FlowSource, FqdnFlow, ImportBatch, Source
 from ..schemas import FlowRecord, ImportResult
 from .formats import _ParseError
@@ -24,7 +24,7 @@ from .fqdn import clean_fqdn, host_from_url, port_from_url
 from .mapping import apply_mappings, load_matcher
 
 BATCH_SIZE = 20_000
-CHUNK = 400  # keys per preload query (2 bound params each for pairs; < 2100 params for SQL Server)
+CHUNK = 400  # names per lookup (< 2100 params for SQL Server)
 MAX_ERRORS = 50
 # What a source logs about a flow (columns of ``flow_sources``).
 SOURCE_FIELDS = ("device", "rule", "src_zone", "dst_zone", "application_hint")
@@ -292,12 +292,12 @@ class _Importer:
         for sid, rows in by_source.items():
             existing: dict[tuple, tuple] = {}
             pairs = list({(k[0], k[1]) for k in rows})
-            for i in range(0, len(pairs), CHUNK):
+            for part in row_chunks(pairs, dialect):
                 stmt = select(
                     FqdnFlow.id, FqdnFlow.src_ip, FqdnFlow.dst_ip, FqdnFlow.fqdn, FqdnFlow.protocol,
                     FqdnFlow.dst_port, FqdnFlow.action, FqdnFlow.first_seen, FqdnFlow.last_seen,
                 ).where(FqdnFlow.source_id == sid,
-                        pair_in(FqdnFlow.src_ip, FqdnFlow.dst_ip, pairs[i : i + CHUNK], dialect))
+                        row_in((FqdnFlow.src_ip, FqdnFlow.dst_ip), part, dialect))
                 for row in self.db.execute(stmt):
                     existing[tuple(row[1:7])] = row
             for key, agg in rows.items():
@@ -322,9 +322,9 @@ class _Importer:
         pairs = list({(k[0], k[1]) for k in keys})
         dialect = dialect_name(self.db)
         out: dict[tuple, tuple] = {}
-        for i in range(0, len(pairs), CHUNK):
+        for part in row_chunks(pairs, dialect):
             stmt = select(Flow.id, Flow.first_seen, Flow.last_seen, Flow.src_ip, Flow.dst_ip, Flow.protocol,
-                          Flow.dst_port, Flow.action).where(pair_in(Flow.src_ip, Flow.dst_ip, pairs[i : i + CHUNK], dialect))
+                          Flow.dst_port, Flow.action).where(row_in((Flow.src_ip, Flow.dst_ip), part, dialect))
             for row in self.db.execute(stmt):
                 out[tuple(row[3:])] = row
         return out
@@ -341,8 +341,9 @@ class _Importer:
         existing = self._flow_rows(flows)
         inserts = [{"src_ip": k[0], "dst_ip": k[1], "protocol": k[2], "dst_port": k[3], "action": k[4], **f}
                    for k, f in flows.items() if k not in existing]
-        updates = [self._seen(existing[k][0], self.new_flows, existing[k][1:3], f)
-                   for k, f in flows.items() if k in existing]
+        updates = [new for k, f in flows.items() if k in existing
+                   and (new := self._seen(existing[k][0], self.new_flows, existing[k][1:3], f))
+                   != {"id": existing[k][0], "first_seen": as_utc(existing[k][1]), "last_seen": as_utc(existing[k][2])}]
         if updates:
             self.db.execute(update(Flow), updates)
         if inserts:
@@ -351,10 +352,10 @@ class _Importer:
 
         # what each source logged about them
         seen: dict[tuple[int, int], datetime] = {}
-        ids = [row[0] for k, row in existing.items() if k in flows]
-        for part in chunks(ids):
+        dialect = dialect_name(self.db)
+        for part in row_chunks([(row[0],) for k, row in existing.items() if k in flows], dialect, 1000):
             for flow_id, sid, last in self.db.execute(
-                    select(FlowSource.flow_id, FlowSource.source_id, FlowSource.last_seen).where(FlowSource.flow_id.in_(part))):
+                    select(FlowSource.flow_id, FlowSource.source_id, FlowSource.last_seen).where(row_in((FlowSource.flow_id,), part, dialect))):
                 seen[(flow_id, sid)] = as_utc(last)
         new: list[dict] = []
         groups: dict[tuple, list[dict]] = {}  # bulk UPDATE by primary key needs uniform dicts
@@ -375,12 +376,12 @@ class _Importer:
 
     def _flush_endpoints(self, eps: dict[str, dict]) -> None:
         self.ensure_apps({e["app"] for e in eps.values() if e["app"]})
-        ips = list(eps)
+        dialect = dialect_name(self.db)
         existing: dict[str, tuple] = {}
-        for i in range(0, len(ips), CHUNK * 2):
+        for part in row_chunks([(ip,) for ip in eps], dialect, 1000):
             for row in self.db.execute(
                 select(Endpoint.id, Endpoint.ip, Endpoint.hostname, Endpoint.application_id,
-                       Endpoint.first_seen, Endpoint.last_seen).where(Endpoint.ip.in_(ips[i : i + CHUNK * 2]))
+                       Endpoint.first_seen, Endpoint.last_seen).where(row_in((Endpoint.ip,), part, dialect))
             ):
                 existing[row[1]] = row
         inserts: list[dict] = []
@@ -412,9 +413,9 @@ def upsert_dns(db: Session, items: dict[tuple[str, str], dict], origin: str = "d
     keys = list(items)
     existing: dict[tuple[str, str], tuple] = {}
     dialect = dialect_name(db)
-    for i in range(0, len(keys), CHUNK):
+    for part in row_chunks(keys, dialect):
         stmt = select(DnsRecord.id, DnsRecord.fqdn, DnsRecord.ip, DnsRecord.first_seen,
-                      DnsRecord.last_seen).where(pair_in(DnsRecord.fqdn, DnsRecord.ip, keys[i : i + CHUNK], dialect))
+                      DnsRecord.last_seen).where(row_in((DnsRecord.fqdn, DnsRecord.ip), part, dialect))
         for row in db.execute(stmt):
             existing[(row[1], row[2])] = row
     inserts, updates = [], []

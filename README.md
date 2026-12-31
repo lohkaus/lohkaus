@@ -199,7 +199,7 @@ An AI chat app or coding agent can also review a recommendation, with no AI API 
 | Microsoft SQL Server / Azure SQL | `mssql+pyodbc://user:pw@host:1433/lohkaus?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes` | `pip install -e ".[mssql]"` (pyodbc) **plus** the [Microsoft ODBC Driver 18 for SQL Server](https://learn.microsoft.com/sql/connect/odbc/download-odbc-driver-for-sql-server) (`msodbcsql18` package on Linux) |
 | SQL Server via pymssql | `mssql+pymssql://user:pw@host:1433/lohkaus` | `pip install pymssql` (no ODBC driver needed) |
 
-Create the empty database first (`CREATE DATABASE lohkaus`); tables are created on start and later columns are added automatically (`ALTER TABLE .. ADD ..`). On SQL Server, drop `TrustServerCertificate=yes` once the server has a trusted certificate; for Entra ID authentication add `&Authentication=ActiveDirectoryMsi` (or `ActiveDirectoryPassword`) to the URL. Special characters in the password must be URL-encoded. Queries are kept portable: IN-lists are chunked below SQL Server's 2100-parameter limit, no row-value `IN`, booleans compared with `= 1`, paging always ordered (`tests/test_mssql_compat.py` compiles the schema and key statements for SQL Server).
+Create the empty database first (`CREATE DATABASE lohkaus`); tables are created on start and later columns are added automatically (`ALTER TABLE .. ADD ..`). On SQL Server, drop `TrustServerCertificate=yes` once the server has a trusted certificate; for Entra ID authentication add `&Authentication=ActiveDirectoryMsi` (or `ActiveDirectoryPassword`) to the URL. Special characters in the password must be URL-encoded. Queries are kept portable: IN-lists are chunked below SQL Server's 2100-parameter limit or sent as JSON (`OPENJSON`, SQL Server 2016 or later), no row-value `IN`, booleans compared with `= 1`, paging always ordered (`tests/test_mssql_compat.py` compiles the schema and key statements for SQL Server).
 
 ## Authentication
 
@@ -254,7 +254,7 @@ python3 -m syslog_exporter ... --source fw-dc1 --api-key nfv_...      # sent as 
 
 ## Docker
 
-Released images are published to `ghcr.io/lohkaus/lohkaus` (tags `latest`, `0.9`, `0.9.26`, for linux/amd64 and linux/arm64). Each [GitHub release](https://github.com/lohkaus/lohkaus/releases) ships a `docker-compose.yml` pinned to its image, the Swarm stack and the syslog exporter `.pyz`. To publish a release, push a `vX.Y.Z` tag (see `.github/workflows/release.yml`).
+Released images are published to `ghcr.io/lohkaus/lohkaus` (tags `latest`, `0.9`, `0.9.27`, for linux/amd64 and linux/arm64). Each [GitHub release](https://github.com/lohkaus/lohkaus/releases) ships a `docker-compose.yml` pinned to its image, the Swarm stack and the syslog exporter `.pyz`. To publish a release, push a `vX.Y.Z` tag (see `.github/workflows/release.yml`).
 
 The image includes the SQLite, PostgreSQL and SQL Server (ODBC Driver 18) drivers, both AI providers and OIDC support. Every `LOHKAUS_*`, `ANTHROPIC_*` and `OPENAI_*` setting can also be read from a file by setting `<NAME>_FILE`, for example from Docker secrets: `LOHKAUS_DATABASE_URL_FILE=/run/secrets/lohkaus_db_url`. The file wins over a plain `<NAME>` value (the image itself sets `LOHKAUS_DATABASE_URL` to SQLite in `/data`), and a file that cannot be read stops startup instead of falling back to SQLite.
 
@@ -280,7 +280,7 @@ SQL Server needs about 2 GB of RAM. To run only the app on SQLite instead, use `
 printf '%s' 'mssql+pyodbc://lohkaus:PASSWORD@sql01.example.com:1433/lohkaus?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes' \
   | docker secret create lohkaus_db_url -
 openssl rand -hex 32 | docker secret create lohkaus_session_secret -
-LOHKAUS_IMAGE=ghcr.io/lohkaus/lohkaus:0.9.26 docker stack deploy -c deploy/swarm/stack.yml lohkaus
+LOHKAUS_IMAGE=ghcr.io/lohkaus/lohkaus:0.9.27 docker stack deploy -c deploy/swarm/stack.yml lohkaus
 ```
 
 The database must already exist. The SQL login needs `db_ddladmin`, because tables are created and upgraded on startup, plus `db_datareader` and `db_datawriter`. Sessions and OIDC login state live in signed cookies, so any replica can serve any request. Put a TLS-terminating proxy in front and set `LOHKAUS_PUBLIC_URL` when you use OIDC.
