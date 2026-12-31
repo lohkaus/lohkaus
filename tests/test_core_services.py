@@ -12,8 +12,8 @@ def app(name, zone="app", n=2, **extra):
 
 
 def edge(a, b, c, port=443, proto="tcp"):
-    return {"source": f"app:{a}", "target": f"app:{b}", "connections": c, "bytes": c * 10, "actions": ["allow"],
-            "services": [{"protocol": proto, "port": port, "connections": c}]}
+    return {"source": f"app:{a}", "target": f"app:{b}", "flows": c, "actions": ["allow"],
+            "services": [{"protocol": proto, "port": port, "flows": c}]}
 
 
 def shop(**dns_extra):
@@ -134,8 +134,8 @@ def test_api_lists_and_marks_core_services(client):
     recs = []
     for i in range(6):
         recs.append({"src_ip": f"10.1.0.{i + 10}", "dst_ip": "10.9.0.53", "protocol": "udp", "dst_port": 53,
-                     "connections": 10})
-    recs.append({"src_ip": "10.1.0.10", "dst_ip": "10.1.0.11", "dst_port": 443, "connections": 5})
+                     })
+    recs.append({"src_ip": "10.1.0.10", "dst_ip": "10.1.0.11", "dst_port": 443})
     assert client.post("/api/v1/flows/import", json={"source": "fw", "flows": recs}).status_code == 200
     body = client.get("/api/v1/core-services").json()
     item = next(x for x in body["items"] if x["ips"] == ["10.9.0.53"])
@@ -224,8 +224,8 @@ def test_plan_evaluation_limits_ad_ports_to_the_domain():
     nodes = [ep("10.0.0.1", "corp.example", "10.0.0.0/24", core_service="directory"),
              ep("10.0.1.1", "corp.example", "10.0.1.0/24"), ep("10.0.2.1", "lab.example", "10.0.2.0/24"),
              ep("10.0.3.1", None, "10.0.3.0/24"), ep("10.0.3.2", "corp.example", "10.0.3.0/24")]
-    edges = [{"source": f"ip:{c}", "target": "ip:10.0.0.1", "connections": 5, "actions": ["allow"],
-              "services": [{"protocol": "tcp", "port": 389, "connections": 5}]}
+    edges = [{"source": f"ip:{c}", "target": "ip:10.0.0.1", "flows": 5, "actions": ["allow"],
+              "services": [{"protocol": "tcp", "port": 389, "flows": 5}]}
              for c in ("10.0.1.1", "10.0.2.1", "10.0.3.1")]
     cur = compare({"nodes": nodes, "edges": edges}, [], None)["layouts"]["current"]
     allowed = {r["src_subnet"] for r in cur["firewall_rules"] if r["action"] == "allow"}

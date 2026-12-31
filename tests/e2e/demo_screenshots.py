@@ -141,8 +141,6 @@ def main() -> None:
         if want("labels"):
             pg.goto(f"{a.base}/#/inventory/labels")
             pg.wait_for_selector("#lbl-table tbody tr")
-            pg.click("#lbl-suggest button[type=submit]")
-            pg.wait_for_selector("#lbl-sugg-table tbody tr")
             shot("labels")
         if want("core-services"):
             pg.goto(f"{a.base}/#/inventory/core")

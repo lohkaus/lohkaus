@@ -2,8 +2,8 @@
 
 * **Risky crossings**: observed allowed traffic on ports ransomware and attackers use to move laterally
   (SMB, RDP, WinRM, SSH, Telnet, RPC, NetBIOS, VNC, FTP) that crosses an environment, zone or subnet
-  border, or comes from outside. Each gets a score from the port's weight, the border it crosses, its
-  volume and the destination's known vulnerabilities. MSDTC (tcp/135 from a SQL server to an application server,
+  border, or comes from outside. Each gets a score from the port's weight, the border it crosses and the
+  destination's known vulnerabilities. MSDTC (tcp/135 from a SQL server to an application server,
   ``core_services.msdtc_callbacks``) is how distributed transactions work and is left out.
 * **Host scores** (0-100): vulnerabilities (highest CVSS, critical / high count, from an imported Tenable /
   Qualys scan), lateral exposure (distinct hosts reaching it on risky ports across a border) and internet
@@ -21,7 +21,6 @@ findings ``[{ip, cve, cvss, severity, port, protocol, title}]`` (see ``analysis/
 from __future__ import annotations
 
 import ipaddress
-import math
 from collections import defaultdict
 from typing import Any, Iterable
 
@@ -124,22 +123,21 @@ def risky_crossings(graph: dict[str, Any], vulns: dict[str, dict[str, Any]] | No
             if r is None or msdtc != (core_services.is_msdtc(sv) and (str(e["source"]), str(e["target"])) in expected):
                 continue
             name, weight = r
-            conns = int(sv.get("connections") or 0)
             dst_ip = _node_ip(t)
             v = vulns.get(dst_ip or "", {})
             factor = max(CROSSING_FACTOR[c] for c in crossings)
-            score = weight * factor * (1 + math.log10(1 + conns) / 3) * (1 + float(v.get("max_cvss") or 0) / 10)
+            score = weight * factor * (1 + float(v.get("max_cvss") or 0) / 10)
             rows.append({
                 "src": _node_ip(s) or s.get("label"), "src_label": s.get("label"), "src_application": s.get("application"),
                 "src_zone": s.get("zone"), "src_environment": s.get("environment"),
                 "dst": dst_ip or t.get("label"), "dst_label": t.get("label"), "dst_application": t.get("application"),
                 "dst_zone": t.get("zone"), "dst_environment": t.get("environment"),
                 "protocol": str(sv.get("protocol")).lower(), "port": int(sv.get("port")), "service": name,
-                "crossings": crossings, "connections": conns,
+                "crossings": crossings,
                 "dst_max_cvss": v.get("max_cvss") or None,
                 "score": round(score, 1),
             })
-    rows.sort(key=lambda r: (-r["score"], -r["connections"], str(r["src"]), str(r["dst"])))
+    rows.sort(key=lambda r: (-r["score"], str(r["src"]), str(r["dst"]), r["port"]))
     return rows
 
 
@@ -360,9 +358,7 @@ def recommendation_risk(graph: dict[str, Any], result: dict[str, Any]) -> dict[s
     open_risky = risky_rules(rules)
     return {
         "current_risky_crossings": len(crossings),
-        "current_risky_connections": sum(c["connections"] for c in crossings),
         "target_risky_rules": len(open_risky),
-        "target_risky_connections": sum(int(r.get("connections") or 0) for r in open_risky),
         "current_mean_reach": mean_reach(current_reach(graph)),
         "target_mean_reach": mean_reach(tgt),
     }

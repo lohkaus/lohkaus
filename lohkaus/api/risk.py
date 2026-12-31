@@ -26,7 +26,7 @@ router = APIRouter(prefix="/api/v1/risk", tags=["risk"])
 
 CROSSING_FIELDS = ["score", "service", "protocol", "port", "src", "src_label", "src_application", "src_zone",
                    "src_environment", "dst", "dst_label", "dst_application", "dst_zone", "dst_environment",
-                   "crossings", "connections", "dst_max_cvss"]
+                   "crossings", "dst_max_cvss"]
 
 
 def _graph(db: Session, source: str | None = None) -> dict[str, Any]:
@@ -86,13 +86,11 @@ def risk_overview(source: str | None = None, limit: int = Query(500, ge=1, le=co
     crossings = core.filter_crossings(crossings, types)
     by_service: dict[str, dict[str, int]] = {}
     for c in crossings:
-        s = by_service.setdefault(c["service"], {"flows": 0, "connections": 0})
+        s = by_service.setdefault(c["service"], {"flows": 0})
         s["flows"] += 1
-        s["connections"] += c["connections"]
     return {
         "summary": {
             "risky_crossings": len(crossings),
-            "risky_connections": sum(c["connections"] for c in crossings),
             "from_internet": by_type["external"],
             "across_environments": by_type["environment"],
             "across_zones": by_type["zone"],

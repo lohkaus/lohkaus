@@ -137,13 +137,13 @@ def _node_ip(n: dict[str, Any]) -> str | None:
 
 
 def _services(counter: Counter) -> list[dict[str, Any]]:
-    return [{"protocol": p, "port": port, "connections": c}
+    return [{"protocol": p, "port": port, "flows": c}
             for (p, port), c in sorted(counter.items(), key=lambda kv: (-kv[1], str(kv[0][0]), kv[0][1] if kv[0][1] is not None else -1))[:MAX_SERVICES]]
 
 
 def _add_services(counter: Counter, edge: dict[str, Any]) -> None:
     for s in edge.get("services") or []:
-        counter[(s.get("protocol"), s.get("port"))] += s.get("connections") or 0
+        counter[(s.get("protocol"), s.get("port"))] += s.get("flows") or 0
 
 
 def _region_meta(r: dict[str, Any]) -> dict[str, Any]:
@@ -167,7 +167,7 @@ def overview(regions: list[dict[str, Any]], graph: dict[str, Any],
     region_of_node: dict[str, str] = {}
     stats: dict[str, dict[str, Any]] = defaultdict(lambda: {
         "endpoints": 0, "external_endpoints": 0, "applications": set(), "subnets": set(),
-        "connections_within": 0, "bytes_within": 0, "connections_out": 0, "connections_in": 0, "bytes_out": 0, "bytes_in": 0})
+        "flows_within": 0, "flows_out": 0, "flows_in": 0})
     range_counts: Counter = Counter()
     subnet_regions: dict[str, Counter] = defaultdict(Counter)
     app_regions: dict[str, Counter] = defaultdict(Counter)
@@ -221,27 +221,22 @@ def overview(regions: list[dict[str, Any]], graph: dict[str, Any],
     subnet_rows.sort(key=lambda x: _net_order(x["cidr"]))
 
     pairs: dict[tuple[str, str], dict[str, Any]] = {}
-    total = cross = cross_bytes = 0
+    total = cross = 0
     for e in graph.get("edges", []):
         a, b = region_of_node.get(str(e["source"])), region_of_node.get(str(e["target"]))
         if a is None or b is None:
             continue
-        c, by = e.get("connections") or 0, e.get("bytes") or 0
+        c = e.get("flows") or 0
         total += c
         if a == b:
-            stats[a]["connections_within"] += c
-            stats[a]["bytes_within"] += by
+            stats[a]["flows_within"] += c
             continue
         cross += c
-        cross_bytes += by
-        stats[a]["connections_out"] += c
-        stats[a]["bytes_out"] += by
-        stats[b]["connections_in"] += c
-        stats[b]["bytes_in"] += by
-        p = pairs.setdefault((a, b), {"source": a, "target": b, "connections": 0, "bytes": 0, "edges": 0,
+        stats[a]["flows_out"] += c
+        stats[b]["flows_in"] += c
+        p = pairs.setdefault((a, b), {"source": a, "target": b, "flows": 0, "edges": 0,
                                       "services": Counter()})
-        p["connections"] += c
-        p["bytes"] += by
+        p["flows"] += c
         p["edges"] += 1
         _add_services(p["services"], e)
 
@@ -266,7 +261,7 @@ def overview(regions: list[dict[str, Any]], graph: dict[str, Any],
                                 "environment": n.get("environment"), "subnet": n.get("subnet"),
                                 "network": _neighbourhood(a)} for a, n in unmapped_servers[:MAX_SERVERS]]
     matrix = sorted(({**{k: v for k, v in p.items() if k != "services"}, "services": _services(p["services"])}
-                     for p in pairs.values()), key=lambda p: (-p["connections"], p["source"], p["target"]))
+                     for p in pairs.values()), key=lambda p: (-p["flows"], p["source"], p["target"]))
     spanning_subnets = sorted(({"subnet": sn, "regions": [{"region": k, "endpoints": v} for k, v in c.most_common()]}
                                for sn, c in subnet_regions.items() if len(c) > 1), key=lambda x: x["subnet"])
     spanning_apps = sorted(({"application": a, "regions": [{"region": k, "endpoints": v} for k, v in c.most_common()]}
@@ -285,7 +280,7 @@ def overview(regions: list[dict[str, Any]], graph: dict[str, Any],
             "regions": len(regions),
             "endpoints": sum(s["endpoints"] for s in stats.values()),
             "unmapped_endpoints": stats[UNMAPPED]["endpoints"] if UNMAPPED in stats else 0,
-            "connections": total, "cross_region_connections": cross, "cross_region_bytes": cross_bytes,
+            "flows": total, "cross_region_flows": cross,
         },
         "warnings": warnings,
     }
@@ -517,36 +512,31 @@ def migrate(
     def region_after(nid: str) -> str:
         return target["name"] if node_ip.get(nid) in moved else region_before(nid)
 
-    before = {"cross_region_connections": 0, "cross_region_bytes": 0}
-    after = {"cross_region_connections": 0, "cross_region_bytes": 0}
+    before = after = 0
     matrix_after: dict[tuple[str, str], dict[str, Any]] = {}
     left_behind: dict[tuple[str, str, str], dict[str, Any]] = {}
-    now_local = {"connections": 0, "bytes": 0, "edges": 0}
+    now_local = {"flows": 0, "edges": 0}
     peers: dict[str, dict[str, Any]] = {}
-    moved_conns = 0
+    moved_flows = 0
     for e in graph.get("edges", []):
         s, t = str(e["source"]), str(e["target"])
         if s not in node_ip or t not in node_ip:
             continue
-        c, by = e.get("connections") or 0, e.get("bytes") or 0
+        c = e.get("flows") or 0
         rb_s, rb_t, ra_s, ra_t = region_before(s), region_before(t), region_after(s), region_after(t)
         if rb_s != rb_t:
-            before["cross_region_connections"] += c
-            before["cross_region_bytes"] += by
+            before += c
         if ra_s != ra_t:
-            after["cross_region_connections"] += c
-            after["cross_region_bytes"] += by
-            p = matrix_after.setdefault((ra_s, ra_t), {"source": ra_s, "target": ra_t, "connections": 0, "bytes": 0, "edges": 0})
-            p["connections"] += c
-            p["bytes"] += by
+            after += c
+            p = matrix_after.setdefault((ra_s, ra_t), {"source": ra_s, "target": ra_t, "flows": 0, "edges": 0})
+            p["flows"] += c
             p["edges"] += 1
         sm, tm = node_ip[s] in moved, node_ip[t] in moved
         if not (sm or tm):
             continue
-        moved_conns += c
+        moved_flows += c
         if rb_s != rb_t and ra_s == ra_t:
-            now_local["connections"] += c
-            now_local["bytes"] += by
+            now_local["flows"] += c
             now_local["edges"] += 1
         if sm != tm and ra_s != ra_t and rb_s == rb_t:
             mv, peer = (s, t) if sm else (t, s)
@@ -554,9 +544,8 @@ def migrate(
             key = (_label(mv_ep, mv), _label(peer_ep, peer), region_after(peer))
             row = left_behind.setdefault(key, {"moved": key[0], "peer": key[1], "peer_region": key[2],
                                                "peer_external": peer_ep is None, "direction": set(),
-                                               "connections": 0, "bytes": 0, "services": Counter()})
-            row["connections"] += c
-            row["bytes"] += by
+                                               "flows": 0, "services": Counter()})
+            row["flows"] += c
             row["direction"].add("out" if sm else "in")
             _add_services(row["services"], e)
         if sm != tm:
@@ -565,17 +554,16 @@ def migrate(
             if peer_ep is not None:  # internal endpoint that stays: a candidate to move along
                 k = peer_ep.get("application") and f"app:{peer_ep['application']}" or f"ip:{peer_ep['ip']}"
                 row = peers.setdefault(k, {"key": k, "label": _label(peer_ep, peer), "application": peer_ep.get("application"),
-                                           "region": region_before(peer), "connections": 0, "bytes": 0, "endpoints": set()})
-                row["connections"] += c
-                row["bytes"] += by
+                                           "region": region_before(peer), "flows": 0, "endpoints": set()})
+                row["flows"] += c
                 row["endpoints"].add(peer_ep["ip"])
 
     left = sorted(({**{k: v for k, v in r.items() if k not in ("services", "direction")},
                     "direction": "both" if len(r["direction"]) > 1 else next(iter(r["direction"])),
                     "services": _services(r["services"])} for r in left_behind.values()),
-                  key=lambda r: (-r["connections"], r["moved"], r["peer"]))
+                  key=lambda r: (-r["flows"], r["moved"], r["peer"]))
     suggestions = sorted(({**{k: v for k, v in r.items() if k != "endpoints"}, "endpoints": len(r["endpoints"])}
-                          for r in peers.values()), key=lambda r: (-r["connections"], r["label"]))
+                          for r in peers.values()), key=lambda r: (-r["flows"], r["label"]))
 
     # ---- the target layout as a re-subnet plan
     app_targets: dict[str, set[str]] = defaultdict(set)
@@ -618,20 +606,18 @@ def migrate(
             "new_subnets": len(groups),
             "unallocated_subnets": sum(1 for n in cidrs.values() if n is None),
             "addresses_allocated": sum(cidrs[n].num_addresses for n in cidrs if cidrs[n] is not None),
-            "connections_touching_moved": moved_conns,
-            "cross_region_before": before["cross_region_connections"],
-            "cross_region_after": after["cross_region_connections"],
-            "cross_region_bytes_before": before["cross_region_bytes"],
-            "cross_region_bytes_after": after["cross_region_bytes"],
-            "now_local_connections": now_local["connections"],
-            "left_behind_connections": sum(r["connections"] for r in left),
+            "flows_touching_moved": moved_flows,
+            "cross_region_before": before,
+            "cross_region_after": after,
+            "now_local_flows": now_local["flows"],
+            "left_behind_flows": sum(r["flows"] for r in left),
             "first_host_offset": offset,
         },
         "subnets": subnets,
         "moves": moves,
         "left_behind": left[:MAX_ROWS],
         "now_local": now_local,
-        "matrix_after": sorted(matrix_after.values(), key=lambda p: (-p["connections"], p["source"], p["target"]))[:MAX_ROWS],
+        "matrix_after": sorted(matrix_after.values(), key=lambda p: (-p["flows"], p["source"], p["target"]))[:MAX_ROWS],
         "suggestions": suggestions[:50],
         "plan": plan,
         "warnings": warnings,

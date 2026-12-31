@@ -81,9 +81,6 @@ class Aggregator:
             cur["last_seen"] = ts
             self.flows[key] = cur
             return
-        cur["connections"] += rec.get("connections", 1)
-        cur["bytes"] += rec.get("bytes", 0)
-        cur["packets"] += rec.get("packets", 0)
         if ts is not None:
             if cur["first_seen"] is None or ts < cur["first_seen"]:
                 cur["first_seen"] = ts

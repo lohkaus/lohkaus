@@ -12,10 +12,10 @@ Two open-source projects plug into Lohkaus at its existing seams:
 Akvorado collects flows from routers and switches, enriches them and stores them in ClickHouse. Lohkaus reads
 the raw `flows` table and imports one time window at a time. Use it **next to** firewall logs, not instead of them:
 
-* **Sampled data.** Volumes are scaled by `SamplingRate`, but at 1:1000 rare flows (backups, monitoring, failover) can be
+* **Sampled data.** At 1:1000 rare flows (backups, monitoring, failover) can be
   missing entirely. Do not generate firewall rules from a sampled source alone.
 * **No firewall semantics.** No rule name, App-ID or FQDN. Rule analysis and the internet egress view still need firewall
-  or proxy logs. `connections` is the number of request-direction flow records, an estimate.
+  or proxy logs.
 * **One-way flows are folded.** For TCP / UDP / SCTP a record whose source port is lower than its destination port is
   treated as the reply and flipped, so the server (lower port) becomes `dst_ip` / `dst_port` and each conversation is one edge.
 * **Action** comes from IPFIX `forwardingStatus`: 128–191 (dropped) = `deny`, 192–255 (consumed by the device) = `unknown`,
@@ -48,8 +48,9 @@ lohkaus import-akvorado --netname-as app                     # Akvorado network 
 ```
 
 Without `--since` / `since` the window starts at the newest `last_seen` already stored for the source and ends one minute
-ago, so repeated runs never count the same traffic twice. One run returns at most 500,000 aggregated rows
-(`--max-rows`); the result says `truncated: true` when it hit the cap.
+ago, so repeated runs read only what is new. One run returns at most 500,000 aggregated rows
+(`--max-rows`); the result says `truncated: true` when it hit the cap, and the next run
+continues from there.
 
 `--netname-as app|zone` uses the `SrcNetName` / `DstNetName` attributes from Akvorado's `networks` configuration as
 application or zone names.

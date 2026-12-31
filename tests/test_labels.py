@@ -61,8 +61,8 @@ def test_label_policy_renders_apps_instead_of_addresses():
         return {"id": f"app:{name}", "label": name, "type": "application", "application": name, "zone": zone,
                 "endpoint_count": n, "ips": [f"10.{len(name)}.0.{i}" for i in range(n)], "labels": {"app": name, "zone": zone}}
     g = {"nodes": [app("web", "dmz"), app("db", "data")],
-         "edges": [{"source": "app:web", "target": "app:db", "connections": 10, "bytes": 1, "actions": ["allow"],
-                    "services": [{"protocol": "tcp", "port": 5432, "connections": 10}]}]}
+         "edges": [{"source": "app:web", "target": "app:db", "flows": 10, "actions": ["allow"],
+                    "services": [{"protocol": "tcp", "port": 5432, "flows": 10}]}]}
     res = recommend(g, [{"name": "z", "kind": "zone_isolation", "params": {"zones": []}}])
     sub = {s["name"]: s for s in res["subnets"]}
     assert all(s["labels"]["app"] in s["applications"] for s in sub.values())
@@ -76,8 +76,8 @@ def test_label_policy_renders_apps_instead_of_addresses():
 
 
 def _seed(client):
-    flows = [{"src_ip": "10.0.0.3", "dst_ip": "10.0.0.9", "dst_port": 443, "connections": 40},
-             {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.9", "dst_port": 443, "connections": 5}]
+    flows = [{"src_ip": "10.0.0.3", "dst_ip": "10.0.0.9", "dst_port": 443},
+             {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.9", "dst_port": 443}]
     assert client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows}).status_code == 200
     servers = "name,ip,application,environment\nhel-prd-web01,10.0.0.1,,\nshop-01,10.0.0.9,shop,prod\n"
     r = client.post(f"{API}/servers/import", content=servers, headers={"content-type": "text/csv"})

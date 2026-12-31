@@ -387,7 +387,7 @@ function serviceDetail(s) {
       <div>Without a matching host name: ${f.defaults.length ? f.defaults.map((d) => html`<span class="badge warn">${d.pool || 'missing pool'}</span> ${d.paths.length ? html`<span class="faint">${d.paths.join(', ')}</span> ` : ''}${d.backend_apps.length ? html`→ ${d.backend_apps.map((x) => html`<span class="badge accent">${x}</span> `)}` : ''} `) : html`<span class="badge good">rejected (no default)</span>`}</div></div>`)}
     ${s.names.length ? html`<div>Names pointing here: ${list(s.names, 12)}</div>` : ''}
     ${s.leaked_names.length ? html`<div>Revealed names not in public DNS: ${list(s.leaked_names, 10)}</div>` : ''}
-    ${obs.length ? html`<div>Observed connections from the internet: ${obs.map(([k, v]) => html`<span class="badge ${k === 'deny' ? 'bad' : ''}">${k} ${fmtNum(v)}</span> `)}</div>` : ''}
+    ${obs.length ? html`<div>Observed flows from the internet: ${obs.map(([k, v]) => html`<span class="badge ${k === 'deny' ? 'bad' : ''}">${k} ${fmtNum(v)}</span> `)}</div>` : ''}
   </div>`;
 }
 

@@ -14,10 +14,10 @@ from lohkaus.services import akvorado
 
 ROWS = [
     {"src_ip": "10.0.0.5", "dst_ip": "10.0.1.10", "protocol": 6, "dst_port": 443, "action": "allow", "device": "r1",
-     "src_net": "web", "dst_net": "api", "connections": "3", "bytes": "6000000", "packets": "18000",
+     "src_net": "web", "dst_net": "api",
      "first_seen": "2026-12-20T08:00:00Z", "last_seen": "2026-12-20T08:10:00Z"},
     {"src_ip": "fd00::1", "dst_ip": "fd00::2", "protocol": 58, "dst_port": -1, "action": "deny", "device": "r2",
-     "src_net": "", "dst_net": "", "connections": 1, "bytes": 51200, "packets": 512,
+     "src_net": "", "dst_net": "",
      "first_seen": "2026-12-20T08:02:00Z", "last_seen": "2026-12-20T08:02:00Z"},
 ]
 
@@ -41,7 +41,7 @@ CFG = akvorado.ClickHouseConfig(url="http://ch:8123", user="ro", password="pw", 
 
 def test_query_shape_and_identifiers():
     q = akvorado.build_query("default", "flows", 1000)
-    assert "FROM default.flows" in q and "Bytes * SamplingRate" in q and "LIMIT 1000" in q
+    assert "FROM default.flows" in q and "Bytes" not in q and "LIMIT 1000" in q
     assert "{since:DateTime}" in q and "SrcPort < DstPort" in q
     with pytest.raises(akvorado.AkvoradoError):
         akvorado.build_query("default; DROP TABLE x", "flows")
@@ -49,7 +49,7 @@ def test_query_shape_and_identifiers():
 
 def test_rows_to_records_netname_modes():
     recs = list(akvorado.rows_to_records(ROWS, "app"))
-    assert recs[0]["src_app"] == "web" and recs[0]["dst_app"] == "api" and recs[0]["bytes"] == 6_000_000
+    assert recs[0]["src_app"] == "web" and recs[0]["dst_app"] == "api"
     assert "src_app" not in recs[1]
     recs = list(akvorado.rows_to_records(ROWS, "zone"))
     assert recs[0]["src_zone"] == "web"
@@ -71,11 +71,12 @@ def test_import_and_incremental_window(session):
     akvorado.import_from_akvorado(session, CFG, "akv", until=until + timedelta(hours=1), client=fake.client())
     assert fake.calls[1].url.params["param_since"] == "2026-12-20 08:10:00"
 
-    from lohkaus.models import Flow, Source
+    from lohkaus.models import Flow, FlowSource, Source
     src = session.query(Source).filter_by(name="akv").one()
     assert src.kind == "akvorado"
     f = session.query(Flow).filter_by(src_ip="10.0.0.5").one()
-    assert f.protocol == "tcp" and f.dst_port == 443 and f.device == "r1" and f.bytes == 12_000_000
+    assert f.protocol == "tcp" and f.dst_port == 443
+    assert session.query(FlowSource).filter_by(flow_id=f.id).one().device == "r1"
     assert session.query(Flow).filter_by(src_ip="fd00::1").one().action == "deny"
 
 
@@ -169,6 +170,6 @@ def test_clickhouse_sql_runs_on_real_engine():
     rows = [json.loads(line) for line in str(s.query(q, "JSONEachRow")).splitlines() if line.strip()]
     assert len(rows) == 2
     web = next(r for r in rows if r["dst_port"] == 443)
-    assert (web["src_ip"], web["dst_ip"], int(web["bytes"]), int(web["connections"])) == ("10.0.0.5", "10.0.1.10", 6_000_000, 1)
+    assert (web["src_ip"], web["dst_ip"]) == ("10.0.0.5", "10.0.1.10")
     icmp = next(r for r in rows if r["protocol"] == 58)
     assert icmp["action"] == "deny" and icmp["dst_port"] == -1

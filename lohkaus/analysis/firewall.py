@@ -3,12 +3,12 @@
 ``build_rules`` turns inter-subnet flows (prepared by the optimizer from the final
 assignment) into aggregated allow rules - one per (src subnet, dst subnet,
 protocol, port) - optionally collapsing *contiguous* ports into ranges, sorted by
-observed connections, followed by a final default-deny rule.
+observed flows, followed by a final default-deny rule.
 
 Rule dict (see docs/API.md)::
 
     {"id", "name", "src_subnet", "src_cidr", "dst_subnet", "dst_cidr", "protocol",
-     "port", "port_end", "action", "connections", "applications", "comment",
+     "port", "port_end", "action", "flows", "applications", "comment",
      "external_addresses"}
 
 ``port`` is None for "any port" (ICMP, protocol any...), ``port_end`` is set
@@ -62,7 +62,7 @@ RULE_KEYS = [
     "port",
     "port_end",
     "action",
-    "connections",
+    "flows",
     "applications",
     "comment",
     "external_addresses",
@@ -79,7 +79,7 @@ CSV_COLUMNS = [
     "protocol",
     "port",
     "port_end",
-    "connections",
+    "flows",
     "applications",
     "comment",
 ]
@@ -103,7 +103,7 @@ def build_rules(
 ) -> list[dict]:
     """Aggregate flows into allow rules (+ default deny).
 
-    ``flows``: [{"src_subnet", "dst_subnet", "services": [{"protocol", "port", "connections", "port_end"?}],
+    ``flows``: [{"src_subnet", "dst_subnet", "services": [{"protocol", "port", "flows", "port_end"?}],
     "applications": ["a->b"], "external_addresses": [...]}]; ``cidrs``: subnet name -> CIDR.
     Flows with ``callback`` (``msdtc`` traffic that a one-way boundary lets through) come before the ``deny`` entries
     with ``callbacks`` (one-way boundaries), and after every other deny.
@@ -118,9 +118,9 @@ def build_rules(
             port = sv.get("port")
             port = int(port) if port is not None and int(port) >= 0 else None
             key = (src, dst, proto, port, sv.get("port_end"), bool(f.get("callback")))
-            rec = agg.setdefault(key, {"connections": 0.0, "applications": set(), "external": set(), "msdtc": True})
+            rec = agg.setdefault(key, {"flows": 0.0, "applications": set(), "external": set(), "msdtc": True})
             rec["msdtc"] = rec["msdtc"] and bool(f.get("msdtc"))  # only when all of its traffic is
-            rec["connections"] += float(sv.get("connections") or 0)
+            rec["flows"] += float(sv.get("flows") or 0)
             rec["applications"].update(f.get("applications") or [])
             rec["external"].update(f.get("external_addresses") or [])
 
@@ -148,11 +148,11 @@ def build_rules(
         for run in runs:
             apps: set[str] = set()
             ext: set[str] = set()
-            conns = 0.0
+            count = 0.0
             for _, rec in run:
                 apps |= rec["applications"]
                 ext |= rec["external"]
-                conns += rec["connections"]
+                count += rec["flows"]
             first, last = run[0][0], end or run[-1][0]
             raw.append(
                 {
@@ -164,7 +164,7 @@ def build_rules(
                     "port": first,
                     "port_end": last if last != first else None,
                     "action": "allow",
-                    "connections": int(round(conns)),
+                    "flows": max(1, round(count)) if count else 0,
                     "applications": sorted(apps),
                     "external_addresses": sorted(ext)[:MAX_LISTED_ADDRESSES],
                     "callback": callback,
@@ -174,7 +174,7 @@ def build_rules(
 
     raw.sort(
         key=lambda r: (
-            -r["connections"],
+            -r["flows"],
             r["src_subnet"],
             r["dst_subnet"],
             r["protocol"],
@@ -194,7 +194,7 @@ def build_rules(
             "src_subnet": d["src_subnet"], "src_cidr": cidrs.get(d["src_subnet"], ANY),
             "dst_subnet": d["dst_subnet"], "dst_cidr": cidrs.get(d["dst_subnet"], ANY),
             "protocol": str(d.get("protocol") or ANY).lower(), "port": d.get("port"), "port_end": d.get("port_end"),
-            "action": "deny", "connections": 0, "applications": [], "external_addresses": [],
+            "action": "deny", "flows": 0, "applications": [], "external_addresses": [],
             "deny_comment": d.get("comment") or "deny", "callbacks": bool(d.get("callbacks")),
         })
     raw = ([d for d in denies if not d["callbacks"]] + [r for r in raw if r["callback"]]
@@ -205,7 +205,7 @@ def build_rules(
         r["id"] = i
         r["name"] = f"{r['src_subnet']}_to_{r['dst_subnet']}_{r['protocol']}_{port}"
         apps = r["applications"]
-        r["comment"] = f"observed {r['connections']} connections" + (
+        r["comment"] = f"observed {r['flows']} flow(s)" + (
             f": {', '.join(apps[:5])}{' ...' if len(apps) > 5 else ''}" if apps else ""
         )
         if r["action"] == "deny":
@@ -235,7 +235,7 @@ def build_rules(
                 "port": None,
                 "port_end": None,
                 "action": "deny",
-                "connections": 0,
+                "flows": 0,
                 "applications": [],
                 "external_addresses": [],
                 "comment": "default deny: everything not explicitly allowed above",
@@ -510,7 +510,7 @@ def render_labels(rules: list[dict]) -> str:
         cons, prov = _scope(r, "src"), _scope(r, "dst")
         key = json.dumps([cons, prov, r["action"]], sort_keys=True)
         m = merged.setdefault(key, {"action": r["action"], "consumers": cons, "providers": prov, "services": [],
-                                    "connections": 0, "rules": []})
+                                    "flows": 0, "rules": []})
         svc = {"protocol": r["protocol"]}
         if r.get("port") is not None:
             svc["port"] = r["port"]
@@ -518,7 +518,7 @@ def render_labels(rules: list[dict]) -> str:
                 svc["port_end"] = r["port_end"]
         if svc not in m["services"]:
             m["services"].append(svc)
-        m["connections"] += int(r.get("connections") or 0)
+        m["flows"] += int(r.get("flows") or 0)
         m["rules"].append(r["name"])
     out = []
     for i, m in enumerate(merged.values(), start=1):

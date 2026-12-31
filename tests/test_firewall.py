@@ -22,15 +22,15 @@ def flow(src, dst, services, apps=("a->b",), ext=()):
 @pytest.fixture()
 def rules():
     flows = [
-        flow("dmz-web", "app-api", [{"protocol": "tcp", "port": 8443, "connections": 100}], ["web->api"]),
-        flow("dmz-web", "app-api", [{"protocol": "tcp", "port": 8443, "connections": 50}], ["web2->api"]),
-        flow("app-api", "db-sql", [{"protocol": "tcp", "port": p, "connections": 10} for p in (5432, 5433, 5434)]),
-        flow("app-api", "db-sql", [{"protocol": "tcp", "port": 6000, "connections": 1}]),
-        flow("app-api", "db-sql", [{"protocol": "icmp", "port": None, "connections": 2}]),
-        flow("dmz-web", "external", [{"protocol": "udp", "port": 53, "connections": 7}], ext=["8.8.8.8"]),
-        flow("external", "dmz-web", [{"protocol": "tcp", "port": 443, "connections": 900}], ext=["1.2.3.4"]),
-        flow("v6-net", "db-sql", [{"protocol": "any", "port": None, "connections": 3}]),
-        flow("db-sql", "db-sql", [{"protocol": "tcp", "port": 1, "connections": 999}]),  # intra: no rule
+        flow("dmz-web", "app-api", [{"protocol": "tcp", "port": 8443, "flows": 100}], ["web->api"]),
+        flow("dmz-web", "app-api", [{"protocol": "tcp", "port": 8443, "flows": 50}], ["web2->api"]),
+        flow("app-api", "db-sql", [{"protocol": "tcp", "port": p, "flows": 10} for p in (5432, 5433, 5434)]),
+        flow("app-api", "db-sql", [{"protocol": "tcp", "port": 6000, "flows": 1}]),
+        flow("app-api", "db-sql", [{"protocol": "icmp", "port": None, "flows": 2}]),
+        flow("dmz-web", "external", [{"protocol": "udp", "port": 53, "flows": 7}], ext=["8.8.8.8"]),
+        flow("external", "dmz-web", [{"protocol": "tcp", "port": 443, "flows": 900}], ext=["1.2.3.4"]),
+        flow("v6-net", "db-sql", [{"protocol": "any", "port": None, "flows": 3}]),
+        flow("db-sql", "db-sql", [{"protocol": "tcp", "port": 1, "flows": 999}]),  # intra: no rule
     ]
     return build_rules(flows, CIDRS)
 
@@ -38,12 +38,12 @@ def rules():
 def test_aggregation_and_sorting(rules):
     allow = [r for r in rules if r["action"] == "allow"]
     assert [r["id"] for r in rules] == list(range(1, len(rules) + 1))
-    assert allow[0]["connections"] == 900 and allow[0]["src_subnet"] == "external" and allow[0]["src_cidr"] == "any"
+    assert allow[0]["flows"] == 900 and allow[0]["src_subnet"] == "external" and allow[0]["src_cidr"] == "any"
     web_api = [r for r in allow if r["src_subnet"] == "dmz-web" and r["dst_subnet"] == "app-api"]
-    assert len(web_api) == 1 and web_api[0]["connections"] == 150
+    assert len(web_api) == 1 and web_api[0]["flows"] == 150
     assert web_api[0]["applications"] == ["web->api", "web2->api"]
     assert web_api[0]["name"] == "dmz-web_to_app-api_tcp_8443"
-    conns = [r["connections"] for r in allow]
+    conns = [r["flows"] for r in allow]
     assert conns == sorted(conns, reverse=True)
     assert not any(r["src_subnet"] == r["dst_subnet"] for r in allow)
 
@@ -51,12 +51,12 @@ def test_aggregation_and_sorting(rules):
 def test_contiguous_ports_collapsed_only(rules):
     db = [r for r in rules if r["dst_subnet"] == "db-sql" and r["protocol"] == "tcp"]
     rng = [r for r in db if r["port_end"]]
-    assert len(rng) == 1 and (rng[0]["port"], rng[0]["port_end"], rng[0]["connections"]) == (5432, 5434, 30)
+    assert len(rng) == 1 and (rng[0]["port"], rng[0]["port_end"], rng[0]["flows"]) == (5432, 5434, 30)
     assert any(r["port"] == 6000 and r["port_end"] is None for r in db)
 
 
 def test_no_collapse_option():
-    flows = [flow("a", "b", [{"protocol": "tcp", "port": p, "connections": 1} for p in (80, 81)])]
+    flows = [flow("a", "b", [{"protocol": "tcp", "port": p, "flows": 1} for p in (80, 81)])]
     assert len(build_rules(flows, {"a": "10.0.0.0/28", "b": "10.0.0.16/28"}, collapse_ports=False)) == 3
 
 

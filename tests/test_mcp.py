@@ -94,7 +94,7 @@ def test_modern_client_full_review(client, data):
     ctx = call(client, url, "get_review_context")["structuredContent"]
     assert ctx["based_on_recommendation"] == data["id"] and ctx["response_schema"]["required"]
     subnets = ctx["summary"]["subnets"]
-    assert subnets and ctx["summary"]["metrics"]["total_connections"] > 0
+    assert subnets and ctx["summary"]["metrics"]["total_flows"] > 0
     first = subnets[0]
     review = {
         "moves": [{"unit": "app:does-not-exist", "to_subnet": first["name"], "reason": "test"}],

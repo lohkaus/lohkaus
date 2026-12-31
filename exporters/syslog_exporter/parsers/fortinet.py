@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import List
 
 from ..common import parse_epoch, parse_kv, parse_timestamp, parse_tz
-from .base import Parser, make_record, register, sum_ints
+from .base import Parser, make_record, register
 
 
 def forti_time(kv) -> object:
@@ -57,8 +57,6 @@ class FortinetParser(Parser):
             action = "accept" if kv.get("utmaction", "").lower() != "block" else "deny"
         rec = make_record(
             env, kv.get("srcip"), kv.get("dstip"), kv.get("srcport"), kv.get("dstport"), kv.get("proto"), action,
-            bytes_=sum_ints(kv.get("sentbyte"), kv.get("rcvdbyte")),
-            packets=sum_ints(kv.get("sentpkt"), kv.get("rcvdpkt")),
             timestamp=forti_time(kv) or env.timestamp,
             src_zone=kv.get("srcintf"), dst_zone=kv.get("dstintf"),
             rule=kv.get("policyname") or kv.get("policyid"),

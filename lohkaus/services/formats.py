@@ -19,7 +19,7 @@ from ..schemas import CANONICAL_FIELDS
 FORMATS = ("csv", "ndjson", "json")
 
 # Fields produced on export (``timestamp`` is import-only: first/last_seen carry the window).
-# The FQDN fields live in the egress tables, not on aggregated flows.
+# The FQDN fields live in the egress tables, not on flows.
 EXPORT_FIELDS: list[str] = [f for f in CANONICAL_FIELDS
                             if f not in ("timestamp", "src_port", "dst_fqdn", "url", "fqdn_only")]
 

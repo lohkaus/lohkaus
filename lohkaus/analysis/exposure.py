@@ -222,7 +222,7 @@ def analyze(internetdb: list[dict], scans: list[dict], names: list[dict], lbs: l
     observed: dict[tuple, Counter] = defaultdict(Counter)
     for f in flows:
         if is_public(f.get("src_ip")):
-            observed[(f["dst_ip"], f.get("dst_port"))][f.get("action") or "unknown"] += f.get("connections") or 0
+            observed[(f["dst_ip"], f.get("dst_port"))][f.get("action") or "unknown"] += 1
 
     # ----------------------------------------------------------------- services (ip, port)
     scans_by: dict[tuple, list[dict]] = defaultdict(list)

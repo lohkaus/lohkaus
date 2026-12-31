@@ -32,8 +32,8 @@ def ext(ip):
 
 
 def edge(a, b, c, port=443, proto="tcp", src_prefix="app:", dst_prefix="app:"):
-    return {"source": f"{src_prefix}{a}", "target": f"{dst_prefix}{b}", "connections": c, "actions": ["allow"],
-            "services": [{"protocol": proto, "port": port, "connections": c}]}
+    return {"source": f"{src_prefix}{a}", "target": f"{dst_prefix}{b}", "flows": c, "actions": ["allow"],
+            "services": [{"protocol": proto, "port": port, "flows": c}]}
 
 
 def make(nodes, edges, policies=(), **params):

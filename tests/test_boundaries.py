@@ -19,8 +19,8 @@ def app(name, env, n=2):
 
 
 def edge(a, b, c, port, proto="tcp"):
-    return {"source": f"app:{a}", "target": f"app:{b}", "connections": c, "bytes": c, "actions": ["allow"],
-            "services": [{"protocol": proto, "port": port, "connections": c}]}
+    return {"source": f"app:{a}", "target": f"app:{b}", "flows": c, "actions": ["allow"],
+            "services": [{"protocol": proto, "port": port, "flows": c}]}
 
 
 def graph():
@@ -103,8 +103,8 @@ def test_api_validates_boundary_and_plans_honour_it(client):
     assert r.status_code == 201 and r.json()["params"]["services"] == ["tcp/445"]
     assert client.get(f"{API}/policies/boundary-presets").json()[0]["params"]["across"] == "env"
 
-    flows = [{"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 445, "connections": 5},
-             {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 443, "connections": 5}]
+    flows = [{"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 445},
+             {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 443}]
     assert client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows}).status_code == 200
     servers = "name,ip,environment,current_subnet\na,10.0.0.1,prod,10.0.0.0/24\nb,10.0.0.2,test,10.0.0.0/24\n"
     assert client.post(f"{API}/servers/import", content=servers, headers={"content-type": "text/csv"}).status_code == 200
@@ -122,8 +122,8 @@ def test_server_type_access_is_one_way():
     nodes = [{"id": f"app:{a}", "label": a, "type": "application", "application": a, "endpoint_count": 2, "zone": "z",
               "labels": {"type": t}, "ips": [f"10.0.{i}.{h}" for h in (1, 2)]}
              for i, (a, t) in enumerate((("shop", "WEB"), ("orders", "SQL"), ("batch", "APP")))]
-    edge = lambda s, d, port: {"source": f"app:{s}", "target": f"app:{d}", "connections": 10, "actions": ["allow"],  # noqa: E731
-                               "services": [{"protocol": "tcp", "port": port, "connections": 10}]}
+    edge = lambda s, d, port: {"source": f"app:{s}", "target": f"app:{d}", "flows": 10, "actions": ["allow"],  # noqa: E731
+                               "services": [{"protocol": "tcp", "port": port, "flows": 10}]}
     g = {"level": "application", "nodes": nodes,
          "edges": [edge("shop", "orders", 1433), edge("orders", "shop", 443), edge("orders", "batch", 8080)]}
     pol = [{"name": "web to sql", "kind": "server_type_access", "params": {"from": ["WEB"], "to": ["SQL"]}}]
@@ -151,10 +151,10 @@ def test_server_type_access_api_and_summary(client):
     # the server types come from CIDR mappings
     for cidr, stype in (("10.1.1.0/24", "WEB"), ("10.1.2.0/24", "SQL")):
         client.post(f"{API}/mappings", json={"cidr": cidr, "server_type": stype, "is_subnet": True})
-    flows = [{"src_ip": "10.1.1.1", "dst_ip": "10.1.2.1", "dst_port": 1433, "connections": 5}]
+    flows = [{"src_ip": "10.1.1.1", "dst_ip": "10.1.2.1", "dst_port": 1433}]
     client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows})
     req = lambda: client.get(f"{API}/summary").json()["requirements"][0]  # noqa: E731
     assert req()["kind_label"] == "Server type access" and req()["current"]["met"] is True
-    flows = [{"src_ip": "10.1.2.1", "dst_ip": "10.1.1.1", "dst_port": 443, "connections": 7}]
+    flows = [{"src_ip": "10.1.2.1", "dst_ip": "10.1.1.1", "dst_port": 443}]
     client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows})
-    assert req()["current"]["met"] is False and req()["current"]["forbidden_connections"] == 7
+    assert req()["current"]["met"] is False and req()["current"]["forbidden_flows"] == 1

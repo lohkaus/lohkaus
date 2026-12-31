@@ -288,11 +288,11 @@ def test_effective_values_patch_and_filters(client):
 # --------------------------------------------------------------------------- graph crossings
 
 FLOWS = [
-    {"src_ip": "10.0.0.1", "dst_ip": "10.0.1.1", "dst_port": 8080, "connections": 10},  # web(dmz) -> app(app)
-    {"src_ip": "10.0.1.1", "dst_ip": "10.0.2.1", "dst_port": 5432, "connections": 5},  # app -> db (same zone)
-    {"src_ip": "10.0.3.1", "dst_ip": "10.0.2.1", "dst_port": 5432, "connections": 3},  # test -> prod db
-    {"src_ip": "10.0.9.9", "dst_ip": "10.0.1.1", "dst_port": 8080, "connections": 2},  # unknown -> app
-    {"src_ip": "10.0.1.1", "dst_ip": "10.0.1.2", "dst_port": 8080, "connections": 4},  # intra app
+    {"src_ip": "10.0.0.1", "dst_ip": "10.0.1.1", "dst_port": 8080},  # web(dmz) -> app(app)
+    {"src_ip": "10.0.1.1", "dst_ip": "10.0.2.1", "dst_port": 5432},  # app -> db (same zone)
+    {"src_ip": "10.0.3.1", "dst_ip": "10.0.2.1", "dst_port": 5432},  # test -> prod db
+    {"src_ip": "10.0.9.9", "dst_ip": "10.0.1.1", "dst_port": 8080},  # unknown -> app
+    {"src_ip": "10.0.1.1", "dst_ip": "10.0.1.2", "dst_port": 8080},  # intra app
 ]
 SERVERS = (
     "name,ip,server_type,environment,zone,application\n"
@@ -367,17 +367,17 @@ def test_app_node_with_mixed_member_values(client):
 def test_crossings_endpoint_and_stats(crossing_env):
     client = crossing_env
     c = client.get(f"{API}/crossings", params={"type": "zone"}).json()
-    assert c["type"] == "zone" and c["total_connections"] == 24
-    assert c["crossing_connections"] == {"zone": 10} and c["unknown_connections"] == {"zone": 2}
+    assert c["type"] == "zone" and c["total_flows"] == 5
+    assert c["crossing_flows"] == {"zone": 1} and c["unknown_flows"] == {"zone": 1}
     (row,) = c["rows"]
-    assert (row["kind"], row["src"], row["dst"], row["connections"], row["flow_count"]) == ("zone", "dmz", "app", 10, 1)
-    assert row["services"] == [{"protocol": "tcp", "port": 8080, "connections": 10}]
+    assert (row["kind"], row["src"], row["dst"], row["flows"]) == ("zone", "dmz", "app", 1)
+    assert row["services"] == [{"protocol": "tcp", "port": 8080, "flows": 1}]
     assert row["applications"] == ["web->api"]
     a = client.get(f"{API}/crossings").json()
     assert {(r["kind"], r["src"], r["dst"]) for r in a["rows"]} == {("zone", "dmz", "app"), ("environment", "test", "prod")}
     assert client.get(f"{API}/crossings", params={"type": "x"}).status_code == 422
     s = client.get(f"{API}/stats").json()
-    assert s["zone_crossing_connections"] == 10 and s["environment_crossing_connections"] == 3
+    assert s["zone_crossing_flows"] == 1 and s["environment_crossing_flows"] == 1
     assert s["zone_crossing_pairs"] == 1 and s["environment_crossing_pairs"] == 1
 
 
@@ -407,14 +407,14 @@ def _graph():
     nodes = [node("shop", "web", "prod"), node("shop-test", "web", "test"), node("db", "data", "prod"),
              node("db-test", "data", "test"), node("tool", "web", None)]
     edges = [
-        {"source": "app:shop", "target": "app:shop-test", "connections": 1000, "actions": ["allow"],
-         "services": [{"protocol": "tcp", "port": 80, "connections": 1000}]},
-        {"source": "app:shop", "target": "app:db", "connections": 500, "actions": ["allow"],
-         "services": [{"protocol": "tcp", "port": 5432, "connections": 500}]},
-        {"source": "app:shop-test", "target": "app:db-test", "connections": 400, "actions": ["allow"],
-         "services": [{"protocol": "tcp", "port": 5432, "connections": 400}]},
-        {"source": "app:tool", "target": "app:shop", "connections": 900, "actions": ["allow"],
-         "services": [{"protocol": "tcp", "port": 22, "connections": 900}]},
+        {"source": "app:shop", "target": "app:shop-test", "flows": 1000, "actions": ["allow"],
+         "services": [{"protocol": "tcp", "port": 80, "flows": 1000}]},
+        {"source": "app:shop", "target": "app:db", "flows": 500, "actions": ["allow"],
+         "services": [{"protocol": "tcp", "port": 5432, "flows": 500}]},
+        {"source": "app:shop-test", "target": "app:db-test", "flows": 400, "actions": ["allow"],
+         "services": [{"protocol": "tcp", "port": 5432, "flows": 400}]},
+        {"source": "app:tool", "target": "app:shop", "flows": 900, "actions": ["allow"],
+         "services": [{"protocol": "tcp", "port": 22, "flows": 900}]},
     ]
     return {"level": "application", "nodes": nodes, "edges": edges}
 

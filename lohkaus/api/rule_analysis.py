@@ -21,7 +21,7 @@ from ..analysis.rule_analysis import (
     load_flows,
 )
 from ..analysis.rulesets import VENDORS, ParsedRuleset, Rule, RulesetError, normalize_vendor, nsx, parse_ruleset
-from ..models import Flow, Ruleset, RulesetAnalysis
+from ..models import FlowSource, Ruleset, RulesetAnalysis
 from .common import DB, iso, not_found
 
 router = APIRouter(prefix="/api/v1/rulesets", tags=["rulesets"])
@@ -58,7 +58,7 @@ async def import_ruleset(
     request: Request,
     name: str | None = Query(None, max_length=200),
     vendor: str = Query("auto", description="auto | " + " | ".join(VENDORS)),
-    device: str | None = Query(None, max_length=200, description="device name as in flow records (Flow.device)"),
+    device: str | None = Query(None, max_length=200, description="device name as in flow records (device)"),
     source: str | None = Query(None, max_length=200, description="default flow source to analyse against"),
     split_policies: bool = Query(False, description="NSX: create one ruleset per policy; returns {rulesets: [...]}"),
     db: Session = DB,
@@ -202,7 +202,7 @@ def analyze_ruleset(
     since: str | None = Query(None, description="ISO-8601 start (overrides window_days)"),
     until: str | None = Query(None, description="ISO-8601 end"),
     source: str | None = Query(None, description="flow source name (default: the ruleset's source)"),
-    device: str | None = Query(None, description="Flow.device filter; default: the ruleset's device when flows "
+    device: str | None = Query(None, description="device filter; default: the ruleset's device when flows "
                                                  "carry it, '*' = all devices"),
     broad_port_threshold: int = Query(DEFAULT_BROAD_PORT_THRESHOLD, ge=1, le=65535),
     aggregate_prefix: int = Query(24, ge=0, le=32, description="aggregate suggested sources to /N (0 = hosts)"),
@@ -216,7 +216,7 @@ def analyze_ruleset(
         dev_filter = None
     elif device:
         dev_filter = device
-    elif rs.device and db.scalar(select(func.count()).select_from(Flow).where(Flow.device == rs.device)):
+    elif rs.device and db.scalar(select(func.count()).select_from(FlowSource).where(FlowSource.device == rs.device)):
         dev_filter = rs.device
     t_since, t_until = _parse_dt(since, "since"), _parse_dt(until, "until")
     flows = load_flows(db, source=src_filter or None, device=dev_filter)

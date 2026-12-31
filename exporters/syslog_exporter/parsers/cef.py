@@ -37,7 +37,6 @@ LABEL_MAP = {
     "to zone": "dst_zone", "destination zone": "dst_zone", "dst zone": "dst_zone", "tozone": "dst_zone",
     "outzone": "dst_zone", "egress zone": "dst_zone", "destination security zone": "dst_zone",
     "application": "application_hint", "app": "application_hint", "application protocol": "application_hint",
-    "packets": "packets", "total packets": "packets", "packets total": "packets",
 }
 
 
@@ -99,7 +98,7 @@ class _KVFormat(Parser):
 
     def _fields(self, kv: Dict[str, str]) -> Dict[str, str]:
         f = self.fmap.resolve(kv)
-        for canon in ("rule", "src_zone", "dst_zone", "application_hint", "packets"):
+        for canon in ("rule", "src_zone", "dst_zone", "application_hint"):
             if kv.get("__" + canon):
                 f[canon] = kv["__" + canon]
         return f

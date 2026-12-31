@@ -18,13 +18,13 @@ SERVERS = (
     "tdb,10.0.3.2,db,test,data,db-test\n"
 )
 FLOWS = [
-    {"src_ip": "10.0.0.1", "dst_ip": "10.0.1.1", "dst_port": 8080, "connections": 10},
-    {"src_ip": "10.0.0.2", "dst_ip": "10.0.1.1", "dst_port": 8080, "connections": 6},
-    {"src_ip": "10.0.1.1", "dst_ip": "10.0.2.1", "dst_port": 5432, "connections": 5},
-    {"src_ip": "10.0.3.1", "dst_ip": "10.0.3.2", "dst_port": 5432, "connections": 4},
-    {"src_ip": "10.0.3.1", "dst_ip": "10.0.2.1", "dst_port": 5432, "connections": 3},  # test -> prod leak
-    {"src_ip": "10.0.9.9", "dst_ip": "10.0.1.1", "dst_port": 8080, "connections": 2},  # unmapped, no zone/env
-    {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 80, "connections": 1},  # intra web
+    {"src_ip": "10.0.0.1", "dst_ip": "10.0.1.1", "dst_port": 8080},
+    {"src_ip": "10.0.0.2", "dst_ip": "10.0.1.1", "dst_port": 8080},
+    {"src_ip": "10.0.1.1", "dst_ip": "10.0.2.1", "dst_port": 5432},
+    {"src_ip": "10.0.3.1", "dst_ip": "10.0.3.2", "dst_port": 5432},
+    {"src_ip": "10.0.3.1", "dst_ip": "10.0.2.1", "dst_port": 5432},  # test -> prod leak
+    {"src_ip": "10.0.9.9", "dst_ip": "10.0.1.1", "dst_port": 8080},  # unmapped, no zone/env
+    {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 80},  # intra web
 ]
 
 
@@ -76,12 +76,12 @@ def test_defaults_unchanged(env, session):
     assert node_ids(g) == {"app:web", "app:api", "app:db", "app:api-test", "app:db-test", "ip:10.0.9.9"}
     assert edge_ids(g) == {"app:web->app:api", "app:api->app:db", "app:api-test->app:db-test",
                            "app:api-test->app:db", "ip:10.0.9.9->app:api", "app:web->app:web"}
-    assert next(e for e in g["edges"] if e["id"] == "app:web->app:api")["connections"] == 16
+    assert next(e for e in g["edges"] if e["id"] == "app:web->app:api")["flows"] == 2
     # positional call (as used by analysis/service.py) still works and yields the same graph
     p = build_graph(session, "application", "allow", 0, None, True, None)
     assert edge_ids(p) == edge_ids(g) and node_ids(p) == node_ids(g)
     assert all("ips" in n for n in p["nodes"])
-    assert get(env, min_connections=5)["edges"] and all(e["connections"] >= 5 for e in get(env, min_connections=5)["edges"])
+    assert get(env, min_flows=2)["edges"] and all(e["flows"] >= 2 for e in get(env, min_flows=2)["edges"])
 
 
 def test_available_facets_ignore_filters(env):
@@ -89,12 +89,12 @@ def test_available_facets_ignore_filters(env):
     av = g["available"]
     envs = {x["name"]: x for x in av["environments"]}
     assert set(envs) == {"prod", "test"}
-    assert envs["test"]["endpoints"] == 2 and envs["test"]["connections"] == 7
-    assert envs["prod"]["connections"] == 10 + 6 + 5 + 3 + 2 + 1
+    assert envs["test"]["endpoints"] == 2 and envs["test"]["flows"] == 2
+    assert envs["prod"]["flows"] == 6
     assert {x["name"] for x in av["zones"]} == {"dmz", "app", "data"}
     apps = {x["name"]: x for x in av["applications"]}
     assert set(apps) == {"web", "api", "db", "api-test", "db-test"}
-    assert apps["web"]["endpoints"] == 2 and apps["web"]["connections"] == 17
+    assert apps["web"]["endpoints"] == 2 and apps["web"]["flows"] == 3
     assert g["filters"]["environment"] == ["test"] and g["filters"]["applications"] == ["db-test"]
 
 
@@ -144,29 +144,29 @@ def test_group_by_environment(env):
     assert prod["type"] == "group" and prod["label"] == "prod" and prod["environment"] == "prod"
     assert prod["member_count"] == 3 and prod["endpoint_count"] == 4
     assert {m["id"] for m in prod["members"]} == {"app:web", "app:api", "app:db"}
-    assert prod["internal_connections"] == 10 + 6 + 5 + 1
+    assert prod["internal_flows"] == 4
     assert nodes["ip:10.0.9.9"]["type"] == "unmapped"  # no environment -> stays an individual node
     assert edge_ids(g) == {"grp:environment:test->grp:environment:prod", "ip:10.0.9.9->grp:environment:prod"}
     leak = next(e for e in g["edges"] if e["source"] == "grp:environment:test")
-    assert leak["connections"] == 3 and leak["crosses_environment"] and leak["crosses_zone"]  # api-test (app) -> db (data)
+    assert leak["flows"] == 1 and leak["crosses_environment"] and leak["crosses_zone"]  # api-test (app) -> db (data)
     assert leak["src_environment"] == "test" and leak["dst_environment"] == "prod"
     assert all(e["source"] != e["target"] for e in g["edges"])  # no self loops
-    assert prod["connections"] == 3 + 2
+    assert prod["flows"] == 2
 
 
-def test_group_by_zone_endpoint_level_and_min_connections(env):
+def test_group_by_zone_endpoint_level_and_min_flows(env):
     g = get(env, level="endpoint", group_by="zone")
     nodes = {n["id"]: n for n in g["nodes"]}
     dmz = nodes["grp:zone:dmz"]
     assert {m["id"] for m in dmz["members"]} == {"ip:10.0.0.1", "ip:10.0.0.2"}
-    assert dmz["internal_connections"] == 1 and dmz["ips"] == ["10.0.0.1", "10.0.0.2"]
+    assert dmz["internal_flows"] == 1 and dmz["ips"] == ["10.0.0.1", "10.0.0.2"]
     assert not any(n["id"].startswith("ip:10.0.0.") for n in g["nodes"])
     e = next(x for x in g["edges"] if x["id"] == "grp:zone:dmz->grp:zone:app")
-    assert e["connections"] == 16 and e["flow_count"] == 2 and e["member_edges"] == 2 and e["crosses_zone"]
-    assert e["services"] == [{"protocol": "tcp", "port": 8080, "connections": 16}]
-    # min_connections applies to aggregated edges: member edges (10, 6) are both below 13
-    g13 = get(env, level="endpoint", group_by="zone", min_connections=13)
-    assert edge_ids(g13) == {"grp:zone:dmz->grp:zone:app"}
+    assert e["flows"] == 2 and e["member_edges"] == 2 and e["crosses_zone"]
+    assert e["services"] == [{"protocol": "tcp", "port": 8080, "flows": 2}]
+    # min_flows applies to aggregated edges: member edges have one flow each
+    g2 = get(env, level="endpoint", group_by="zone", min_flows=2)
+    assert edge_ids(g2) == {"grp:zone:dmz->grp:zone:app", "grp:zone:app->grp:zone:data"}
 
 
 def test_group_by_with_filters(env):
@@ -190,8 +190,8 @@ def test_group_by_subnet_on_sample(session):
     assert not any(i.startswith("app:") for i in ids)  # every app has a subnet
     assert all(e["source"] in ids and e["target"] in ids and e["source"] != e["target"] for e in g["edges"])
     plain = build_graph(session, action="all")
-    assert sum(e["connections"] for e in plain["edges"]) == (
-        sum(e["connections"] for e in g["edges"]) + sum(n["internal_connections"] for n in groups))
+    assert sum(e["flows"] for e in plain["edges"]) == (
+        sum(e["flows"] for e in g["edges"]) + sum(n["internal_flows"] for n in groups))
 
 
 def test_members_are_capped():
@@ -200,13 +200,13 @@ def test_members_are_capped():
              for i in range(260)}
     ext = {"id": "ip:8.8.8.8", "label": "8.8.8.8", "type": "external", "zone": None, "endpoint_count": 1, "ips": ["8.8.8.8"]}
     nodes[ext["id"]] = ext
-    edges = [{"id": f"{k}->ip:8.8.8.8", "source": k, "target": "ip:8.8.8.8", "connections": 1, "bytes": 1, "flow_count": 1,
+    edges = [{"id": f"{k}->ip:8.8.8.8", "source": k, "target": "ip:8.8.8.8", "flows": 1,
               "actions": ["allow"], "services": [], "crosses_zone": False, "crosses_environment": False,
               "border_unknown": True} for k in nodes if k != ext["id"]]
     out_nodes, out_edges = aggregate_groups(nodes, edges, "zone")
     grp = next(n for n in out_nodes if n["type"] == "group")
     assert grp["member_count"] == 260 and len(grp["members"]) == 200 and grp["members_truncated"]
-    assert len(out_edges) == 1 and out_edges[0]["connections"] == 260 and out_edges[0]["border_unknown"]
+    assert len(out_edges) == 1 and out_edges[0]["flows"] == 260 and out_edges[0]["border_unknown"]
 
 
 # --------------------------------------------------------------------------- infrastructure servers
@@ -218,9 +218,9 @@ INFRA_SERVERS = (
     "dns1,10.0.8.3,,prod,mgmt,,\n"
 )
 INFRA_FLOWS = [
-    {"src_ip": "10.0.0.1", "dst_ip": "10.0.8.1", "dst_port": 389, "connections": 100},
-    {"src_ip": "10.0.8.2", "dst_ip": "10.0.1.1", "dst_port": 443, "connections": 200},
-    *({"src_ip": ip, "dst_ip": "10.0.8.3", "dst_port": 53, "protocol": "udp", "connections": 50}
+    {"src_ip": "10.0.0.1", "dst_ip": "10.0.8.1", "dst_port": 389},
+    {"src_ip": "10.0.8.2", "dst_ip": "10.0.1.1", "dst_port": 443},
+    *({"src_ip": ip, "dst_ip": "10.0.8.3", "dst_port": 53, "protocol": "udp"}
       for ip in ("10.0.0.1", "10.0.0.2", "10.0.1.1")),
 ]
 
@@ -241,10 +241,10 @@ def test_infra_hidden_or_flagged(infra_env):
     assert edge_ids(show) == edge_ids(legacy)
     assert {n["id"]: n["infra"] for n in show["nodes"] if n.get("infra")} == {
         "app:ad": "directory", "app:monitoring": "infra", "ip:10.0.8.3": "dns"}
-    assert show["infra"] == {"mode": "show", "servers": 3, "hidden_servers": 0, "hidden_connections": 0}
+    assert show["infra"] == {"mode": "show", "servers": 3, "hidden_servers": 0, "hidden_flows": 0}
     hide = get(infra_env, infra="hide")
     assert node_ids(hide) == node_ids(legacy) - infra
-    assert hide["infra"] == {"mode": "hide", "servers": 3, "hidden_servers": 3, "hidden_connections": 450}
+    assert hide["infra"] == {"mode": "hide", "servers": 3, "hidden_servers": 3, "hidden_flows": 5}
     assert infra_env.get(f"{API}/graph", params={"infra": "x"}).status_code == 422
 
 

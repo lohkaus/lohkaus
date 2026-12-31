@@ -4,9 +4,10 @@ The data model is source-agnostic: any system (firewall syslog, NetFlow/IPFIX
 collector, cloud flow logs, CMDB exports...) is normalised into the canonical
 flow record (see ``schemas.FlowRecord``) before it lands in ``flows``.
 
-Flows are stored *aggregated*: one row per
-(source, src_ip, dst_ip, protocol, dst_port, action). Re-importing the same
-traffic increments counters and widens the first/last seen window.
+Each flow is stored once: one row per (src_ip, dst_ip, protocol, dst_port, action),
+whichever and however many sources saw it. Importing a known flow again only moves
+its ``last_seen``. ``flow_sources`` says which sources saw the flow, with what each
+of them logged about it. There are no traffic volumes or connection counts.
 """
 
 from __future__ import annotations
@@ -16,7 +17,6 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
-    BigInteger,
     Boolean,
     DateTime,
     ForeignKey,
@@ -251,16 +251,15 @@ class ImportBatch(Base):
 
 
 class Flow(Base):
-    """Aggregated traffic between two IPs on one service (protocol/port)."""
+    """Traffic between two IPs on one service (protocol/port), stored once."""
 
     __tablename__ = "flows"
     __table_args__ = (
-        UniqueConstraint("source_id", "src_ip", "dst_ip", "protocol", "dst_port", "action", name="uq_flow_key"),
+        UniqueConstraint("src_ip", "dst_ip", "protocol", "dst_port", "action", name="uq_flow_key"),
         Index("ix_flow_pair", "src_ip", "dst_ip"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    source_id: Mapped[int | None] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), nullable=True, index=True)
     src_ip: Mapped[str] = mapped_column(String(64), index=True)
     dst_ip: Mapped[str] = mapped_column(String(64), index=True)
     # Lowercase protocol name: tcp, udp, icmp, icmpv6, gre, esp, ... or the IANA number as text.
@@ -269,12 +268,21 @@ class Flow(Base):
     dst_port: Mapped[int] = mapped_column(Integer, default=-1)
     # allow | deny | unknown
     action: Mapped[str] = mapped_column(String(16), default="allow")
-    connections: Mapped[int] = mapped_column(BigInteger, default=0)
-    bytes: Mapped[int] = mapped_column(BigInteger, default=0)
-    packets: Mapped[int] = mapped_column(BigInteger, default=0)
-    first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Last observed metadata from the source system (informational).
+    # From the source data; the import time when it has no timestamps.
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class FlowSource(Base):
+    """A source that saw a flow, and what it last logged about it (used by the rule analysis)."""
+
+    __tablename__ = "flow_sources"
+
+    flow_id: Mapped[int] = mapped_column(ForeignKey("flows.id", ondelete="CASCADE"), primary_key=True,
+                                         autoincrement=False)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), primary_key=True,
+                                           autoincrement=False, index=True)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     device: Mapped[str | None] = mapped_column(String(200), nullable=True)
     rule: Mapped[str | None] = mapped_column(String(200), nullable=True)
     src_zone: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -428,7 +436,7 @@ class Ruleset(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
     vendor: Mapped[str] = mapped_column(String(32))  # paloalto | fortigate | asa | iptables | nftables | mellanox | nsx | azure
-    device: Mapped[str | None] = mapped_column(String(200), nullable=True)  # matches Flow.device
+    device: Mapped[str | None] = mapped_column(String(200), nullable=True)  # matches FlowSource.device
     source: Mapped[str | None] = mapped_column(String(200), nullable=True)  # default flow source filter
     filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     size: Mapped[int] = mapped_column(Integer, default=0)
@@ -478,11 +486,9 @@ class NetworkRange(Base):
 
 
 class FqdnFlow(Base):
-    """Aggregated traffic from one source IP to one FQDN (from SNI, HTTP Host, proxy, URL logs).
+    """Traffic from one source IP to one FQDN (from SNI, HTTP Host, proxy, URL logs).
 
     ``dst_ip`` is ``""`` when the log names only the host (proxy / application rule logs).
-    ``flow_connections`` / ``flow_bytes`` is the part of the counters that was also added to
-    ``flows`` (records without ``fqdn_only``), so the egress view doesn't count it twice.
     """
 
     __tablename__ = "fqdn_flows"
@@ -500,10 +506,6 @@ class FqdnFlow(Base):
     protocol: Mapped[str] = mapped_column(String(16), default="tcp")
     dst_port: Mapped[int] = mapped_column(Integer, default=-1)
     action: Mapped[str] = mapped_column(String(16), default="allow")
-    connections: Mapped[int] = mapped_column(BigInteger, default=0)
-    bytes: Mapped[int] = mapped_column(BigInteger, default=0)
-    flow_connections: Mapped[int] = mapped_column(BigInteger, default=0)
-    flow_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -521,7 +523,6 @@ class DnsRecord(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     fqdn: Mapped[str] = mapped_column(String(255))
     ip: Mapped[str] = mapped_column(String(64))
-    hits: Mapped[int] = mapped_column(BigInteger, default=0)
     origin: Mapped[str | None] = mapped_column(String(32), nullable=True)  # dns | observed
     first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

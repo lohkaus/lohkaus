@@ -46,7 +46,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..dbcompat import chunks
-from ..models import Application, CidrMapping, DnsRecord, EgressCategory, EgressRule, Endpoint, FqdnFlow, Flow, NetworkRange, Source
+from ..models import Application, CidrMapping, DnsRecord, EgressCategory, EgressRule, Endpoint, Flow, FlowSource, FqdnFlow, NetworkRange, Source
+from ..services.flows import seen_by
 from ..services.formats import iso
 from ..services.fqdn import CATEGORY_PREFIX, base_domain, parse_ports, pattern_kind, pattern_matches
 from .egress_categories import Categorizer, expand
@@ -178,49 +179,58 @@ def collect(db: Session, source: str | None = None, matcher: RangeMatcher | None
         return []
     out: list[dict] = []
 
-    # 1) traffic with an observed name
-    covered: dict[tuple, list[int]] = defaultdict(lambda: [0, 0])
+    # 1) traffic with an observed name; each source keeps its own row, so merge them
+    named: dict[tuple, dict] = {}
+    covered: set[tuple] = set()
     q = select(FqdnFlow, Source.name).outerjoin(Source, FqdnFlow.source_id == Source.id)
     if sid is not None:
         q = q.where(FqdnFlow.source_id == sid)
     for f, src_name in db.execute(q):
         scope = matcher.scope(f.dst_ip or None)
-        if f.dst_ip and f.flow_connections:
-            c = covered[(f.source_id, f.src_ip, f.dst_ip, f.protocol, f.dst_port, f.action)]
-            c[0] += f.flow_connections or 0
-            c[1] += f.flow_bytes or 0
         if scope is None:
             continue
-        out.append({"src_ip": f.src_ip, "dst_ip": f.dst_ip or None, "fqdn": f.fqdn, "protocol": f.protocol,
-                    "port": f.dst_port, "action": f.action, "connections": f.connections or 0,
-                    "bytes": f.bytes or 0, "first_seen": _utc(f.first_seen), "last_seen": _utc(f.last_seen),
-                    "scope": scope, "resolved_by": "observed", "source": src_name})
+        first, last = _utc(f.first_seen), _utc(f.last_seen)
+        flow = (f.src_ip, f.dst_ip, f.protocol, f.dst_port, f.action)
+        covered.add(flow)
+        o = named.get((flow, f.fqdn))
+        if o is None:
+            o = named[(flow, f.fqdn)] = {
+                "src_ip": f.src_ip, "dst_ip": f.dst_ip or None, "fqdn": f.fqdn, "protocol": f.protocol,
+                "port": f.dst_port, "action": f.action, "first_seen": first, "last_seen": last,
+                "scope": scope, "resolved_by": "observed", "sources": set()}
+        o["first_seen"] = min(filter(None, (o["first_seen"], first)), default=None)
+        o["last_seen"] = max(filter(None, (o["last_seen"], last)), default=None)
+        if src_name:
+            o["sources"].add(src_name)
+    out.extend(named.values())
 
-    # 2) flows with only an IP (minus the part already counted above)
+    # 2) flows with only an IP (their name was not observed)
     dq = select(Flow.dst_ip).distinct()
     if sid is not None:
-        dq = dq.where(Flow.source_id == sid)
+        dq = dq.where(seen_by(source))
     egress_ips = [ip for ip in db.scalars(dq) if matcher.scope(ip) is not None]
     names: dict[str, set[str]] = defaultdict(set)
     for part in chunks(egress_ips):
         for fqdn, ip in db.execute(select(DnsRecord.fqdn, DnsRecord.ip).where(DnsRecord.ip.in_(list(part)))):
             names[ip].add(fqdn)
-        fq = select(Flow, Source.name).outerjoin(Source, Flow.source_id == Source.id).where(Flow.dst_ip.in_(list(part)))
+        sources: dict[int, set[str]] = defaultdict(set)
+        for flow_id, name in db.execute(select(FlowSource.flow_id, Source.name).join(Source, FlowSource.source_id == Source.id)
+                                        .join(Flow, FlowSource.flow_id == Flow.id).where(Flow.dst_ip.in_(list(part)))):
+            if not source or name == source:
+                sources[flow_id].add(name)
+        fq = select(Flow).where(Flow.dst_ip.in_(list(part)))
         if sid is not None:
-            fq = fq.where(Flow.source_id == sid)
-        for f, src_name in db.execute(fq):
-            c = covered.get((f.source_id, f.src_ip, f.dst_ip, f.protocol, f.dst_port, f.action), (0, 0))
-            conns = max(0, (f.connections or 0) - c[0])
-            nbytes = max(0, (f.bytes or 0) - c[1])
-            if conns == 0 and nbytes == 0 and c[0]:
+            fq = fq.where(seen_by(source))
+        for f in db.scalars(fq):
+            if (f.src_ip, f.dst_ip, f.protocol, f.dst_port, f.action) in covered:
                 continue
             cands = sorted(names.get(f.dst_ip, ()))
             out.append({"src_ip": f.src_ip, "dst_ip": f.dst_ip, "fqdn": cands[0] if len(cands) == 1 else None,
                         "dns_names": cands if len(cands) > 1 else [], "protocol": f.protocol, "port": f.dst_port,
-                        "action": f.action, "connections": conns, "bytes": nbytes,
+                        "action": f.action,
                         "first_seen": _utc(f.first_seen), "last_seen": _utc(f.last_seen),
                         "scope": matcher.scope(f.dst_ip), "resolved_by": "dns" if len(cands) == 1 else None,
-                        "source": src_name})
+                        "sources": sources[f.id]})
     return out
 
 
@@ -243,16 +253,15 @@ def analyze(db: Session, *, source: str | None = None, application: str | None =
             g = groups[key] = {
                 "application": app, "scope": o["scope"], "destination": dest, "fqdn": o["fqdn"],
                 "protocol": o["protocol"], "port": None if o["port"] is None or o["port"] < 0 else o["port"],
-                "connections": 0, "bytes": 0, "allowed_connections": 0, "denied_connections": 0,
+                "flows": 0, "allowed_flows": 0, "denied_flows": 0,
                 "first_seen": None, "last_seen": None, "_src": set(), "_dst": set(), "_dns": set(),
                 "_resolved": set(), "_sources": set(),
             }
-        g["connections"] += o["connections"]
-        g["bytes"] += o["bytes"]
+        g["flows"] += 1
         if o["action"] == "deny":
-            g["denied_connections"] += o["connections"]
+            g["denied_flows"] += 1
         elif o["action"] == "allow":
-            g["allowed_connections"] += o["connections"]
+            g["allowed_flows"] += 1
         for k, fn in (("first_seen", min), ("last_seen", max)):
             v = o[k]
             if v is not None:
@@ -263,8 +272,7 @@ def analyze(db: Session, *, source: str | None = None, application: str | None =
         g["_dns"].update(o.get("dns_names") or ())
         if o["resolved_by"]:
             g["_resolved"].add(o["resolved_by"])
-        if o.get("source"):
-            g["_sources"].add(o["source"])
+        g["_sources"].update(o["sources"])
 
     lasts = [g["last_seen"] for g in groups.values() if g["last_seen"] is not None]
     firsts = [g["first_seen"] for g in groups.values() if g["first_seen"] is not None]
@@ -285,7 +293,7 @@ def analyze(db: Session, *, source: str | None = None, application: str | None =
             flags.append("ip_only")
         if g["protocol"] in ("tcp", "udp") and g["port"] not in WEB_PORTS:
             flags.append("nonstandard_port")
-        if g["denied_connections"]:
+        if g["denied_flows"]:
             flags.append("blocked")
         resolved = "observed" if "observed" in g["_resolved"] else ("dns" if "dns" in g["_resolved"] else None)
         src, dst = sorted(g["_src"]), sorted(g["_dst"])
@@ -293,8 +301,8 @@ def analyze(db: Session, *, source: str | None = None, application: str | None =
             "application": g["application"], "scope": g["scope"], "destination": g["destination"],
             "fqdn": g["fqdn"], "domain": base_domain(g["fqdn"]) if g["fqdn"] else None,
             "category": cat, "category_source": cat_origin,
-            "protocol": g["protocol"], "port": g["port"], "connections": g["connections"], "bytes": g["bytes"],
-            "allowed_connections": g["allowed_connections"], "denied_connections": g["denied_connections"],
+            "protocol": g["protocol"], "port": g["port"], "flows": g["flows"],
+            "allowed_flows": g["allowed_flows"], "denied_flows": g["denied_flows"],
             "first_seen": iso(g["first_seen"]), "last_seen": iso(g["last_seen"]),
             "source_ips": src[:MAX_LISTED], "source_ip_count": len(src),
             "dst_ips": dst[:MAX_LISTED], "dst_ip_count": len(dst), "dns_names": sorted(g["_dns"])[:MAX_LISTED],
@@ -318,7 +326,7 @@ def analyze(db: Session, *, source: str | None = None, application: str | None =
              or any(needle in n for n in r["dns_names"]))
     ]
     order = {"denied": 1, "unapproved": 0, "allowed": 2}
-    filtered.sort(key=lambda r: (order[r["status"]], "new" not in r["flags"], -r["connections"], r["destination"]))
+    filtered.sort(key=lambda r: (order[r["status"]], "new" not in r["flags"], -r["flows"], r["destination"]))
     return {"summary": summary, "total": len(filtered), "items": filtered[:limit]}
 
 
@@ -330,36 +338,35 @@ def _summary(rows: list[dict], matcher: RangeMatcher, reference: datetime | None
     apps: dict[str, dict] = {}
     for r in rows:
         by_status[r["status"]] += 1
-        by_scope[r["scope"]] += r["connections"]
-        c = by_category.setdefault(r["category"], {"category": r["category"], "destinations": 0, "connections": 0,
+        by_scope[r["scope"]] += r["flows"]
+        c = by_category.setdefault(r["category"], {"category": r["category"], "destinations": 0, "flows": 0,
                                                    "unapproved": 0})
         c["destinations"] += 1
-        c["connections"] += r["connections"]
+        c["flows"] += r["flows"]
         c["unapproved"] += r["status"] == "unapproved"
         if r["domain"]:
-            d = domains.setdefault(r["domain"], {"domain": r["domain"], "connections": 0, "names": set(),
+            d = domains.setdefault(r["domain"], {"domain": r["domain"], "flows": 0, "names": set(),
                                                  "applications": set(), "unapproved": 0})
-            d["connections"] += r["connections"]
+            d["flows"] += r["flows"]
             d["names"].add(r["fqdn"])
             d["applications"].add(r["application"] or "-")
             d["unapproved"] += r["status"] == "unapproved"
         a = apps.setdefault(r["application"] or "-", {"application": r["application"], "destinations": 0,
-                                                       "unapproved": 0, "connections": 0})
+                                                       "unapproved": 0, "flows": 0})
         a["destinations"] += 1
         a["unapproved"] += r["status"] == "unapproved"
-        a["connections"] += r["connections"]
-    top_domains = sorted(domains.values(), key=lambda d: -d["connections"])[:50]
+        a["flows"] += r["flows"]
+    top_domains = sorted(domains.values(), key=lambda d: -d["flows"])[:50]
     return {
         "destinations": len(rows),
-        "connections": sum(r["connections"] for r in rows),
-        "bytes": sum(r["bytes"] for r in rows),
+        "flows": sum(r["flows"] for r in rows),
         "by_status": by_status,
         "by_scope": dict(sorted(by_scope.items(), key=lambda x: -x[1])),
-        "by_category": sorted(by_category.values(), key=lambda c: (-c["connections"], c["category"])),
+        "by_category": sorted(by_category.values(), key=lambda c: (-c["flows"], c["category"])),
         "new": sum("new" in r["flags"] for r in rows),
         "ip_only": sum("ip_only" in r["flags"] for r in rows),
         "named": sum(1 for r in rows if r["fqdn"]),
-        "applications": sorted(apps.values(), key=lambda a: (-a["unapproved"], -a["connections"])),
+        "applications": sorted(apps.values(), key=lambda a: (-a["unapproved"], -a["flows"])),
         "domains": [{**d, "names": sorted(d["names"])[:MAX_LISTED], "name_count": len(d["names"]),
                      "applications": sorted(d["applications"])} for d in top_domains],
         "scopes": [INTERNET, *matcher.scopes],

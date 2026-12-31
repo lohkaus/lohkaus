@@ -20,8 +20,8 @@ def node(ip, app, subnet, zone="app", env="prod", ntype="endpoint"):
 
 
 def edge(a, b, c=10, port=443):
-    return {"source": f"ip:{a}", "target": f"ip:{b}", "connections": c, "bytes": c * 100,
-            "services": [{"protocol": "tcp", "port": port, "connections": c}]}
+    return {"source": f"ip:{a}", "target": f"ip:{b}", "flows": c,
+            "services": [{"protocol": "tcp", "port": port, "flows": c}]}
 
 
 GRAPH = {
@@ -52,11 +52,11 @@ def test_overview_counts_and_matrix():
     o = core.overview(REGIONS, GRAPH)
     rows = {r["name"]: r for r in o["regions"]}
     assert rows["dc"]["endpoints"] == 3 and rows["dc-mgmt"]["endpoints"] == 1 and rows["azure"]["endpoints"] == 1
-    assert rows["dc"]["connections_within"] == 80
+    assert rows["dc"]["flows_within"] == 80
     assert o["unmapped"]["external_endpoints"] == 1
-    pairs = {(p["source"], p["target"]): p["connections"] for p in o["matrix"]}
+    pairs = {(p["source"], p["target"]): p["flows"] for p in o["matrix"]}
     assert pairs[("dc", "dc-mgmt")] == 20 and pairs[("dc", "azure")] == 7 and pairs[("dc", core.UNMAPPED)] == 5
-    assert o["summary"]["cross_region_connections"] == 32
+    assert o["summary"]["cross_region_flows"] == 32
     # the /24 range of dc counts ldap's subnet in two regions
     assert o["spanning_subnets"] == []
 
@@ -78,11 +78,11 @@ def test_migrate_keep_refactors_subnets_into_target_ranges():
     assert moves["10.1.0.11"]["new_ip"] == str(web_net.network_address + 5)
     # db -> ldap stays behind in another region; web -> existing azure app becomes local
     assert r["left_behind"] == []  # db -> ldap was cross-region already
-    assert r["now_local"]["connections"] == 7
+    assert r["now_local"]["flows"] == 7
     assert r["summary"]["cross_region_before"] == 32
     assert r["summary"]["cross_region_after"] == 25  # db -> ldap (20) and web -> internet (5) stay cross-region
     sugg = {s["label"]: s for s in r["suggestions"]}
-    assert sugg["ldap"]["connections"] == 20
+    assert sugg["ldap"]["flows"] == 20
     # whole applications move: app-level assignments in the plan
     assert r["plan"]["assignments"] == {"app:web": "from-10.1.0.0/24", "app:db": "from-10.1.1.0/24"}
 
@@ -91,7 +91,7 @@ def test_migrate_left_behind_and_zone_strategy():
     r = core.migrate(REGIONS, GRAPH, {"target_region": "azure", "ips": ["10.1.1.10"], "strategy": "zone"})
     assert [s["name"] for s in r["subnets"]] == ["prod-data"]
     left = {(x["moved"], x["peer"]): x for x in r["left_behind"]}
-    assert left[("db", "web")]["connections"] == 80 and left[("db", "web")]["direction"] == "in"
+    assert left[("db", "web")]["flows"] == 80 and left[("db", "web")]["direction"] == "in"
     assert r["summary"]["cross_region_after"] == r["summary"]["cross_region_before"] + 80
     assert r["plan"]["assignments"] == {"app:db": "prod-data"}
 
@@ -210,14 +210,14 @@ def test_imported_servers_without_flows_count(client):
 def test_denied_traffic_alone_does_not_make_a_server(client):
     _dc_and_azure(client)
     _import_servers(client, "name,ip\nweb01,10.10.1.1\n")
-    flows = [{"src_ip": "10.10.1.50", "dst_ip": ip, "dst_port": 22, "action": "deny", "connections": 1}
+    flows = [{"src_ip": "10.10.1.50", "dst_ip": ip, "dst_port": 22, "action": "deny"}
              for ip in ("10.10.1.1", "10.10.1.60", "10.10.1.61")]
-    flows.append({"src_ip": "10.10.1.70", "dst_ip": "10.10.1.71", "dst_port": 443, "action": "allow", "connections": 4})
+    flows.append({"src_ip": "10.10.1.70", "dst_ip": "10.10.1.71", "dst_port": 443, "action": "allow"})
     r = client.post("/api/v1/flows/import", json={"flows": flows})
     assert r.status_code < 300, r.text
     rows = {r["name"]: r for r in client.get("/api/v1/regions/overview").json()["regions"]}
     assert rows["dc"]["endpoints"] == 3  # web01 (imported) + the two with allowed traffic
-    assert rows["dc"]["connections_within"] == 4
+    assert rows["dc"]["flows_within"] == 1
 
 
 def test_endpoints_show_region(client):

@@ -71,7 +71,7 @@ Map any CSV to canonical flow records on the fly (the property names are the [ca
 Import-Csv .\nsg-flows.csv | ForEach-Object {
     [pscustomobject]@{
         src_ip = $_.SourceIP; dst_ip = $_.DestinationIP; dst_port = $_.DestinationPort
-        protocol = $_.Protocol; action = $_.Decision; connections = $_.Count
+        protocol = $_.Protocol; action = $_.Decision
     }
 } | Import-NfvFlow -Source azure-nsg -SourceKind azure
 ```
@@ -105,7 +105,7 @@ Work with exports as objects:
 
 ```powershell
 Export-NfvFlow -Source fw-dc1 | Where-Object action -eq deny |
-    Sort-Object connections -Descending | Select-Object -First 20 src_ip, dst_ip, dst_port, connections
+    Sort-Object last_seen -Descending | Select-Object -First 20 src_ip, dst_ip, dst_port, last_seen
 Export-NfvServer | Where-Object { -not $_.application } | Select-Object ip, name
 ```
 
@@ -137,7 +137,7 @@ Add-NfvEgressRange -Name partner-x -Cidr 145.40.12.0/24 -Kind managed           
 Import-Csv .\webfilter-categories.csv | Add-NfvEgressCategory                    # name, pattern, description
 Import-NfvDnsLog .\dns-answers.csv
 
-Get-NfvEgressDestination -Status unapproved | Format-Table application, destination, category, port, connections
+Get-NfvEgressDestination -Status unapproved | Format-Table application, destination, category, port, flows
 Get-NfvEgressDestination -Category microsoft-365 -Status unapproved | Add-NfvEgressRule   # approve what is shown
 Add-NfvEgressRule -Pattern category:file-sharing -Action deny
 Export-NfvEgressRule -Format azure -Path .\egress-rcg.json

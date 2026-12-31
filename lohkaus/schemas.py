@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, model_validator
 
 CANONICAL_FIELDS: list[str] = [
     "src_ip",
@@ -21,9 +21,6 @@ CANONICAL_FIELDS: list[str] = [
     "dst_port",
     "protocol",
     "action",
-    "connections",
-    "bytes",
-    "packets",
     "first_seen",
     "last_seen",
     "timestamp",
@@ -46,7 +43,7 @@ Action = Literal["allow", "deny", "unknown"]
 
 
 class FlowRecord(BaseModel):
-    """One observed flow (or an already-aggregated set of identical flows)."""
+    """One observed flow. Unknown fields, such as traffic counters of the source system, are ignored."""
 
     model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
 
@@ -59,9 +56,7 @@ class FlowRecord(BaseModel):
     protocol: str | int = "tcp"
     # Normalised on import: accept/allow/permit/pass/built/close -> allow; deny/drop/reject/block/teardown-denied -> deny
     action: str = "allow"
-    connections: int = Field(default=1, ge=0)  # number of sessions this record represents
-    bytes: int = Field(default=0, ge=0)
-    packets: int = Field(default=0, ge=0)
+    # Without any of the three timestamps the import time is used.
     first_seen: datetime | None = None
     last_seen: datetime | None = None
     timestamp: datetime | None = None  # single event time; used for first/last_seen when those are absent
@@ -79,7 +74,7 @@ class FlowRecord(BaseModel):
     # application rule's target FQDN. Feeds the internet egress view (see analysis/egress.py).
     dst_fqdn: str | None = None
     url: str | None = None  # requested URL; its host is used when dst_fqdn is empty
-    # True when the record is only FQDN evidence for traffic that another source already counts (proxy
+    # True when the record is only FQDN evidence for traffic that another source already logs (proxy
     # or URL logs next to firewall traffic logs): it is stored for the egress view, not added to flows.
     fqdn_only: bool = False
 

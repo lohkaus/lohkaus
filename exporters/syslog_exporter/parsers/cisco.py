@@ -2,15 +2,15 @@
 
 Supported message IDs:
 
-* 302013/302014 TCP built/teardown, 302015/302016 UDP built/teardown (teardown carries bytes),
+* 302013/302014 TCP built/teardown, 302015/302016 UDP built/teardown,
   302020/302021 ICMP built/teardown.
-  A connection is counted once, on teardown. Built messages are only used to
+  A connection is exported once, on teardown. Built messages are only used to
   learn the direction (inbound/outbound) of a connection id; with
   ``--count-session-start`` built messages are counted instead and teardowns skipped.
   When a teardown arrives without its built message (e.g. a new run), the
   responder is guessed as the side with the lower port.
 * 106001 (inbound TCP denied), 106006/106007 (deny inbound UDP), 106015 (deny TCP no connection),
-  106023 (deny by access-group), 106100 (access-list permitted/denied, hit-cnt = connections),
+  106023 (deny by access-group), 106100 (access-list permitted/denied),
   710003 (to-the-box access denied), 710002 (to-the-box access permitted).
   Denies are counted once. 106100 *permitted* is skipped unless
   ``--asa-count-acl-permit`` because the same session is also counted by its teardown.
@@ -25,7 +25,7 @@ from collections import OrderedDict
 from typing import List, Optional
 
 from ..common import parse_timestamp, port_value
-from .base import Parser, make_record, register, sum_ints
+from .base import Parser, make_record, register
 
 _ID_RE = re.compile(r"%(?:ASA|FTD|FWSM|PIX)(?:-[a-z]+)?-(\d)-(\d{6}):?\s*(.*)$", re.S)
 _EP = r"(?P<{0}if>[^:\s]+):(?P<{0}ip>[0-9a-fA-F:.]+)/(?P<{0}port>\d+)"
@@ -34,7 +34,7 @@ _BUILT_RE = re.compile(
     + _EP.format("a") + r"\s*(?:\([^)]*\))?\s*(?:\([^)]*\))?\s*to " + _EP.format("b"), re.I)
 _TEARDOWN_RE = re.compile(
     r"Teardown (?P<proto>TCP|UDP|SCTP) connection (?P<id>\d+) for " + _EP.format("a") + r"\s*(?:\([^)]*\))?\s*to "
-    + _EP.format("b") + r"(?:\s*\([^)]*\))?(?:.*?\bduration (?P<dur>[\d:]+))?(?:.*?\bbytes (?P<bytes>\d+))?"
+    + _EP.format("b") + r"(?:\s*\([^)]*\))?(?:.*?\bduration (?P<dur>[\d:]+))?"
     r"(?P<reason>.*)$", re.I)
 _ICMP_BUILT_RE = re.compile(
     r"Built (?P<dir>inbound|outbound) (?P<proto>ICMP|ICMPv6) connection for faddr (?P<faddr>[0-9a-fA-F:.]+)/\d+"
@@ -48,7 +48,7 @@ _106023_RE = re.compile(
 _106100_RE = re.compile(
     r"access-list (?P<acl>\S+) (?P<act>permitted|denied|est-allowed) (?P<proto>\S+) "
     r"(?P<sif>[^/\s]+)/(?P<sip>[0-9a-fA-F:.]+)\((?P<sport>\d+)\)(?:\([^)]*\))? -> "
-    r"(?P<dif>[^/\s]+)/(?P<dip>[0-9a-fA-F:.]+)\((?P<dport>\d+)\)(?:\([^)]*\))?(?: hit-cnt (?P<hits>\d+))?", re.I)
+    r"(?P<dif>[^/\s]+)/(?P<dip>[0-9a-fA-F:.]+)\((?P<dport>\d+)\)(?:\([^)]*\))?", re.I)
 _106001_RE = re.compile(
     r"Inbound (?P<proto>TCP|UDP) connection denied from (?P<sip>[0-9a-fA-F:.]+)/(?P<sport>\d+) to "
     r"(?P<dip>[0-9a-fA-F:.]+)/(?P<dport>\d+).*?on interface (?P<if>\S+)", re.I)
@@ -134,7 +134,7 @@ class CiscoParser(Parser):
                 return []
             src, dst = self._orient(tm, direction)
             rec = make_record(env, src["ip"], dst["ip"], src["port"], dst["port"], tm.group("proto"), "allow",
-                              bytes_=tm.group("bytes"), timestamp=ts, src_zone=src["zone"], dst_zone=dst["zone"])
+                              timestamp=ts, src_zone=src["zone"], dst_zone=dst["zone"])
             return [rec] if rec else []
 
         if msgid in ("302020", "302021"):
@@ -177,7 +177,7 @@ class CiscoParser(Parser):
                 return []
             rec = make_record(env, am.group("sip"), am.group("dip"), am.group("sport"), am.group("dport"),
                               am.group("proto"), "deny" if act == "denied" else "allow",
-                              connections=am.group("hits") or 1, timestamp=ts, src_zone=am.group("sif"),
+                              timestamp=ts, src_zone=am.group("sif"),
                               dst_zone=am.group("dif"), rule=am.group("acl"))
             return [rec] if rec else []
 
@@ -211,8 +211,7 @@ class CiscoParser(Parser):
             ts2 = parse_timestamp(kv.get("FirstPacketSecond")) or ts
             rec = make_record(
                 env, kv.get("SrcIP"), kv.get("DstIP"), kv.get("SrcPort"), kv.get("DstPort"), kv.get("Protocol"),
-                action, bytes_=sum_ints(kv.get("InitiatorBytes"), kv.get("ResponderBytes")),
-                packets=sum_ints(kv.get("InitiatorPackets"), kv.get("ResponderPackets")), timestamp=ts2,
+                action, timestamp=ts2,
                 src_zone=kv.get("IngressZone") or kv.get("IngressInterface"),
                 dst_zone=kv.get("EgressZone") or kv.get("EgressInterface"),
                 rule=kv.get("AccessControlRuleName"),

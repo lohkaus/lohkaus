@@ -195,11 +195,11 @@ def test_explicit_nat_and_direct_vip():
 
 def test_observed_inbound_and_ambiguous_nat():
     d = fixture_data()
-    flows = [{"src_ip": "8.8.8.8", "dst_ip": "172.16.10.10", "dst_port": 443, "action": "allow", "connections": 7},
-             {"src_ip": "10.0.0.1", "dst_ip": "172.16.10.10", "dst_port": 443, "action": "allow", "connections": 5}]
+    flows = [{"src_ip": "8.8.8.8", "dst_ip": "172.16.10.10", "dst_port": 443, "action": "allow"},
+             {"src_ip": "10.0.0.1", "dst_ip": "172.16.10.10", "dst_port": 443, "action": "allow"}]
     res = analyze(d["internetdb"], d["scan"], d["dns"], lbs(), [], {}, flows)
     s = next(s for s in res["services"] if (s["ip"], s["port"]) == ("94.237.10.10", 443))
-    assert s["observed"] == {"allow": 7}  # internal clients don't count
+    assert s["observed"] == {"allow": 1}  # internal clients don't count
     # portal.example.com has host rules on two VIPs: a public IP known only by that name can't be inferred
     res = analyze([], [], [{"fqdn": "portal.example.com", "type": "a", "ips": ["94.237.10.99"]}], lbs(), [], {}, [])
     n = res["nat"][0]

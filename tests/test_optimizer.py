@@ -27,8 +27,8 @@ def ext(ip):
 def edge(a, b, c, port=443, proto="tcp"):
     return {"source": f"app:{a}" if not a[0].isdigit() else f"ip:{a}",
             "target": f"app:{b}" if not b[0].isdigit() else f"ip:{b}",
-            "connections": c, "bytes": c * 10, "actions": ["allow"],
-            "services": [{"protocol": proto, "port": port, "connections": c}]}
+            "flows": c, "actions": ["allow"],
+            "services": [{"protocol": proto, "port": port, "flows": c}]}
 
 
 def two_clusters(zone_a=None, zone_b=None):
@@ -53,7 +53,7 @@ def test_two_dense_groups_become_two_subnets():
     assert len({s[f"b{i}"] for i in range(4)}) == 1
     assert s["a0"] != s["b0"]
     assert res["metrics"]["subnet_count"] == 2
-    assert res["metrics"]["inter_subnet_connections"] == 3
+    assert res["metrics"]["inter_subnet_flows"] == 3
     assert res["metrics"]["crossing_ratio"] < 0.01
 
 
@@ -204,7 +204,7 @@ def test_external_not_placed_but_gets_rules():
     assert all("8.8.8.8" not in sn["endpoints"] for sn in res["subnets"])
     r = res["firewall_rules"][0]
     assert r["dst_subnet"] == "external" and r["dst_cidr"] == "any" and r["external_addresses"] == ["8.8.8.8"]
-    assert res["metrics"]["external_connections"] == 10
+    assert res["metrics"]["external_flows"] == 10
 
 
 def test_baseline_metrics():
@@ -233,11 +233,11 @@ def test_endpoint_level_graph():
          "zone": None, "endpoint_count": 1, "ip": f"10.0.{g}.{i}", "ips": [f"10.0.{g}.{i}"]}
         for g in range(2) for i in range(3)
     ]
-    edges = [{"source": f"ip:10.0.{g}.{i}", "target": f"ip:10.0.{g}.{j}", "connections": 100,
-              "services": [{"protocol": "tcp", "port": 80, "connections": 100}]}
+    edges = [{"source": f"ip:10.0.{g}.{i}", "target": f"ip:10.0.{g}.{j}", "flows": 100,
+              "services": [{"protocol": "tcp", "port": 80, "flows": 100}]}
              for g in range(2) for i in range(3) for j in range(3) if i != j]
-    edges.append({"source": "ip:10.0.0.0", "target": "ip:10.0.1.0", "connections": 1,
-                  "services": [{"protocol": "tcp", "port": 22, "connections": 1}]})
+    edges.append({"source": "ip:10.0.0.0", "target": "ip:10.0.1.0", "flows": 1,
+                  "services": [{"protocol": "tcp", "port": 22, "flows": 1}]})
     res = recommend({"level": "endpoint", "nodes": nodes, "edges": edges})
     assert res["metrics"]["subnet_count"] == 2
     assert res["assignments"]["10.0.0.1"] == res["assignments"]["10.0.0.2"]
@@ -284,8 +284,8 @@ def test_baseline_reports_current_segmentation_violations():
              "subnet": "10.0.1.0/24", "endpoint_count": 2},
         ],
         "edges": [
-            {"source": "app:web", "target": "app:pay", "connections": 10, "actions": ["allow"], "services": []},
-            {"source": "app:web", "target": "app:db", "connections": 5, "actions": ["allow"], "services": []},
+            {"source": "app:web", "target": "app:pay", "flows": 10, "actions": ["allow"], "services": []},
+            {"source": "app:web", "target": "app:db", "flows": 5, "actions": ["allow"], "services": []},
         ],
     }
     policies = [{"name": "pci", "kind": "zone_isolation", "params": {"zones": ["pci"]}, "enabled": True}]

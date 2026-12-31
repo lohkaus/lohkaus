@@ -122,13 +122,12 @@ def test_paloalto_csv():
     assert len(recs) == 5  # start skipped, THREAT/SYSTEM ignored
     r = find(recs, src_ip="10.10.1.15", dst_ip="10.20.5.40")
     assert r["dst_port"] == 1433 and r["src_port"] == 51234 and r["protocol"] == "tcp"
-    assert r["action"] == "allow" and r["bytes"] == 15320 and r["packets"] == 42
+    assert r["action"] == "allow"
     assert (r["src_zone"], r["dst_zone"], r["rule"], r["application_hint"], r["device"]) == \
         ("web", "db", "web-to-db", "mssql-db", "PA-3220-DC1")
     assert r["timestamp"].startswith("2026-12-19T10:00:01")
     assert find(recs, src_ip="198.51.100.23")["action"] == "deny"
     assert find(recs, src_ip="10.10.1.20")["action"] == "deny"  # reset-both
-    assert find(recs, dst_ip="8.8.8.8")["connections"] == 3  # repeat count
     assert p.stats["paloalto"].skipped == 2  # session start + a truncated THREAT url line
     recs, _ = run_fixture("paloalto.log", count_session_start=True)
     assert len(recs) == 6
@@ -139,7 +138,6 @@ def test_fortinet_kv():
     assert len(recs) == 4  # start + event skipped
     r = find(recs, src_ip="10.10.1.15")
     assert r["dst_port"] == 443 and r["protocol"] == "tcp" and r["action"] == "allow"
-    assert r["bytes"] == 22200 and r["packets"] == 45
     assert (r["src_zone"], r["dst_zone"], r["rule"], r["device"]) == ("port2", "port3", "web-to-api", "FGT-EDGE-01")
     assert r["application_hint"] == "HTTPS.BROWSER"
     assert r["timestamp"].startswith("2026-12-19T10:01:01")  # from eventtime (ns)
@@ -153,31 +151,30 @@ def test_fortinet_kv():
 def test_cisco_asa_ftd():
     recs, p = run_fixture("cisco_asa.log")
     inbound = find(recs, src_ip="198.51.100.10")
-    assert inbound["dst_ip"] == "10.20.5.40" and inbound["dst_port"] == 443 and inbound["bytes"] == 12345
+    assert inbound["dst_ip"] == "10.20.5.40" and inbound["dst_port"] == 443
     assert (inbound["src_zone"], inbound["dst_zone"], inbound["device"]) == ("outside", "dmz", "ASA-DC1")
     # outbound: built tells us the inside host is the initiator
     out = find(recs, src_ip="10.10.1.15", dst_ip="93.184.216.34", action="allow")
-    assert out["dst_port"] == 443 and out["bytes"] == 54321
+    assert out["dst_port"] == 443
     # teardown without built: responder guessed by lower port
     guess = find(recs, src_ip="10.10.1.20")
     assert guess["dst_ip"] == "10.20.5.41" and guess["dst_port"] == 8443
     udp = find(recs, dst_ip="8.8.8.8")
-    assert udp["protocol"] == "udp" and udp["dst_port"] == 53 and udp["bytes"] == 220
+    assert udp["protocol"] == "udp" and udp["dst_port"] == 53
     icmp = find(recs, dst_ip="8.8.4.4")
     assert icmp["protocol"] == "icmp" and icmp["src_ip"] == "10.10.1.15" and icmp.get("dst_port") is None
     d = find(recs, src_ip="198.51.100.66", protocol="tcp")
     assert d["action"] == "deny" and d["dst_port"] == 22 and d["rule"] == "outside_access_in"
     assert find(recs, src_ip="198.51.100.66", protocol="icmp")["action"] == "deny"
     acl = find(recs, src_ip="10.10.1.30")
-    assert acl["action"] == "deny" and acl["connections"] == 4 and acl["rule"] == "inside_access_in"
+    assert acl["action"] == "deny" and acl["rule"] == "inside_access_in"
     assert find(recs, src_ip="198.51.100.70")["dst_port"] == 23  # 106001
     assert find(recs, src_ip="198.51.100.71")["protocol"] == "udp"  # 106006
     assert find(recs, src_ip="198.51.100.72")["action"] == "deny"  # 710003
     assert find(recs, src_ip="10.10.9.5")["dst_port"] == 22  # 710002 named port
     ftd = find(recs, src_ip="10.10.1.40")
-    assert ftd["dst_port"] == 5432 and ftd["bytes"] == 6000 and ftd["packets"] == 19
+    assert ftd["dst_port"] == 5432
     assert (ftd["src_zone"], ftd["dst_zone"], ftd["rule"]) == ("INSIDE_ZONE", "DMZ_ZONE", "app-to-pg")
-    assert ftd["connections"] == 1  # 430002 (start) not counted
     assert find(recs, src_ip="10.10.1.41")["action"] == "deny"
     # 106100 permitted is skipped by default (the session is counted by its teardown)
     assert not [r for r in recs if r["src_ip"] == "10.10.1.15" and r.get("dst_port") == 443
@@ -201,13 +198,11 @@ def test_asa_no_double_count():
     ]
     recs, _ = run_lines(lines, aggregate=True)
     allow = find(recs, action="allow")
-    assert allow["connections"] == 2 and allow["bytes"] == 150
     assert allow["first_seen"].startswith("2026-12-19T10:00:05") and allow["last_seen"].startswith(
         "2026-12-19T10:00:09")
-    assert find(recs, action="deny")["connections"] == 1
+    assert sorted(r["action"] for r in recs) == ["allow", "deny"]
     recs, _ = run_lines(lines, aggregate=True, count_session_start=True)
-    assert find(recs, action="allow")["connections"] == 2  # counted on built instead, still not doubled
-    assert find(recs, action="allow")["bytes"] == 0
+    assert sorted(r["action"] for r in recs) == ["allow", "deny"]
 
 
 def test_asa_count_acl_permit_option():
@@ -215,7 +210,7 @@ def test_asa_count_acl_permit_option():
             "dmz/10.0.1.1(443) hit-cnt 7 first hit [0x1, 0x0]")
     assert run_lines([line])[0] == []
     recs, _ = run_lines([line], asa_count_acl_permit=True)
-    assert recs[0]["action"] == "allow" and recs[0]["connections"] == 7
+    assert recs[0]["action"] == "allow" and recs[0]["dst_port"] == 443
 
 
 def test_checkpoint():
@@ -224,7 +219,6 @@ def test_checkpoint():
     a = find(recs, src_ip="10.10.1.15")
     assert a["action"] == "allow" and a["dst_port"] == 8443 and a["src_port"] == 53122
     assert (a["src_zone"], a["dst_zone"], a["rule"], a["device"]) == ("Internal", "DMZ", "web-to-app", "10.0.0.254")
-    assert a["bytes"] == 10100 and a["packets"] == 22
     assert a["timestamp"].startswith("2026-12-19T10:03:01")
     assert find(recs, src_ip="198.51.100.90")["action"] == "deny"  # Drop
     rej = find(recs, src_ip="10.10.1.50")  # key=value form
@@ -236,7 +230,7 @@ def test_checkpoint():
 def test_iptables_and_custom_action():
     recs, _ = run_fixture("iptables.log")
     blk = find(recs, src_ip="198.51.100.7")
-    assert blk["action"] == "deny" and blk["dst_port"] == 22 and blk["bytes"] == 60 and blk["packets"] == 1
+    assert blk["action"] == "deny" and blk["dst_port"] == 22
     assert blk["src_zone"] == "eth0" and blk["rule"] == "UFW BLOCK" and blk["device"] == "web01"
     assert find(recs, src_ip="10.10.9.5")["action"] == "allow"
     icmp = find(recs, dst_ip="203.0.113.50")
@@ -266,15 +260,15 @@ def test_juniper_rt_flow():
     recs, p = run_fixture("juniper.log")
     assert len(recs) == 4  # 2 CREATE skipped
     sd = find(recs, src_ip="10.10.1.15")
-    assert sd["bytes"] == 10500 and sd["packets"] == 22 and sd["rule"] == "web-to-app"
+    assert sd["rule"] == "web-to-app"
     assert (sd["src_zone"], sd["dst_zone"], sd["application_hint"], sd["device"]) == ("trust", "dmz", "SSL", "SRX-DC1")
     brief = find(recs, src_ip="10.10.1.16")
-    assert brief["bytes"] == 4800 and brief["packets"] == 14 and brief["dst_port"] == 443
+    assert brief["dst_port"] == 443
     assert brief["protocol"] == "tcp" and brief["src_zone"] == "trust"
     deny = find(recs, src_ip="198.51.100.9")
     assert deny["action"] == "deny" and deny["rule"] == "default-deny" and deny["dst_zone"] == "dmz"
     bsd_sd = find(recs, src_ip="10.10.1.18")  # structured block inside a BSD line
-    assert bsd_sd["protocol"] == "udp" and bsd_sd["bytes"] == 200
+    assert bsd_sd["protocol"] == "udp"
     recs, _ = run_fixture("juniper.log", count_session_start=True)
     assert len(recs) == 6
 
@@ -284,13 +278,13 @@ def test_nsx_dfw_packet_logs():
     assert len(recs) == 4  # match PASS and NAT skipped; TERM counts the session
     term = find(recs, src_ip="10.10.0.11")
     assert (term["action"], term["rule"], term["device"], term["dst_port"]) == ("allow", "3001", "esx-dc1-01", 8080)
-    assert term["bytes"] == 10500 and term["packets"] == 22 and term["timestamp"].startswith("2026-12-19T10:07:05")
+    assert term["timestamp"].startswith("2026-12-19T10:07:05")
     drop = find(recs, src_ip="172.16.10.10")
     assert drop["action"] == "deny" and drop["rule"] == "3006" and drop["dst_port"] == 5432
     icmp = find(recs, src_ip="198.51.100.7")
     assert icmp["protocol"] == "icmp" and icmp["action"] == "deny" and icmp["rule"] == "2" and icmp.get("dst_port") is None
     dns = find(recs, src_ip="10.10.4.5")
-    assert dns["protocol"] == "udp" and dns["rule"] == "2001" and dns["bytes"] == 200
+    assert dns["protocol"] == "udp" and dns["rule"] == "2001"
     recs, _ = run_fixture("nsx.log", count_session_start=True)
     assert len(recs) == 5
 
@@ -365,14 +359,14 @@ def test_cef_and_leef():
     pan = find(recs, src_ip="10.10.1.15")
     assert (pan["rule"], pan["src_zone"], pan["dst_zone"], pan["application_hint"]) == \
         ("web-to-db", "web", "db", "mssql-db")
-    assert pan["bytes"] == 15320 and pan["packets"] == 42 and pan["action"] == "allow" and pan["dst_port"] == 1433
+    assert pan["action"] == "allow" and pan["dst_port"] == 1433
     assert pan["timestamp"].startswith("2026-12-19T10:07:01")
     leef = find(recs, src_ip="10.10.1.16")
-    assert (leef["rule"], leef["src_zone"], leef["dst_zone"], leef["bytes"], leef["packets"]) == \
-        ("web-to-db", "web", "db", 900, 8)
+    assert (leef["rule"], leef["src_zone"], leef["dst_zone"]) == \
+        ("web-to-db", "web", "db")
     assert leef["device"] == "PA-VM" and leef["src_port"] == 51300
     fgt = find(recs, src_ip="10.10.1.17")
-    assert fgt["bytes"] == 6600 and fgt["packets"] == 17 and fgt["rule"] == "web-to-api" and fgt["action"] == "allow"
+    assert fgt["rule"] == "web-to-api" and fgt["action"] == "allow"
     gen = find(recs, src_ip="10.10.1.18")
     assert gen["action"] == "deny" and gen["dst_port"] == 445 and gen["timestamp"].startswith("2026-12-19T10:07:05")
     leef2 = find(recs, src_ip="10.10.1.19")  # LEEF 2.0 with custom delimiter
@@ -383,7 +377,7 @@ def test_generic_kv_with_mapping_json_and_ini():
     recs, _ = run_fixture("generic_kv.log", mapping=load_mapping(str(FIX / "mapping.json")))
     assert len(recs) == 3
     ok = find(recs, src_ip="10.10.1.15")
-    assert ok["action"] == "allow" and ok["rule"] == "web-api" and ok["bytes"] == 1000 and ok["dst_port"] == 443
+    assert ok["action"] == "allow" and ok["rule"] == "web-api" and ok["dst_port"] == 443
     assert find(recs, src_ip="10.10.1.16")["action"] == "deny"
     assert find(recs, src_ip="10.10.1.17")["rule"] == "json-rule"  # JSON payload
     ini = load_mapping(str(FIX / "mapping.ini"))
@@ -420,7 +414,7 @@ def test_plugin_parser(tmp_path):
 
 # ----------------------------------------------------------------------------- aggregation / filters
 
-def test_aggregation_groups_and_sums():
+def test_aggregation_groups():
     recs, p = run_fixture("fortinet.log", aggregate=True)
     flow = find(recs, src_ip="10.10.1.15")
     assert "timestamp" not in flow and flow.get("src_port") is None
@@ -432,7 +426,7 @@ def test_aggregation_groups_and_sums():
     recs, p = run_lines(lines, aggregate=True)
     assert len(recs) == 1
     r = recs[0]
-    assert (r["connections"], r["bytes"], r["packets"]) == (3, 45, 6)
+    assert not {"connections", "bytes", "packets"} & set(r)
     assert r["first_seen"].startswith("2026-12-19T10:00:01") and r["last_seen"].startswith("2026-12-19T10:00:03")
     assert r["device"] == "fw3"
     assert p.summary()["unique_flows"] == 1

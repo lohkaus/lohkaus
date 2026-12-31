@@ -18,8 +18,8 @@ def node(name, stype, i, n=2, **extra):
 
 
 def edge(s, d, *ports):
-    return {"source": f"app:{s}", "target": f"app:{d}", "connections": 10 * len(ports), "actions": ["allow"],
-            "services": [{"protocol": "tcp", "port": p, "connections": 10} for p in ports]}
+    return {"source": f"app:{s}", "target": f"app:{d}", "flows": 10 * len(ports), "actions": ["allow"],
+            "services": [{"protocol": "tcp", "port": p, "flows": 10} for p in ports]}
 
 
 def msdtc_graph(sql_port=1433, **extra):
@@ -60,9 +60,9 @@ def test_sql_server_types():
 
 def test_rule_shared_with_other_rpc_traffic_is_not_called_msdtc():
     fl = lambda src, **kw: {"src_subnet": "a", "dst_subnet": "b", "applications": [src],  # noqa: E731
-                            "services": [{"protocol": "tcp", "port": 135, "connections": 5}], **kw}
+                            "services": [{"protocol": "tcp", "port": 135, "flows": 5}], **kw}
     (rule,) = build_rules([fl("sql->web", msdtc=True), fl("web->web")], {}, default_deny=False)
-    assert rule["connections"] == 10 and not rule["comment"].startswith("MSDTC") and risky_rules([rule])
+    assert rule["flows"] == 10 and not rule["comment"].startswith("MSDTC") and risky_rules([rule])
     (rule,) = build_rules([fl("sql->web", msdtc=True)], {}, default_deny=False)
     assert rule["comment"].startswith("MSDTC") and not risky_rules([rule])
 
@@ -80,7 +80,7 @@ def test_one_way_policy_lets_only_msdtc_through():
     back = [r for r in rules if r[1:3] == (where["orders"], where["shop"])]
     assert [(r[0], r[3]) for r in back] == [("allow", 135), ("allow", 49152), ("deny", None)]  # first match wins
     details = " ".join(v["detail"] for v in res["violations"])
-    assert "orders -> shop: 10 connections on tcp/443" in details and "orders -> portal" not in details
+    assert "orders -> shop: 10 flow(s) on tcp/443" in details and "orders -> portal" not in details
 
     # an explicit boundary on RPC still wins, in the violations and in the rule order
     rpc = {"name": "no rpc", "kind": "boundary", "params": {"src": {"type": "SQL"}, "dst": {"type": "WEB"},
@@ -92,9 +92,9 @@ def test_one_way_policy_lets_only_msdtc_through():
 def test_plan_evaluation_allows_the_callback():
     nodes = [{"id": f"ip:{ip}", "label": ip, "type": "endpoint", "ip": ip, "ips": [ip], "endpoint_count": 1, "subnet": sn,
               "labels": {"type": t}} for ip, sn, t in (("10.0.0.1", "10.0.0.0/24", "WEB"), ("10.0.1.1", "10.0.1.0/24", "SQL"))]
-    svc = lambda *p: [{"protocol": "tcp", "port": x, "connections": 5} for x in p]  # noqa: E731
-    edges = [{"source": "ip:10.0.0.1", "target": "ip:10.0.1.1", "connections": 5, "actions": ["allow"], "services": svc(1433)},
-             {"source": "ip:10.0.1.1", "target": "ip:10.0.0.1", "connections": 10, "actions": ["allow"], "services": svc(135, 80)}]
+    svc = lambda *p: [{"protocol": "tcp", "port": x, "flows": 5} for x in p]  # noqa: E731
+    edges = [{"source": "ip:10.0.0.1", "target": "ip:10.0.1.1", "flows": 5, "actions": ["allow"], "services": svc(1433)},
+             {"source": "ip:10.0.1.1", "target": "ip:10.0.0.1", "flows": 10, "actions": ["allow"], "services": svc(135, 80)}]
     rules = _rules(compare({"nodes": nodes, "edges": edges}, [ONE_WAY], None)["layouts"]["current"])
     back = [r for r in rules if r[1:3] == ("10.0.1.0/24", "10.0.0.0/24")]
     assert back == [("allow", "10.0.1.0/24", "10.0.0.0/24", 135), ("allow", "10.0.1.0/24", "10.0.0.0/24", 49152),
@@ -128,17 +128,17 @@ def test_admin_ports_risk_and_summary(client):
     for cidr, stype in (("10.1.1.0/24", "WEB"), ("10.1.2.0/24", "SQL")):
         client.post(f"{API}/mappings", json={"cidr": cidr, "server_type": stype, "is_subnet": True})
     assert client.post(f"{API}/policies", json=ONE_WAY).status_code == 201
-    flows = [{"src_ip": "10.1.1.1", "dst_ip": "10.1.2.1", "dst_port": 14330, "connections": 5},
-             {"src_ip": "10.1.2.1", "dst_ip": "10.1.1.1", "dst_port": 135, "connections": 7},
-             {"src_ip": "10.1.2.1", "dst_ip": "10.1.1.2", "dst_port": 135, "connections": 2}]
+    flows = [{"src_ip": "10.1.1.1", "dst_ip": "10.1.2.1", "dst_port": 14330},
+             {"src_ip": "10.1.2.1", "dst_ip": "10.1.1.1", "dst_port": 135},
+             {"src_ip": "10.1.2.1", "dst_ip": "10.1.1.2", "dst_port": 135}]
     client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows})
-    forbidden = lambda: client.get(f"{API}/summary").json()["requirements"][0]["current"]["forbidden_connections"]  # noqa: E731
+    forbidden = lambda: client.get(f"{API}/summary").json()["requirements"][0]["current"]["forbidden_flows"]  # noqa: E731
     hidden = lambda: client.get(f"{API}/risk", params={"infra": "hide"}).json()  # noqa: E731
     assert forbidden() == 0  # the SQL server is known by its type, also without a known SQL port
     client.post(f"{API}/flows/import", json={"source": "fw", "flows": [
-        {"src_ip": "10.1.1.2", "dst_ip": "10.1.2.1", "dst_port": 135, "connections": 1},
-        {"src_ip": "10.1.2.1", "dst_ip": "10.1.1.1", "dst_port": 445, "connections": 4}]})
-    assert forbidden() == 4  # SMB is not MSDTC
+        {"src_ip": "10.1.1.2", "dst_ip": "10.1.2.1", "dst_port": 135},
+        {"src_ip": "10.1.2.1", "dst_ip": "10.1.1.1", "dst_port": 445}]})
+    assert forbidden() == 1  # SMB is not MSDTC
     for risk in (client.get(f"{API}/risk").json(), hidden()):  # tcp/135 to the SQL server is ordinary RPC
         assert {(c["src"], c["dst"], c["port"]) for c in risk["crossings"]} == {("10.1.1.2", "10.1.2.1", 135), ("10.1.2.1", "10.1.1.1", 445)}
         assert risk["msdtc_crossings"] == 2 and risk["summary"]["risky_crossings"] == 2
@@ -160,7 +160,7 @@ def test_dynamic_rpc_range_of_the_destination_environment():
     for policies in ([], [ONE_WAY]):
         res = recommend(g, policies, {"core_services": "off", "max_hosts_per_subnet": 2})
         where = res["assignments"]
-        ports = {(r["src_subnet"], r["port"], r["port_end"], r["connections"]) for r in res["firewall_rules"] if r["action"] == "allow"}
+        ports = {(r["src_subnet"], r["port"], r["port_end"], r["flows"]) for r in res["firewall_rules"] if r["action"] == "allow"}
         assert ports == {(where["shop"], 1433, None, 10), (where["shop"], 135, None, 10), (where["shop"], 50007, None, 10),
                          (where["orders"], 135, None, 10), (where["orders"], 5000, 5100, 20)}
         assert not res["violations"]

@@ -104,7 +104,7 @@ def claude_recommendation(c: TestClient) -> dict | None:
     try:
         rec = check(c.post("/api/v1/recommendations", json={
             "name": "Proposal B: reviewed by Claude", **REC_PARAMS, "use_ai": True,
-            "ai_model": "claude-opus-5-5"}), "AI recommendation")
+            "ai_model": "claude-opus-5-6"}), "AI recommendation")
     finally:
         ai.call_claude, ai._make_client = live_call, live_client
         os.environ["LOHKAUS_AI_ENABLED"] = "0"

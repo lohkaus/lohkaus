@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import select
 
-from lohkaus.models import Application, CidrMapping, Endpoint, Flow, ImportBatch, Source
+from lohkaus.models import Application, CidrMapping, Endpoint, Flow, FlowSource, ImportBatch, Source
 from lohkaus.sample import generate_records, load_sample
 from lohkaus.services.formats import detect_format, dumps_records, parse_records
 from lohkaus.services.graph import build_graph
@@ -33,10 +33,10 @@ def test_normalise_action(value, expected):
 def test_ingest_basic_and_aggregation(session):
     recs = [
         {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 443, "protocol": 6, "action": "accept",
-         "bytes": 100, "packets": 2, "timestamp": "2026-01-01T10:00:00Z", "src_app": "web", "dst_app": "api",
+         "timestamp": "2026-01-01T10:00:00Z", "src_app": "web", "dst_app": "api",
          "src_hostname": "web01"},
         {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 443, "protocol": "TCP", "action": "permit",
-         "bytes": 50, "packets": 1, "timestamp": "2026-01-01T12:00:00+02:00", "rule": "r1"},
+         "timestamp": "2026-01-01T12:00:00+02:00", "rule": "r1"},
         {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 443, "protocol": "tcp", "action": "drop"},
     ]
     res = ingest_records(session, recs, source="fw1")
@@ -44,24 +44,23 @@ def test_ingest_basic_and_aggregation(session):
     flows = session.scalars(select(Flow).order_by(Flow.action)).all()
     assert len(flows) == 2
     allow = flows[0]
-    assert allow.action == "allow" and allow.connections == 2 and allow.bytes == 150 and allow.packets == 3
-    assert allow.rule == "r1"
+    assert allow.action == "allow"
+    assert [link.rule for link in session.scalars(select(FlowSource).where(FlowSource.flow_id == allow.id))] == ["r1"]
     # 12:00+02:00 == 10:00Z -> both timestamps equal
     assert as_utc(allow.first_seen) == datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc)
     assert as_utc(allow.last_seen) == datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc)
 
-    # Re-import aggregates into the same row and widens the window.
+    # Importing it again only moves last_seen, also when the data starts earlier.
     res2 = ingest_records(session, [
-        {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 443, "protocol": "tcp", "connections": 5,
-         "bytes": 10, "first_seen": "2025-12-31T00:00:00Z", "last_seen": "2026-01-02T00:00:00Z"},
+        {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 443, "protocol": "tcp",
+         "first_seen": "2025-12-31T00:00:00Z", "last_seen": "2026-01-02T00:00:00Z"},
     ], source="fw1")
     assert res2.imported == 1
     session.expire_all()
     allow = session.get(Flow, allow.id)
-    assert allow.connections == 7 and allow.bytes == 160
-    assert as_utc(allow.first_seen) == datetime(2025, 12, 31, tzinfo=timezone.utc)
+    assert as_utc(allow.first_seen) == datetime(2026, 1, 1, 10, tzinfo=timezone.utc)
     assert as_utc(allow.last_seen) == datetime(2026, 1, 2, tzinfo=timezone.utc)
-    assert session.scalar(select(Flow).where(Flow.action == "deny")).connections == 1
+    assert len(session.scalars(select(Flow)).all()) == 2
 
     # Endpoints and apps
     ep = session.scalar(select(Endpoint).where(Endpoint.ip == "10.0.0.1"))
@@ -71,11 +70,12 @@ def test_ingest_basic_and_aggregation(session):
     assert len(session.scalars(select(ImportBatch)).all()) == 2
 
 
-def test_ingest_same_key_different_source_is_separate(session):
+def test_flow_seen_by_two_sources_is_stored_once(session):
     rec = {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 22}
     ingest_records(session, [rec], source="a")
     ingest_records(session, [dict(rec, source="b")], source="a")
-    assert len(session.scalars(select(Flow)).all()) == 2
+    assert len(session.scalars(select(Flow)).all()) == 1
+    assert len(session.scalars(select(FlowSource)).all()) == 2
     assert {s.name for s in session.scalars(select(Source))} == {"a", "b"}
 
 
@@ -85,7 +85,7 @@ def test_ingest_invalid_records(session):
         {"dst_ip": "10.0.0.1"},
         {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": "abc"},
         {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 70000},
-        {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "connections": -1},
+        {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "last_seen": "yesterday"},
         "garbage",
         {"src_ip": "2001:db8::1", "dst_ip": "2001:0db8:0::2", "protocol": 58},
     ]
@@ -150,13 +150,13 @@ def test_apply_mappings_overwrite(session):
 
 def test_formats_roundtrip_and_detection():
     recs = [{"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": 443, "protocol": "tcp", "action": "allow",
-             "connections": 3, "bytes": 10, "packets": 1, "src_app": "a,b"}]
+             "src_app": "a,b"}]
     for fmt in ("csv", "ndjson", "json"):
         text = dumps_records(recs, fmt)
         assert detect_format(None, text) == fmt
         parsed = list(parse_records(text, fmt))
         assert parsed[0]["src_ip"] == "10.0.0.1" and parsed[0]["src_app"] == "a,b"
-        assert str(parsed[0]["connections"]) == "3"
+        assert str(parsed[0]["dst_port"]) == "443"
     assert detect_format("x.jsonl") == "ndjson"
     assert detect_format(None, '{\n "flows": []\n}') == "json"
     assert detect_format(None, '{"flows": []}') == "json"
@@ -179,13 +179,13 @@ def test_large_batch_spanning_multiple_flushes(session):
     recs = generate_records(count=3000, seed=7)
     res = ingest_records(session, recs, source="s", batch_size=500)
     assert res.imported == 3000
-    total = sum(f.connections for f in session.scalars(select(Flow)))
-    assert total == 3000
-    # same data in one batch yields identical aggregation
+    # the same data in one batch gives the same flows
+    seen = {(f.id, f.first_seen, f.last_seen) for f in session.scalars(select(Flow))}
     res = ingest_records(session, recs, source="s2", batch_size=100_000)
-    rows_s = session.scalars(select(Flow).join(Source).where(Source.name == "s")).all()
-    rows_s2 = session.scalars(select(Flow).join(Source).where(Source.name == "s2")).all()
-    assert len(rows_s) == len(rows_s2)
+    session.expire_all()
+    assert seen == {(f.id, f.first_seen, f.last_seen) for f in session.scalars(select(Flow))}
+    links = session.scalars(select(FlowSource)).all()
+    assert len(links) == 2 * len(seen) and len({link.source_id for link in links}) == 2
 
 
 def test_sample_is_deterministic():
@@ -211,6 +211,6 @@ def test_build_graph_with_sample(session):
     assert deny["edges"] and all(e["actions"] == ["deny"] for e in deny["edges"])
     no_ext = build_graph(session, include_external=False)
     assert not any(n["type"] == "external" for n in no_ext["nodes"])
-    ep = build_graph(session, level="endpoint", min_connections=5)
+    ep = build_graph(session, level="endpoint", min_flows=5)
     assert all(n["id"].startswith("ip:") for n in ep["nodes"])
-    assert all(e["connections"] >= 5 for e in ep["edges"])
+    assert all(e["flows"] >= 5 for e in ep["edges"])

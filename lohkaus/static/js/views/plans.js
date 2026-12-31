@@ -333,9 +333,9 @@ function renderCompare() {
   const L = cmp.layouts;
   const recName = cmp.recommendation ? cmp.recommendation.name : null;
   const rows = [
-    ['Connections crossing subnets', 'crossing_ratio', (v) => fmtPct(v), true, 'Share of internal connections whose source and destination are in different subnets'],
-    ['Crossing connections', 'inter_subnet_connections', (v) => fmtCompact(v), true, ''],
-    ['Connections inside a subnet', 'intra_subnet_connections', (v) => fmtCompact(v), false, ''],
+    ['Flows crossing subnets', 'crossing_ratio', (v) => fmtPct(v), true, 'Share of internal flows whose source and destination are in different subnets'],
+    ['Crossing flows', 'inter_subnet_flows', (v) => fmtCompact(v), true, ''],
+    ['Flows inside a subnet', 'intra_subnet_flows', (v) => fmtCompact(v), false, ''],
     ['Subnets', 'subnet_count', (v) => fmtNum(v), null, 'Subnets that hold at least one endpoint (plus single hosts without a subnet)'],
     ['Firewall allow rules', 'firewall_rule_count', (v) => fmtNum(v), true, 'Allow rules (per subnet pair and service) the layout needs for the observed traffic'],
     ['Subnet pairs with traffic', 'subnet_pairs', (v) => fmtNum(v), true, 'Distinct internal subnet-to-subnet paths a firewall has to permit'],
@@ -391,14 +391,14 @@ function renderTopologies() {
     if (!hasCytoscape()) { setHTML(overlay, emptyState('Graph library not loaded')); continue; }
     const used = ev.subnets.filter((s) => s.endpoint_count);
     const nodes = used.map((s) => s.kind === 'host'
-      ? { id: `sn:${s.name}`, label: s.name.replace(/^host-/, ''), type: 'unmapped', zone: s.zone, environment: s.environment, subnet: s.cidr, connections: s.boundary_connections }
+      ? { id: `sn:${s.name}`, label: s.name.replace(/^host-/, ''), type: 'unmapped', zone: s.zone, environment: s.environment, subnet: s.cidr, flows: s.boundary_flows }
       : { id: `sn:${s.name}`, label: s.name, type: 'subnet', zone: s.zone, environment: s.environment, subnet: s.cidr,
-        endpoint_count: s.endpoint_count, connections: s.boundary_connections + s.intra_connections, internal_connections: s.intra_connections });
+        endpoint_count: s.endpoint_count, flows: s.boundary_flows + s.intra_flows, internal_flows: s.intra_flows });
     const id = (n) => (n === 'external' ? 'external' : `sn:${n}`);
     if (ev.links.some((l) => l.source === 'external' || l.target === 'external')) {
-      nodes.push({ id: 'external', label: 'external', type: 'external', connections: ev.metrics.external_connections });
+      nodes.push({ id: 'external', label: 'external', type: 'external', flows: ev.metrics.external_flows });
     }
-    const edges = ev.links.map((l) => ({ id: `${id(l.source)}->${id(l.target)}`, source: id(l.source), target: id(l.target), connections: l.connections, actions: ['allow'], services: l.services }));
+    const edges = ev.links.map((l) => ({ id: `${id(l.source)}->${id(l.target)}`, source: id(l.source), target: id(l.target), flows: l.flows, actions: ['allow'], services: l.services }));
     const { elements } = buildElements({ nodes, edges }, { colorBy: 'zone', colorDomain: zones, edgeClass: () => 'inter-subnet' });
     setHTML(overlay, '');
     const cy = createCy(wrap.querySelector('.cy'));
@@ -467,7 +467,7 @@ function renderEditor() {
         <td class="write-only"><input type="checkbox" data-sel="${n.key}" ${ui.selected.has(n.key) ? 'checked' : ''} aria-label="Select ${n.label}"></td>
         <td class="nowrap">${servers.length ? html`<button class="btn small ghost expander" data-expand="${n.key}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? 'Hide' : 'Show'} the servers of ${n.label}">${open ? '▾' : '▸'}</button>` : html`<span class="expander-pad"></span>`}<b>${n.label}</b>${n.application ? '' : html` <span class="badge" title="endpoint without an application">unmapped</span>`}</td>
         <td>${n.zone ? html`<span class="badge accent">${n.zone}</span>` : ''}</td><td class="small">${n.environment || ''}</td>
-        <td class="num">${servers.length ? html`<a href="javascript:void 0" data-expand-link="${n.key}" title="Move single servers">${fmtNum(n.endpoint_count)} server${n.endpoint_count > 1 ? 's' : ''}</a>` : fmtNum(n.endpoint_count)}</td><td class="num">${fmtCompact(n.connections)}</td>
+        <td class="num">${servers.length ? html`<a href="javascript:void 0" data-expand-link="${n.key}" title="Move single servers">${fmtNum(n.endpoint_count)} server${n.endpoint_count > 1 ? 's' : ''}</a>` : fmtNum(n.endpoint_count)}</td><td class="num">${fmtCompact(n.flows)}</td>
         <td class="nowrap">${placement(n.current)}</td><td class="nowrap">${n.recommendation ? placement(n.recommendation) : html`<span class="faint">–</span>`}</td>
         <td><select data-assign="${n.key}" aria-label="Subnet for ${n.label}" class="${assigned ? 'assigned' : ''}"><option value="">keep current</option>${names.map((sn) => html`<option value="${sn}" ${sn === assigned ? 'selected' : ''}>${sn}</option>`)}</select>
           ${overrides ? html` <span class="badge warn" title="${servers.filter((e) => state.assignments[e.key]).map((e) => `${e.label} → ${state.assignments[e.key]}`).join('\n')}">${overrides} server${overrides > 1 ? 's' : ''} moved separately</span>` : ''}</td></tr>`;
@@ -518,11 +518,11 @@ function renderSubnets() {
         <td><input class="cell-input mono" data-field="cidr" data-i="${i}" value="${s.cidr || ''}" placeholder="${!s.cidr && st.cidr ? `auto: ${st.cidr}` : 'auto'}" aria-label="CIDR"></td>
         <td><input class="cell-input" data-field="zone" data-i="${i}" value="${s.zone || ''}" style="width:90px" aria-label="Zone"></td>
         <td class="num">${fmtNum(counts[s.name] || 0)}</td><td class="num">${fmtNum(st.endpoint_count || 0)}</td>
-        <td class="num">${fmtCompact(st.intra_connections || 0)}</td><td class="num">${fmtCompact(st.boundary_connections || 0)}</td>
+        <td class="num">${fmtCompact(st.intra_flows || 0)}</td><td class="num">${fmtCompact(st.boundary_flows || 0)}</td>
         <td class="small">${(st.applications || []).slice(0, 4).join(', ')}${(st.applications || []).length > 4 ? html` <span class="faint">+${st.applications.length - 4}</span>` : ''}</td>
         <td class="write-only"><button class="btn small ghost" data-rm="${i}" title="Remove subnet">✕</button></td></tr>`;
     })}${kept.map((s) => html`<tr class="kept"><td><span class="mono">${s.name}</span> <span class="badge">unchanged</span></td><td class="mono small">${s.cidr}</td><td>${s.zone || ''}</td><td class="num faint">–</td>
-        <td class="num">${fmtNum(s.endpoint_count)}</td><td class="num">${fmtCompact(s.intra_connections)}</td><td class="num">${fmtCompact(s.boundary_connections)}</td>
+        <td class="num">${fmtNum(s.endpoint_count)}</td><td class="num">${fmtCompact(s.intra_flows)}</td><td class="num">${fmtCompact(s.boundary_flows)}</td>
         <td class="small">${s.applications.slice(0, 4).join(', ')}${s.applications.length > 4 ? html` <span class="faint">+${s.applications.length - 4}</span>` : ''}</td><td class="write-only"></td></tr>`)}</tbody></table>`
     : emptyState('No subnets yet', 'Add a subnet, then assign applications to it.'));
   wrap.querySelectorAll('input[data-field]').forEach((inp) => (inp.onchange = () => {
@@ -563,9 +563,9 @@ function renderFlows() {
   };
   const rows = ui.onlyChanged ? cmp.pairs.filter(differs) : cmp.pairs;
   setHTML(root.querySelector('#fl-summary'), ` ${fmtNum(cmp.pair_count)} application pairs cross a subnet in at least one layout${cmp.pair_count > cmp.pairs.length ? ` (top ${fmtNum(cmp.pairs.length)} shown)` : ''}`);
-  setHTML(wrap, rows.length ? html`<table class="tbl" id="fl-table"><thead><tr><th>Source → destination</th><th>Services</th><th class="num">Connections</th>${LAYOUTS.map(([, l]) => html`<th>${l}</th>`)}</tr></thead>
-    <tbody>${rows.slice(0, MAX_ROWS).map((p) => html`<tr class="${differs(p) ? 'differs' : ''}"><td><b>${p.source}</b> → <b>${p.target}</b></td><td class="mono small">${p.services.join(', ')}</td><td class="num">${fmtCompact(p.connections)}</td>
-      ${LAYOUTS.map(([k]) => flowCell(p[k], p.connections))}</tr>`)}</tbody></table>`
+  setHTML(wrap, rows.length ? html`<table class="tbl" id="fl-table"><thead><tr><th>Source → destination</th><th>Services</th><th class="num">Flows</th>${LAYOUTS.map(([, l]) => html`<th>${l}</th>`)}</tr></thead>
+    <tbody>${rows.slice(0, MAX_ROWS).map((p) => html`<tr class="${differs(p) ? 'differs' : ''}"><td><b>${p.source}</b> → <b>${p.target}</b></td><td class="mono small">${p.services.join(', ')}</td><td class="num">${fmtCompact(p.flows)}</td>
+      ${LAYOUTS.map(([k]) => flowCell(p[k], p.flows))}</tr>`)}</tbody></table>`
     : emptyState(ui.onlyChanged ? 'No differences' : 'No crossing traffic', ui.onlyChanged ? 'Every flow crosses (or stays inside) the same way in all layouts.' : 'All traffic stays inside subnets.'));
 }
 

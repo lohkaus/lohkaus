@@ -36,7 +36,7 @@ Pipeline
      subnet. A unit larger than that is split into equal pieces and its traffic
      is distributed proportionally across the pieces.
 3. **Objective.** Weighted modularity on the undirected unit graph
-   (weight = connections + ``bytes_weight * log1p(bytes)`` as a tie-break).
+   (weight = number of flows).
    Pure cut minimisation would always produce one flat subnet; modularity
    rewards grouping heavily-communicating units while keeping weakly coupled
    groups apart, which is what "minimise crossing *and* segment" means.
@@ -104,7 +104,6 @@ class OptimizerOptions:
     min_prefix: int = 28  # longest prefix allowed (no subnet smaller than this)
     headroom: float = 0.5
     resolution: float = 1.0
-    bytes_weight: float = 0.001
     seed: int = 42
     refine_passes: int = 10
     collapse_ports: bool = True
@@ -744,16 +743,14 @@ class Problem:
         """Project node edges onto units; detect deny_flow violations."""
         self.uedges: dict[tuple[str, str], dict] = {}
         self.denied: set[tuple[str, str]] = set()
-        self.external_connections = 0.0
-        bw = self.options.bytes_weight
+        self.external_flows = 0.0
         deny_hits: dict[tuple[str, str, str], dict] = {}
         bnd_hits: dict[tuple[str, str, str], dict] = {}
         for e in self.graph.get("edges", []):
             s, t = str(e["source"]), str(e["target"])
             if s not in self.node_units or t not in self.node_units:
                 continue
-            conns = float(e.get("connections") or 0)
-            byts = float(e.get("bytes") or 0)
+            count = float(e.get("flows") or 0)
             actions = e.get("actions")
             allowed = (not actions) or ("allow" in actions)
             services = e.get("services") or []
@@ -762,9 +759,9 @@ class Problem:
             if deny_policy and allowed:
                 hit = deny_hits.setdefault(
                     (deny_policy, s, t),
-                    {"connections": 0.0, "services": set(), "zones": (sz, tz)},
+                    {"flows": 0.0, "services": set(), "zones": (sz, tz)},
                 )
-                hit["connections"] += conns
+                hit["flows"] += count
                 for sv in services:
                     hit["services"].add(_svc_label(sv.get("protocol"), sv.get("port")))
             # deny-first boundaries: services of this node pair that must get no allow rule
@@ -778,7 +775,7 @@ class Problem:
                 for b in self.boundaries:
                     if not b.blocks_pair(ls, lt):
                         continue
-                    svcs = services or [{"protocol": "any", "port": None, "connections": conns}]
+                    svcs = services or [{"protocol": "any", "port": None, "flows": count}]
                     if exempt:
                         svcs = other
                     hit_svcs = [sv for sv in svcs if b.blocks_service(sv.get("protocol"), sv.get("port"))]
@@ -788,11 +785,11 @@ class Problem:
                         blocked.add("*")
                     for sv in hit_svcs:
                         blocked.add((_proto(sv.get("protocol")), _port(sv.get("port"))))
-                    hit = bnd_hits.setdefault((b.name, s, t), {"connections": 0.0, "services": set()})
-                    hit["connections"] += sum(float(sv.get("connections") or 0) for sv in hit_svcs)
+                    hit = bnd_hits.setdefault((b.name, s, t), {"flows": 0.0, "services": set()})
+                    hit["flows"] += sum(float(sv.get("flows") or 0) for sv in hit_svcs)
                     hit["services"].update(_svc_label(sv.get("protocol"), sv.get("port")) for sv in hit_svcs)
             if allowed and s != t:
-                ad = self.ad.blocked(s, t, services, conns)
+                ad = self.ad.blocked(s, t, services, count)
                 if ad and not services:
                     blocked.add("*")
                 blocked.update((_proto(sv.get("protocol")), _port(sv.get("port"))) for sv in ad)
@@ -806,24 +803,23 @@ class Problem:
                     f = sf * tf
                     rec = self.uedges.setdefault(
                         (su, tu),
-                        {"connections": 0.0, "bytes": 0.0, "services": Counter(), "allowed": False, "pairs": set(),
+                        {"flows": 0.0, "services": Counter(), "allowed": False, "pairs": set(),
                          "blocked": set(), "msdtc": Counter(), "callback": Counter()},
                     )
                     for ports, c in msdtc.items():
                         rec["callback" if exempt else "msdtc"][ports] += c * f
                     rec["blocked"] |= blocked
-                    rec["connections"] += conns * f
-                    rec["bytes"] += byts * f
+                    rec["flows"] += count * f
                     if allowed:
                         rec["allowed"] = True
                         for sv in services:
                             rec["services"][(_proto(sv.get("protocol")), _port(sv.get("port")))] += float(
-                                sv.get("connections") or 0
+                                sv.get("flows") or 0
                             ) * f
                     rec["pairs"].add((self._label(s), self._label(t)))
                     if deny_policy:
                         self.denied.add((su, tu))
-        for (pname, s, t), hit in sorted(deny_hits.items(), key=lambda kv: (kv[0][0], -kv[1]["connections"])):
+        for (pname, s, t), hit in sorted(deny_hits.items(), key=lambda kv: (kv[0][0], -kv[1]["flows"])):
             svc = ", ".join(sorted(hit["services"])) or "any"
             self.violations.append(
                 {
@@ -831,20 +827,20 @@ class Problem:
                     "kind": "deny_flow",
                     "detail": (
                         f"observed allowed traffic {self._label(s)} -> {self._label(t)} "
-                        f"({hit['zones'][0]} -> {hit['zones'][1]}): {int(round(hit['connections']))} connections "
+                        f"({hit['zones'][0]} -> {hit['zones'][1]}): {int(round(hit['flows']))} flow(s) "
                         f"on {svc}; no allow rule generated"
                     ),
                 }
             )
 
-        for (pname, s, t), hit in sorted(bnd_hits.items(), key=lambda kv: (kv[0][0], -kv[1]["connections"])):
+        for (pname, s, t), hit in sorted(bnd_hits.items(), key=lambda kv: (kv[0][0], -kv[1]["flows"])):
             self.violations.append(
                 {
                     "policy": pname,
                     "kind": "boundary",
                     "detail": (
                         f"observed allowed traffic {self._label(s)} -> {self._label(t)}: "
-                        f"{int(round(hit['connections']))} connections on {', '.join(sorted(hit['services']))}; "
+                        f"{int(round(hit['flows']))} flow(s) on {', '.join(sorted(hit['services']))}; "
                         "no allow rule generated"
                     ),
                 }
@@ -855,20 +851,20 @@ class Problem:
         # undirected weighted adjacency between placed units (no self-loops, no externals)
         self.adj: dict[str, dict[str, float]] = defaultdict(dict)
         self.total_internal = 0.0
-        self.core_connections = 0.0
+        self.core_flows = 0.0
         for (a, b), rec in self.uedges.items():
             ext = a.startswith("ext:") or b.startswith("ext:")
             if ext:
-                self.external_connections += rec["connections"]
+                self.external_flows += rec["flows"]
                 continue
-            self.total_internal += rec["connections"]
+            self.total_internal += rec["flows"]
             if a == b:
                 continue
             if self.units[a].core or self.units[b].core:
                 # core services talk to everyone: their traffic must not pull groups together
-                self.core_connections += rec["connections"]
+                self.core_flows += rec["flows"]
                 continue
-            w = rec["connections"] + bw * math.log1p(rec["bytes"])
+            w = rec["flows"]
             if w <= 0:
                 continue
             self.adj[a][b] = self.adj[a].get(b, 0.0) + w
@@ -1042,14 +1038,14 @@ class Problem:
             if a.startswith("ext:") or b.startswith("ext:"):
                 continue
             if lay.unit_group[a] == lay.unit_group[b]:
-                intra += rec["connections"]
+                intra += rec["flows"]
             else:
-                inter += rec["connections"]
+                inter += rec["flows"]
         total = intra + inter
         return {
-            "total_connections": total,
-            "intra_subnet_connections": intra,
-            "inter_subnet_connections": inter,
+            "total_flows": total,
+            "intra_subnet_flows": intra,
+            "inter_subnet_flows": inter,
             "crossing_ratio": (inter / total) if total else 0.0,
         }
 
@@ -1069,7 +1065,7 @@ class Problem:
             s, t = str(e["source"]), str(e["target"])
             if s not in subnet_of or t not in subnet_of:
                 continue
-            c = float(e.get("connections") or 0)
+            c = float(e.get("flows") or 0)
             if subnet_of[s] == subnet_of[t]:
                 intra += c
             else:
@@ -1081,8 +1077,8 @@ class Problem:
             "violation_count": len(violations),
             "violations": violations[:50],
             "subnet_count": len(set(subnet_of.values())),
-            "intra_subnet_connections": int(round(intra)),
-            "inter_subnet_connections": int(round(inter)),
+            "intra_subnet_flows": int(round(intra)),
+            "inter_subnet_flows": int(round(inter)),
             "nodes_without_subnet": missing,
             "note": "nodes without a current subnet are counted as their own subnet",
         }
@@ -1232,11 +1228,11 @@ class Problem:
             ga = None if a.startswith("ext:") else lay.unit_group[a]
             gb = None if b.startswith("ext:") else lay.unit_group[b]
             if ga is not None and ga == gb:
-                g_intra[ga] += rec["connections"]
+                g_intra[ga] += rec["flows"]
             else:
                 for g in (ga, gb):
                     if g is not None:
-                        g_out[g] += rec["connections"]
+                        g_out[g] += rec["flows"]
 
         subnets = []
         for g in groups:
@@ -1248,7 +1244,7 @@ class Problem:
             ips = [ip for u in units for ip in u.ips]
             default_rat = (
                 f"{len(units)} unit(s) ({', '.join(u.label for u in units[:8])}"
-                f"{', ...' if len(units) > 8 else ''}); {int(round(g_intra[g]))} connections stay inside, "
+                f"{', ...' if len(units) > 8 else ''}); {int(round(g_intra[g]))} flow(s) stay inside, "
                 f"{int(round(g_out[g]))} cross the subnet boundary."
             )
             sn = {
@@ -1295,11 +1291,11 @@ class Problem:
                                      selectors=self.subnet_selectors(lay, gname), deny=deny)
         cr = self.crossing(lay)
         metrics = {
-            "total_connections": int(round(cr["total_connections"])),
-            "intra_subnet_connections": int(round(cr["intra_subnet_connections"])),
-            "inter_subnet_connections": int(round(cr["inter_subnet_connections"])),
+            "total_flows": int(round(cr["total_flows"])),
+            "intra_subnet_flows": int(round(cr["intra_subnet_flows"])),
+            "inter_subnet_flows": int(round(cr["inter_subnet_flows"])),
             "crossing_ratio": round(cr["crossing_ratio"], 4),
-            "external_connections": int(round(self.external_connections)),
+            "external_flows": int(round(self.external_flows)),
             "baseline": self.baseline(),
             "subnet_count": len(subnets),
             "firewall_rule_count": sum(1 for r in rules if r["action"] == "allow"),
@@ -1307,7 +1303,7 @@ class Problem:
             "address_space_total": alloc["total"],
             "boundary_deny_rule_count": len(deny),
             "core_service_count": sum(1 for u in self.units.values() if u.core),
-            "core_service_connections": int(round(self.core_connections)),
+            "core_service_flows": int(round(self.core_flows)),
         }
         return {
             "subnets": subnets,
@@ -1416,7 +1412,7 @@ class Problem:
             for (p, port), c in sorted(rec["services"].items()):
                 if (p, port) in blocked:
                     continue
-                sv = {"protocol": p, "port": port, "connections": c}
+                sv = {"protocol": p, "port": port, "flows": c}
                 if (p, port) in broad_in:
                     wide_in.append(sv)
                 elif (p, port) in broad_out:
@@ -1424,7 +1420,7 @@ class Problem:
                 else:
                     normal.append(sv)
             if not rec["services"]:
-                normal = [{"protocol": "any", "port": None, "connections": rec["connections"]}]
+                normal = [{"protocol": "any", "port": None, "flows": rec["flows"]}]
             elif not (normal or wide_in or wide_out):
                 continue
             ext_addrs = []

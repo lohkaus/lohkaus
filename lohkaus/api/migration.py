@@ -63,7 +63,7 @@ def generate_for(db: Session, r: Recommendation, options: dict[str, Any], ai_cli
         db,
         level=p.get("level") or "application",
         action="all" if p.get("include_deny") else "allow",
-        min_connections=int(p.get("min_connections") or 0),
+        min_flows=int(p.get("min_flows") or 0),
         source=p.get("source"),
         include_external=True,
         facets=False,

@@ -205,7 +205,7 @@ class Msdtc:
         return sorted({self.set.get(str(e or "").casefold(), default) for e in n.get("environments") or [n.get("environment")]})
 
     def split(self, src: str, dst: str, services: Iterable[dict]) -> tuple[Counter, list[dict]]:
-        """(MSDTC ports to allow ``src`` -> ``dst`` as (from, to) -> connections, the other services)."""
+        """(MSDTC ports to allow ``src`` -> ``dst`` as (from, to) -> number of flows, the other services)."""
         services = list(services)
         ports: Counter = Counter()
         if (src, dst) not in self.callbacks:
@@ -217,7 +217,7 @@ class Msdtc:
             key = _svc(sv)
             hit = next((r for r in wanted if key and key[0] == "tcp" and r[0] <= key[1] <= r[1]), None)
             if hit:
-                ports[hit] += float(sv.get("connections") or 0)
+                ports[hit] += float(sv.get("flows") or 0)
             else:
                 rest.append(sv)
         return ports, rest
@@ -225,7 +225,7 @@ class Msdtc:
 
 def msdtc_services(ports: dict[tuple[int, int], float]) -> list[dict[str, Any]]:
     """``Msdtc.split`` ports as services of a firewall flow."""
-    return [{"protocol": "tcp", "port": lo, "port_end": hi if hi != lo else None, "connections": c}
+    return [{"protocol": "tcp", "port": lo, "port_end": hi if hi != lo else None, "flows": c}
             for (lo, hi), c in sorted(ports.items())]
 
 

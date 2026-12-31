@@ -15,8 +15,8 @@ def ep(ip, label, env, zone, subnet, app=None):
 
 
 def edge(a, b, port, c=10, proto="tcp"):
-    return {"source": f"ip:{a}", "target": f"ip:{b}", "connections": c, "bytes": c, "actions": ["allow"],
-            "services": [{"protocol": proto, "port": port, "connections": c}]}
+    return {"source": f"ip:{a}", "target": f"ip:{b}", "flows": c, "actions": ["allow"],
+            "services": [{"protocol": proto, "port": port, "flows": c}]}
 
 
 def graph():
@@ -99,8 +99,8 @@ def test_vuln_import_formats():
 
 
 def test_risk_api(client):
-    flows = [{"src_ip": "10.2.0.1", "dst_ip": "10.1.0.1", "dst_port": 445, "connections": 7},
-             {"src_ip": "10.0.0.1", "dst_ip": "10.1.0.1", "dst_port": 5432, "connections": 9}]
+    flows = [{"src_ip": "10.2.0.1", "dst_ip": "10.1.0.1", "dst_port": 445},
+             {"src_ip": "10.0.0.1", "dst_ip": "10.1.0.1", "dst_port": 5432}]
     assert client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows}).status_code == 200
     servers = ("name,ip,environment,zone,current_subnet\nt1,10.2.0.1,test,app,10.2.0.0/24\n"
                "db1,10.1.0.1,prod,data,10.1.0.0/24\nw1,10.0.0.1,prod,dmz,10.0.0.0/24\n")
@@ -129,8 +129,8 @@ def test_risk_api(client):
 
 
 def test_risky_crossings_without_infra_servers(client):
-    flows = [{"src_ip": "10.1.0.1", "dst_ip": "10.2.0.1", "dst_port": 445, "connections": 5},
-             {"src_ip": "10.9.0.1", "dst_ip": "10.2.0.1", "dst_port": 3389, "connections": 7}]
+    flows = [{"src_ip": "10.1.0.1", "dst_ip": "10.2.0.1", "dst_port": 445},
+             {"src_ip": "10.9.0.1", "dst_ip": "10.2.0.1", "dst_port": 3389}]
     assert client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows}).status_code in (200, 201)
     assert client.put(f"{API}/core-services", json={"ips": ["10.9.0.1"], "role": "jump"}).json()["updated"] == 1
     full = client.get(f"{API}/risk").json()
@@ -138,7 +138,7 @@ def test_risky_crossings_without_infra_servers(client):
     body = client.get(f"{API}/risk", params={"infra": "hide"}).json()
     assert [c["src"] for c in body["crossings"]] == ["10.1.0.1"]
     assert body["infra"] == {"hidden_servers": 1, "hidden_crossings": 1}
-    assert body["summary"]["risky_crossings"] == 1 and body["summary"]["risky_connections"] == 5
+    assert body["summary"]["risky_crossings"] == 1
     assert body["hosts"] == full["hosts"]  # scores still count the infra traffic
     assert "10.9.0.1" in client.get(f"{API}/risk/crossings.csv").text
     assert "10.9.0.1" not in client.get(f"{API}/risk/crossings.csv", params={"infra": "hide"}).text
@@ -147,7 +147,7 @@ def test_risky_crossings_without_infra_servers(client):
 
 def test_risky_crossings_by_type(client):
     ips = {"env": "10.2.0.1", "zone": "10.3.0.1", "same": "10.4.0.1", "bare": "10.5.0.1"}
-    flows = [{"src_ip": ip, "dst_ip": "10.1.0.1", "dst_port": 445, "connections": 5} for ip in (*ips.values(), "8.8.8.8")]
+    flows = [{"src_ip": ip, "dst_ip": "10.1.0.1", "dst_port": 445} for ip in (*ips.values(), "8.8.8.8")]
     assert client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows}).status_code in (200, 201)
     servers = ("name,ip,environment,zone,current_subnet\ndb,10.1.0.1,prod,data,10.1.0.0/24\n"
                "env,10.2.0.1,test,app,10.2.0.0/24\nzone,10.3.0.1,prod,app,10.3.0.0/24\n"

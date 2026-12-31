@@ -139,7 +139,7 @@ def suggest_labels(body: SuggestBody, db: Session = DB) -> dict[str, Any]:
     pairs = []
     if "traffic" in body.sources:
         pairs = list(db.execute(
-            select(Flow.src_ip, Flow.dst_ip, func.sum(Flow.connections)).where(Flow.action == "allow")
+            select(Flow.src_ip, Flow.dst_ip, func.count()).where(Flow.action == "allow")
             .group_by(Flow.src_ip, Flow.dst_ip)
         ))
     try:

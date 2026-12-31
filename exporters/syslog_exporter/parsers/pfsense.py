@@ -10,7 +10,7 @@ IPv6: 9 class, 10 flow label, 11 hop limit, 12 protocol text, 13 protocol id, 14
 15 src, 16 dst, then 17 src port, 18 dst port, 19 data length.
 
 Each line is one logged packet (pf logs the first packet of a state), counted
-as one connection; ``length`` is used as bytes. ``rule`` = tracker id (or rule number),
+as one connection; ``rule`` = tracker id (or rule number),
 zone = interface.
 """
 
@@ -47,16 +47,15 @@ class PfSenseParser(Parser):
         if f[8] == "4":
             if len(f) < 20:
                 return []
-            proto, length, src, dst, ports = f[16], f[17], f[18], f[19], f[20:22]
+            proto, src, dst, ports = f[16], f[18], f[19], f[20:22]
         elif f[8] == "6":
-            proto, length, src, dst, ports = f[12], f[14], f[15], f[16], f[17:19]
+            proto, src, dst, ports = f[12], f[15], f[16], f[17:19]
         else:
             return []
         sport = dport = None
         if proto.lower() in ("tcp", "udp", "sctp") and len(ports) == 2:
             sport, dport = ports
         direction = f[7].lower()
-        rec = make_record(env, src, dst, sport, dport, proto, action, bytes_=length, packets=1,
-                          src_zone=iface if direction == "in" else None,
+        rec = make_record(env, src, dst, sport, dport, proto, action, src_zone=iface if direction == "in" else None,
                           dst_zone=iface if direction == "out" else None, rule=rule)
         return [rec] if rec else []

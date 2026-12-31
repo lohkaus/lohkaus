@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/v1", tags=["graph"])
 def graph(
     level: Literal["application", "endpoint"] = Query("application"),
     action: Literal["allow", "deny", "unknown", "all"] = Query("allow"),
-    min_connections: int = Query(0, ge=0),
+    min_flows: int = Query(0, ge=0),
     source: str | None = None,
     include_external: bool = True,
     crossing: Literal["", "zone", "environment", "any"] = Query(
@@ -39,7 +39,7 @@ def graph(
     db: Session = DB,
 ) -> dict:
     try:
-        return build_graph(db, level=level, action=action, min_connections=min_connections, source=source,
+        return build_graph(db, level=level, action=action, min_flows=min_flows, source=source,
                            include_external=include_external, crossing=crossing or None,
                            environment=environment, env_mode=env_mode, zone=zone, zone_mode=zone_mode,
                            applications=applications, app_mode=app_mode, neighbors=neighbors,

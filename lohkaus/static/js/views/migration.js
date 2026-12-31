@@ -118,10 +118,10 @@ function planView(plan, active) {
 
 function ruleTable(ids, rules, empty) {
   if (!ids || !ids.length) return html`<div class="small muted">${empty}</div>`;
-  return html`<div class="table-wrap" style="max-height:220px"><table class="tbl compact"><thead><tr><th>ID</th><th>Source</th><th>Destination</th><th>Service</th><th class="num">Conns</th></tr></thead>
+  return html`<div class="table-wrap" style="max-height:220px"><table class="tbl compact"><thead><tr><th>ID</th><th>Source</th><th>Destination</th><th>Service</th><th class="num">Flows</th></tr></thead>
     <tbody>${ids.map((id) => { const r = rules.get(id) || {}; return html`<tr title="${r.reason || ''}"><td class="mono">${id}</td>
       <td><b>${r.src_name}</b><div class="mono small muted">${addrs(r.src)}</div></td><td><b>${r.dst_name}</b><div class="mono small muted">${addrs(r.dst)}</div></td>
-      <td class="mono nowrap">${fmtPort(r.port, r.protocol, r.port_end)}</td><td class="num">${fmtCompact(r.connections)}</td></tr>`; })}</tbody></table></div>`;
+      <td class="mono nowrap">${fmtPort(r.port, r.protocol, r.port_end)}</td><td class="num">${fmtCompact(r.flows)}</td></tr>`; })}</tbody></table></div>`;
 }
 
 function addrs(list) {
@@ -146,7 +146,7 @@ function wavePanel(w, rules) {
   const v = w.validation || {};
   const head = html`<div class="mig-wave-head"><h3>${w.title}</h3><span class="spacer"></span>
     ${w.kind === 'move' ? html`<span class="badge" title="Highest unit risk score in this wave">risk ${w.risk}</span>
-      <span class="badge" title="Peers outside this wave that talk to it / connections touching it">blast radius: ${fmtNum(w.blast_radius.peers)} peers · ${fmtCompact(w.blast_radius.connections)} conns</span>` : ''}
+      <span class="badge" title="Peers outside this wave that talk to it / flows touching it">blast radius: ${fmtNum(w.blast_radius.peers)} peers · ${fmtCompact(w.blast_radius.flows)} flows</span>` : ''}
     <span class="badge ${v.ok ? 'good' : 'bad'}" title="State after this wave: every observed flow checked against legacy, target and temporary rules">${v.ok ? '✓ flows permitted' : `✗ ${v.violations} unpermitted`}</span>
     <span class="badge accent">${fmtNum(v.active_temp_rules || 0)} temp rules active after</span></div>`;
   let main;

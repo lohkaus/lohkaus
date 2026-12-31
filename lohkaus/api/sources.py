@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import Flow, Source
+from ..models import FlowSource, Source
+from ..services.flows import delete_source_flows
 from .common import DB, not_found, source_out
 
 router = APIRouter(prefix="/api/v1/sources", tags=["sources"])
@@ -21,7 +22,7 @@ class SourceIn(BaseModel):
 
 @router.get("")
 def list_sources(db: Session = DB) -> list[dict]:
-    counts = dict(db.execute(select(Flow.source_id, func.count()).group_by(Flow.source_id)).all())
+    counts = dict(db.execute(select(FlowSource.source_id, func.count()).group_by(FlowSource.source_id)).all())
     return [source_out(s, counts.get(s.id, 0)) for s in db.scalars(select(Source).order_by(Source.name))]
 
 
@@ -40,7 +41,7 @@ def delete_source(source_id: int, db: Session = DB) -> Response:
     src = db.get(Source, source_id)
     if src is None:
         raise not_found("source", source_id)
-    db.execute(delete(Flow).where(Flow.source_id == source_id))
+    delete_source_flows(db, source_id)
     db.delete(src)
     db.commit()
     return Response(status_code=204)

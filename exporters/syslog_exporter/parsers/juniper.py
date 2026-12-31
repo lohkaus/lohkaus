@@ -3,8 +3,7 @@
 * Structured (``set system syslog ... structured-data`` / RFC 5424, or BSD with an
   inline ``[junos@2636... key="value" ...]`` block): keys source-address, destination-address,
   source-port, destination-port, protocol-id, policy-name, source-zone-name,
-  destination-zone-name, packets-from-client, bytes-from-client, packets-from-server,
-  bytes-from-server, application, nested-application, service-name, reason.
+  destination-zone-name, application, nested-application, service-name, reason.
 * Non-structured ("brief") form::
 
     RT_FLOW_SESSION_CREATE: session created 10.0.0.5/52000->10.0.1.5/443 0x0 junos-https 10.0.0.5/52000->10.0.1.5/443 0x0 N/A N/A N/A N/A 6 allow-web trust untrust 1234 ...
@@ -20,14 +19,13 @@ import re
 from typing import List
 
 from ..common import parse_kv
-from .base import Parser, make_record, register, sum_ints
+from .base import Parser, make_record, register
 
 _TUPLE = r"(?P<sip>[0-9a-fA-F:.]+)/(?P<sport>\d+)->(?P<dip>[0-9a-fA-F:.]+)/(?P<dport>\d+)"
 _TUPLE_RE = re.compile(_TUPLE)
 _NAT_TUPLE_RE = re.compile(r"[0-9a-fA-F:.]+/\d+->[0-9a-fA-F:.]+/\d+")
 _AFTER_NAT_RE = re.compile(
-    r"\s(?P<proto>\d{1,3})\s(?P<policy>\S+)\s(?P<fz>\S+)\s(?P<tz>\S+)\s(?P<sid>\d+)"
-    r"(?:\s(?P<pc>\d+)\((?P<bc>\d+)\)\s(?P<ps>\d+)\((?P<bs>\d+)\))?")
+    r"\s(?P<proto>\d{1,3})\s(?P<policy>\S+)\s(?P<fz>\S+)\s(?P<tz>\S+)\s(?P<sid>\d+)")
 _DENY_RE = re.compile(r"\s(?P<proto>\d{1,3})\(\d+\)\s(?P<policy>\S+)\s(?P<fz>\S+)\s(?P<tz>\S+)")
 _EVENT_RE = re.compile(r"RT_FLOW_SESSION_(CREATE|CLOSE|DENY)\w*")
 _SERVICE_RE = re.compile(r"->[0-9a-fA-F:.]+/\d+\s+(?:0x\w+\s+)?(?P<svc>[\w.\-]+)")
@@ -66,8 +64,6 @@ class JuniperParser(Parser):
             rec = make_record(
                 env, sd.get("source-address"), sd.get("destination-address"), sd.get("source-port"),
                 sd.get("destination-port"), sd.get("protocol-id"), action,
-                bytes_=sum_ints(sd.get("bytes-from-client"), sd.get("bytes-from-server")),
-                packets=sum_ints(sd.get("packets-from-client"), sd.get("packets-from-server")),
                 src_zone=sd.get("source-zone-name"), dst_zone=sd.get("destination-zone-name"),
                 rule=sd.get("policy-name"), application_hint=app or svc,
                 device=env.host,
@@ -97,7 +93,6 @@ class JuniperParser(Parser):
             return []
         rec = make_record(
             env, tm.group("sip"), tm.group("dip"), tm.group("sport"), tm.group("dport"), am.group("proto"), action,
-            bytes_=sum_ints(am.group("bc"), am.group("bs")), packets=sum_ints(am.group("pc"), am.group("ps")),
             src_zone=am.group("fz"), dst_zone=am.group("tz"), rule=am.group("policy"), application_hint=svc,
         )
         return [rec] if rec else []

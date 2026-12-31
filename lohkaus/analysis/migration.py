@@ -12,7 +12,7 @@ Model
   form one unit. Applications named in a ``together`` policy move as one unit. External nodes
   never move.
 * **Risk** (lower moves first) combines criticality, zone (pci/data/dmz/mgmt are riskier),
-  endpoint count, connection volume, number of distinct peers, shared-infrastructure role
+  endpoint count, number of flows, number of distinct peers, shared-infrastructure role
   (DNS, LDAP, syslog, monitoring... detected by name, service ports or many inbound peers) and
   external exposure. See :func:`risk_score`.
 * **Waves**: wave 0 *prepare* creates the target subnets and activates every target firewall rule
@@ -119,7 +119,7 @@ class MUnit:
     owners: list[str]
     target_subnets: list[str]
     old_subnets: list[str]
-    connections: float = 0.0
+    flows: float = 0.0
     peers: int = 0
     inbound_peers: int = 0
     external: bool = False
@@ -140,7 +140,7 @@ class MFlow:
     dst: str
     protocol: str
     port: int | None
-    connections: float
+    flows: float
     denied: str | None = None  # deny_flow policy name
     zones: tuple[str, str] = ("", "")
 
@@ -304,9 +304,9 @@ def build_model(
         dpol = next((name for name, a, b in deny if a == sz and b == tz), None)
         svcs: Counter = Counter()
         for sv in e.get("services") or []:
-            svcs[(_proto(sv.get("protocol")), _port(sv.get("port")))] += float(sv.get("connections") or 0)
+            svcs[(_proto(sv.get("protocol")), _port(sv.get("port")))] += float(sv.get("flows") or 0)
         if not svcs:
-            svcs[("any", None)] += float(e.get("connections") or 0)
+            svcs[("any", None)] += float(e.get("flows") or 0)
         for (proto, port), c in sorted(svcs.items(), key=lambda kv: (kv[0][0], -1 if kv[0][1] is None else kv[0][1])):
             flows.append(MFlow(s, t, proto, port, c, dpol, (sz, tz)))
     flows.sort(key=lambda f: (f.src, f.dst, f.protocol, -1 if f.port is None else f.port))
@@ -315,17 +315,17 @@ def build_model(
     pair: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     peers: dict[str, set[str]] = defaultdict(set)
     inbound: dict[str, set[str]] = defaultdict(set)
-    inbound_conns: Counter = Counter()
+    inbound_flows: Counter = Counter()
     inbound_infra: Counter = Counter()
-    conns: Counter = Counter()
+    count: Counter = Counter()
     for f in flows:
         su, du = nodes[f.src].unit, nodes[f.dst].unit
         sk = su or f"ext:{f.src}"
         dk = du or f"ext:{f.dst}"
         if su:
-            conns[su] += f.connections
+            count[su] += f.flows
         if du and du != su:
-            conns[du] += f.connections
+            count[du] += f.flows
         if sk == dk:
             continue
         if su:
@@ -335,18 +335,18 @@ def build_model(
         if du:
             peers[du].add(sk)
             inbound[du].add(sk)
-            inbound_conns[du] += f.connections
+            inbound_flows[du] += f.flows
             if f.port in INFRA_PORTS:
-                inbound_infra[du] += f.connections
+                inbound_infra[du] += f.flows
             if not su:
                 units[du].external = True
         if su and du:
-            pair[su][du] += f.connections
-            pair[du][su] += f.connections
+            pair[su][du] += f.flows
+            pair[du][su] += f.flows
     n_units = len(units)
     hub_threshold = max(4, math.ceil(0.25 * n_units))
     for uid, u in units.items():
-        u.connections = float(conns[uid])
+        u.flows = float(count[uid])
         # external peers (internet clients...) count as one peer; hubs are detected on internal peers only
         internal = {x for x in peers[uid] if not x.startswith("ext:")}
         u.peers = len(internal) + (1 if len(internal) < len(peers[uid]) else 0)
@@ -355,7 +355,7 @@ def build_model(
         kw = next((k for k in INFRA_KEYWORDS if k in name), None)
         if kw:
             u.infrastructure, u.infra_reason = True, f"name matches '{kw}'"
-        elif inbound_conns[uid] and inbound_infra[uid] / inbound_conns[uid] >= 0.6 and u.inbound_peers >= 3:
+        elif inbound_flows[uid] and inbound_infra[uid] / inbound_flows[uid] >= 0.6 and u.inbound_peers >= 3:
             u.infrastructure, u.infra_reason = True, "serves infrastructure ports (DNS/NTP/LDAP/syslog/SNMP...)"
         elif u.inbound_peers >= hub_threshold:
             u.infrastructure, u.infra_reason = True, f"shared service: {u.inbound_peers} inbound peers"
@@ -375,7 +375,7 @@ def risk_score(u: MUnit) -> tuple[float, dict[str, Any]]:
         "criticality_points": 10.0 * crit,
         "zone_points": zone_w,
         "endpoint_points": round(3.0 * math.log2(1 + u.endpoints), 2),
-        "traffic_points": round(2.0 * math.log10(1 + u.connections), 2),
+        "traffic_points": round(2.0 * math.log10(1 + u.flows), 2),
         "peer_points": float(u.peers),
         "infrastructure_points": 15.0 if u.infrastructure else 0.0,
         "external_points": 4.0 if u.external else 0.0,
@@ -582,7 +582,7 @@ def build_plan(
 
     target_rules = [
         {k: r.get(k) for k in ("id", "name", "src_subnet", "src_cidr", "dst_subnet", "dst_cidr", "protocol", "port",
-                               "port_end", "connections", "applications")}
+                               "port_end", "flows", "applications")}
         for r in model.target_rules
     ]
     for r in target_rules:
@@ -609,7 +609,7 @@ def build_plan(
                 bk = (f.src, f.dst, f.protocol, f.port)
                 if bk not in blocked:
                     blocked[bk] = {"flow": flow_label(model, f), "policy": f.denied, "wave": k,
-                                   "zones": f"{f.zones[0]} -> {f.zones[1]}", "connections": int(round(f.connections))}
+                                   "zones": f"{f.zones[0]} -> {f.zones[1]}", "flows": int(round(f.flows))}
                 continue
             if ss == "new" and ds == "new" or "external" in (ss, ds):
                 for a in sa:
@@ -629,7 +629,7 @@ def build_plan(
             rule = {
                 "id": rid, "kind": key[0], "src_name": rec["src_name"], "src": list(key[1]),
                 "dst_name": rec["dst_name"], "dst": list(key[2]), "protocol": key[3], "port": key[4], "port_end": None,
-                "connections": 0, "applications": [], "added_in_wave": k, "removed_in_wave": None,
+                "flows": 0, "applications": [], "added_in_wave": k, "removed_in_wave": None,
                 "reason": rec["reason"],
             }
             temp[key] = rule
@@ -646,7 +646,7 @@ def build_plan(
             if rec is None:
                 continue
             rule = temp[key]
-            rule["connections"] = max(rule["connections"], int(round(rec["connections"])))
+            rule["flows"] = max(rule["flows"], int(round(rec["flows"])))
             rule["applications"] = sorted(set(rule["applications"]) | rec["applications"])[:20]
         active = set(required)
         peak = max(peak, sum(1 for key in active if key[0] == "temporary"))
@@ -719,7 +719,7 @@ def build_plan(
         "target_rules_activated": [r["id"] for r in target_rules], "target_rules_effective": target_effective.get(0, []),
         "temp_rules_added": [], "temp_rules_removed": [], "pre_checks": prepare_checks,
         "rollback": ["Nothing has been re-addressed: remove the new subnets and target rules if the plan is abandoned."],
-        "blast_radius": {"peers": 0, "connections": 0}, "risk": 0.0,
+        "blast_radius": {"peers": 0, "flows": 0}, "risk": 0.0,
     })
     for k, w in enumerate(waves, start=1):
         wset = set(w)
@@ -741,12 +741,12 @@ def build_plan(
                         "new_subnet": tgt, "new_cidr": model.cidr(tgt), "suggested_ip": suggest(tgt),
                     })
         peers: set[str] = set()
-        conns = 0.0
+        count = 0.0
         intra: set[tuple[str, str]] = set()
         for f in model.flows:
             su, du = N[f.src].unit, N[f.dst].unit
             if su in wset or du in wset:
-                conns += f.connections
+                count += f.flows
                 for x, y in ((su, f.dst), (du, f.src)):
                     if x in wset:
                         other = N[y].unit
@@ -789,7 +789,7 @@ def build_plan(
             "subnets_opened": sorted(t for t, kk in subnet_open.items() if kk == k),
             "target_rules_activated": [], "target_rules_effective": target_effective.get(k, []),
             "temp_rules_added": added, "temp_rules_removed": removed, "pre_checks": checks, "rollback": rollback,
-            "blast_radius": {"peers": len(peers), "connections": int(round(conns))},
+            "blast_radius": {"peers": len(peers), "flows": int(round(count))},
             "risk": round(max((U[uid].risk for uid in w), default=0.0), 2),
         })
 
@@ -815,7 +815,7 @@ def build_plan(
         + (f" and the old subnets {', '.join(decommission)}." if decommission else "."),
         "decommission": decommission, "pre_checks": cleanup_checks,
         "rollback": ["Restore the legacy rules from the backup taken in wave 0 if anything still depends on them."],
-        "blast_radius": {"peers": 0, "connections": 0}, "risk": 0.0,
+        "blast_radius": {"peers": 0, "flows": 0}, "risk": 0.0,
     })
     units_out = []
     for uid in sorted(U, key=lambda x: (moved_in.get(x, 10**6), U[x].risk, x)):
@@ -824,7 +824,7 @@ def build_plan(
             "id": uid, "label": u.label, "applications": u.applications, "endpoints": u.endpoints, "zone": u.zone,
             "environment": u.environment, "criticality": u.criticality, "owners": u.owners,
             "infrastructure": u.infrastructure, "infrastructure_reason": u.infra_reason, "risk": u.risk,
-            "risk_factors": u.factors, "peers": u.peers, "connections": int(round(u.connections)),
+            "risk_factors": u.factors, "peers": u.peers, "flows": int(round(u.flows)),
             "old_subnets": u.old_subnets, "target_subnets": u.target_subnets, "wave": moved_in.get(uid),
             "status": "moves" if uid in moved_in else ("excluded" if uid in excluded else "unplaced" if uid in unplaced else "stays"),
         })
@@ -915,8 +915,8 @@ def _req(required: dict, key: tuple, model: Model, f: MFlow, ss: str, ds: str, s
             reason = (f"{model.nodes[moved_side].unit} moved to {', '.join(model.nodes[moved_side].targets)}; "
                       f"{model.nodes[other].unit or model.nodes[other].label} still on its current addresses")
         rec = required[key] = {"src_name": _side_name(model, f.src, ss), "dst_name": _side_name(model, f.dst, ds),
-                               "connections": 0.0, "applications": set(), "reason": reason}
-    rec["connections"] += f.connections
+                               "flows": 0.0, "applications": set(), "reason": reason}
+    rec["flows"] += f.flows
     rec["applications"].add(f"{model.nodes[f.src].unit or model.nodes[f.src].label}->"
                             f"{model.nodes[f.dst].unit or model.nodes[f.dst].label}")
 
@@ -1052,8 +1052,8 @@ def ai_summary(model: Model, plan: dict[str, Any]) -> dict[str, Any]:
         for b, c in model.pair_traffic[a].items():
             if a < b and a in moving and b in moving and (a, b) not in seen:
                 seen.add((a, b))
-                couplings.append({"a": a, "b": b, "connections": int(round(c))})
-    couplings.sort(key=lambda x: (-x["connections"], x["a"], x["b"]))
+                couplings.append({"a": a, "b": b, "flows": int(round(c))})
+    couplings.sort(key=lambda x: (-x["flows"], x["a"], x["b"]))
     return {
         "limits": {"max_apps_per_wave": o["max_apps_per_wave"], "max_endpoints_per_wave": o["max_endpoints_per_wave"],
                    "infrastructure_last": o["infrastructure_last"]},
@@ -1276,12 +1276,12 @@ def render_markdown(plan: dict[str, Any], title: str = "Migration plan") -> str:
     out += ["", "## Assumptions", ""] + [f"- {_md(a)}" for a in plan["assumptions"]]
     if plan.get("warnings"):
         out += ["", "## Warnings", ""] + [f"- {_md(w)}" for w in plan["warnings"]]
-    out += ["", "## Waves", "", "| Wave | Kind | Applications | Endpoints | Temp rules +/- | Peers | Connections |",
+    out += ["", "## Waves", "", "| Wave | Kind | Applications | Endpoints | Temp rules +/- | Peers | Flows |",
             "|---|---|---|---|---|---|---|"]
     for w in plan["waves"]:
         out.append(f"| {w['index']} | {w['kind']} | {_md(', '.join(w['applications']) or '-')} | {w['endpoint_count']} | "
                    f"+{len(w['temp_rules_added'])} / -{len(w['temp_rules_removed'])} | {w['blast_radius']['peers']} | "
-                   f"{w['blast_radius']['connections']} |")
+                   f"{w['blast_radius']['flows']} |")
     for w in plan["waves"]:
         out += ["", f"## Wave {w['index']} - {_md(w['title'])}", ""]
         if w["kind"] == "prepare":
@@ -1295,11 +1295,11 @@ def render_markdown(plan: dict[str, Any], title: str = "Migration plan") -> str:
                     f"({_md(m['new_cidr'])}) | {_md(m['suggested_ip'])} |" for m in w["moves"]]
         for label, ids in (("Temporary rules to add", w["temp_rules_added"]), ("Temporary rules to remove", w["temp_rules_removed"])):
             if ids:
-                out += ["", f"### {label}", "", "| ID | Source | Destination | Service | Connections |", "|---|---|---|---|---|"]
+                out += ["", f"### {label}", "", "| ID | Source | Destination | Service | Flows |", "|---|---|---|---|---|"]
                 for rid in ids:
                     r = rules[rid]
                     out.append(f"| {rid} | {_md(r['src_name'])} {_md(_addrs(r['src']))} | {_md(r['dst_name'])} "
-                               f"{_md(_addrs(r['dst']))} | {_md(_svc(r))} | {r['connections']} |")
+                               f"{_md(_addrs(r['dst']))} | {_md(_svc(r))} | {r['flows']} |")
         if w["kind"] == "cleanup":
             out += ["", f"- {_md(w['legacy_rules'])}"]
             if w.get("decommission"):

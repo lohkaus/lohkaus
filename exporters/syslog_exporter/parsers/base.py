@@ -6,7 +6,7 @@ import re
 from collections import OrderedDict
 from typing import Dict, Iterable, List, Optional, Type
 
-from ..common import clean_fqdn, clean_ip, empty_to_none, normalize_action, normalize_protocol, port_value, to_int, url_port
+from ..common import clean_fqdn, clean_ip, empty_to_none, normalize_action, normalize_protocol, port_value, url_port
 from ..envelope import Envelope
 
 REGISTRY: "OrderedDict[str, Type[Parser]]" = OrderedDict()
@@ -58,13 +58,13 @@ class Parser:
 
 
 def make_record(env: Envelope, src_ip, dst_ip, src_port=None, dst_port=None, protocol=None, action=None,
-                bytes_=None, packets=None, connections=1, timestamp=None, **extra) -> Optional[dict]:
+                timestamp=None, **extra) -> Optional[dict]:
     """Build a canonical record; returns None when src/dst are not valid IPs.
 
     ``dst_fqdn`` / ``url`` (extra) name the destination host (SNI, HTTP Host, proxy, URL logs). With
     a valid name the destination IP may be missing: the record is then FQDN-only (see the server's
     egress view). ``fqdn_only=True`` marks records that only add a name to traffic another log
-    already counts (URL logs next to traffic logs).
+    already lists (URL logs next to traffic logs).
     """
     s, d = clean_ip(src_ip), clean_ip(dst_ip)
     url = empty_to_none(extra.get("url"))
@@ -83,9 +83,6 @@ def make_record(env: Envelope, src_ip, dst_ip, src_port=None, dst_port=None, pro
         "dst_port": port_value(dst_port),
         "protocol": proto or "tcp",
         "action": action if action in ("allow", "deny", "unknown") else normalize_action(action),
-        "connections": max(0, to_int(connections) if to_int(connections) is not None else 1),
-        "bytes": max(0, to_int(bytes_) or 0),
-        "packets": max(0, to_int(packets) or 0),
         "timestamp": timestamp or env.timestamp,
     }
     if proto in ("icmp", "ipv6-icmp"):
@@ -103,12 +100,6 @@ def make_record(env: Envelope, src_ip, dst_ip, src_port=None, dst_port=None, pro
     if "device" not in rec and env.host:
         rec["device"] = env.host
     return rec
-
-
-def sum_ints(*values) -> Optional[int]:
-    nums = [to_int(v) for v in values]
-    nums = [n for n in nums if n is not None]
-    return sum(nums) if nums else None
 
 
 def build_parsers(ctx: Context, names: Optional[Iterable[str]] = None) -> List[Parser]:

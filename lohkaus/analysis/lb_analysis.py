@@ -228,7 +228,7 @@ def analyze(parsed: ParsedLb, endpoints: dict[str, dict[str, Any]], flows: list[
         if key in pool_cache and entry["snat_mode"] != "none":
             return pool_cache[key]
         snat_nets = _nets(entry["snat"]) if entry["snat_mode"] in ("pool", "auto") else []
-        conns = nbytes = nflows = 0
+        nflows = 0
         sources: set[str] = set()
         seen_members: set[str] = set()
         for m in entry["members"]:
@@ -244,12 +244,10 @@ def analyze(parsed: ParsedLb, endpoints: dict[str, dict[str, Any]], flows: list[
                     continue
                 if entry["snat_mode"] == "none" and client_ips and src not in client_ips:
                     continue
-                conns += f.get("connections") or 0
-                nbytes += f.get("bytes") or 0
                 nflows += 1
                 sources.add(src)
                 seen_members.add(ip)
-        res = {"connections": conns, "bytes": nbytes, "flows": nflows, "sources": sorted(sources),
+        res = {"flows": nflows, "sources": sorted(sources),
                "members_seen": sorted(seen_members),
                "exact": entry["snat_mode"] == "none" or bool(snat_nets)}
         pool_cache[key] = res
@@ -261,7 +259,7 @@ def analyze(parsed: ParsedLb, endpoints: dict[str, dict[str, Any]], flows: list[
     suggestions: list[dict] = []
     totals = Counter()
     for fe in frontends:
-        front = {"connections": 0, "bytes": 0, "flows": 0}
+        front = {"flows": 0}
         clients: dict[str, dict] = {}
         client_ips: set[str] = set()
         if fe["vip"]:
@@ -270,20 +268,15 @@ def analyze(parsed: ParsedLb, endpoints: dict[str, dict[str, Any]], flows: list[
                     continue
                 if not _proto_ok(f.get("protocol") or "tcp", fe["protocol"]):
                     continue
-                c = f.get("connections") or 0
-                front["connections"] += c
-                front["bytes"] += f.get("bytes") or 0
                 front["flows"] += 1
                 client_ips.add(f["src_ip"])
                 lab = label(f["src_ip"])
-                g = clients.setdefault(lab, {"client": lab, "app": app_of(f["src_ip"]), "ips": set(), "connections": 0,
-                                             "bytes": 0})
+                g = clients.setdefault(lab, {"client": lab, "app": app_of(f["src_ip"]), "ips": set(), "flows": 0})
                 g["ips"].add(f["src_ip"])
-                g["connections"] += c
-                g["bytes"] += f.get("bytes") or 0
+                g["flows"] += 1
         entries_out = []
         backend_apps: Counter = Counter()
-        back_total = {"connections": 0, "bytes": 0, "flows": 0}
+        back_total = {"flows": 0}
         pools_seen = set()
         for e in fe["entries"]:
             bl = back_leg(e, fe["ports"], client_ips)
@@ -312,13 +305,13 @@ def analyze(parsed: ParsedLb, endpoints: dict[str, dict[str, Any]], flows: list[
         elif not back_total["flows"]:
             status = "no-backend-traffic"
         clients_out = sorted(({**g, "ips": sorted(g["ips"]), "ip_count": len(g["ips"])} for g in clients.values()),
-                             key=lambda g: -g["connections"])
+                             key=lambda g: -g["flows"])
         out_frontends.append({**{k: v for k, v in fe.items() if k != "entries"}, "entries": entries_out,
                               "front": front, "back": back_total, "clients": clients_out[:50],
                               "client_count": len(clients_out), "backend_apps": sorted(backend_apps),
                               "vip_app": vip_app, "status": status})
-        totals["front_connections"] += front["connections"]
-        totals["back_connections"] += back_total["connections"]
+        totals["front_flows"] += front["flows"]
+        totals["back_flows"] += back_total["flows"]
         # end-to-end rows: client group -> frontend -> backend applications
         b_apps = sorted(backend_apps) or ["(unmapped)"]
         for g in clients_out:
@@ -326,8 +319,8 @@ def analyze(parsed: ParsedLb, endpoints: dict[str, dict[str, Any]], flows: list[
                         "frontend": fe["name"], "vip": fe["vip"], "ports": fe["ports"], "protocol": fe["protocol"],
                         "names": fe["names"], "backend_apps": b_apps,
                         "pools": uniq(e["pool"] for e in fe["entries"]),
-                        "connections": g["connections"], "bytes": g["bytes"],
-                        "back_connections": back_total["connections"]})
+                        "flows": g["flows"],
+                        "back_flows": back_total["flows"]})
         # firewall rules for both legs
         if fe["enabled"] and fe["vip"]:
             external_clients = any(label(ip) == "external" for ip in client_ips)
@@ -335,7 +328,7 @@ def analyze(parsed: ParsedLb, endpoints: dict[str, dict[str, Any]], flows: list[
                           "sources": _collapse(client_ips) if client_ips and not external_clients else ["any"],
                           "source_apps": [g["client"] for g in clients_out[:10]],
                           "destinations": [fe["vip"]], "destination_apps": [vip_app] if vip_app else [],
-                          "protocol": fe["protocol"], "ports": fe["ports"], "connections": front["connections"],
+                          "protocol": fe["protocol"], "ports": fe["ports"], "flows": front["flows"],
                           "observed": bool(front["flows"])})
         if fe["enabled"]:
             for e in entries_out:
@@ -355,7 +348,7 @@ def analyze(parsed: ParsedLb, endpoints: dict[str, dict[str, Any]], flows: list[
                 rules.append({"leg": "back", "frontend": fe["name"], "pool": e["pool"], "sources": src,
                               "source_apps": [], "destinations": _collapse(ips) + fqdns,
                               "destination_apps": e["backend_apps"], "protocol": fe["protocol"], "ports": ports,
-                              "connections": e["back"]["connections"], "observed": bool(e["back"]["flows"]),
+                              "flows": e["back"]["flows"], "observed": bool(e["back"]["flows"]),
                               "snat_mode": e["snat_mode"]})
         # mapping suggestion: a VIP that serves exactly one application belongs to it
         if fe["vip"] and len(backend_apps) == 1:
@@ -394,10 +387,10 @@ def analyze(parsed: ParsedLb, endpoints: dict[str, dict[str, Any]], flows: list[
                 continue
             k = (vip, f.get("protocol"), f["dst_port"], f.get("action"))
             s = stray.setdefault(k, {"vip": vip, "protocol": f.get("protocol"), "port": f["dst_port"],
-                                     "action": f.get("action"), "connections": 0, "sources": set()})
-            s["connections"] += f.get("connections") or 0
+                                     "action": f.get("action"), "flows": 0, "sources": set()})
+            s["flows"] += 1
             s["sources"].add(f["src_ip"])
-    unmatched = sorted(({**s, "sources": len(s["sources"])} for s in stray.values()), key=lambda s: -s["connections"])
+    unmatched = sorted(({**s, "sources": len(s["sources"])} for s in stray.values()), key=lambda s: -s["flows"])
     members = {m.ip or m.fqdn for p in parsed.pools.values() for m in p.members}
     summary = {
         "frontends": len(out_frontends), "virtual_servers": len(parsed.virtual_servers), "pools": len(parsed.pools),
@@ -406,10 +399,10 @@ def analyze(parsed: ParsedLb, endpoints: dict[str, dict[str, Any]], flows: list[
         "unused": sum(fe["status"] == "unused" for fe in out_frontends),
         "no_backend_traffic": sum(fe["status"] == "no-backend-traffic" for fe in out_frontends),
         "disabled": sum(fe["status"] == "disabled" for fe in out_frontends),
-        "front_connections": totals["front_connections"], "back_connections": totals["back_connections"],
+        "front_flows": totals["front_flows"], "back_flows": totals["back_flows"],
         "unmatched_ports": len(unmatched), "suggestions": sum(1 for s in suggestions if s["suggested_app"]),
     }
-    return {"summary": summary, "frontends": out_frontends, "dns": rows, "e2e": sorted(e2e, key=lambda r: -r["connections"]),
+    return {"summary": summary, "frontends": out_frontends, "dns": rows, "e2e": sorted(e2e, key=lambda r: -r["flows"]),
             "rules": rules, "suggestions": suggestions, "unmatched": unmatched[:500]}
 
 
@@ -428,7 +421,7 @@ def _dedupe_rules(rules: list[dict]) -> list[dict]:
         if k in out:
             o = out[k]
             o["frontends"] = uniq(o["frontends"] + [r["frontend"]])
-            o["connections"] = max(o["connections"], r["connections"])
+            o["flows"] = max(o["flows"], r["flows"])
             o["observed"] = o["observed"] or r["observed"]
             o["destination_apps"] = uniq(o["destination_apps"] + r["destination_apps"])
         else:
@@ -439,7 +432,7 @@ def _dedupe_rules(rules: list[dict]) -> list[dict]:
 DNS_FIELDS = ["fqdn", "origin", "vip", "ports", "protocol", "paths", "frontend", "chain", "pool", "members",
               "snat", "enabled"]
 RULE_FIELDS = ["leg", "frontends", "pool", "sources", "source_apps", "destinations", "destination_apps", "protocol",
-               "ports", "connections", "observed"]
+               "ports", "flows", "observed"]
 
 
 def csv_rows(rows: list[dict], fields: list[str]) -> list[dict]:

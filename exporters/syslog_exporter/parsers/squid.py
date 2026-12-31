@@ -9,7 +9,7 @@ Native format::
 Source = client address, destination name = the request host, destination IP = the server
 address of ``HIER_DIRECT/<ip>`` (missing behind a parent proxy: the record is then FQDN-only).
 ``TCP_DENIED`` / ``NONE_NONE`` with a 4xx status -> deny. Records are ``fqdn_only``: they name
-the destination for the egress view; the connections themselves are counted from firewall logs.
+the destination for the egress view; the flows themselves come from firewall logs.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from .base import Parser, make_record, register
 
 _RE = re.compile(
     r"(?P<ts>\d{9,11}\.\d{3})\s+(?P<elapsed>-?\d+)\s+(?P<client>\S+)\s+(?P<result>[A-Z_]+)/(?P<status>\d{3})\s+"
-    r"(?P<bytes>\d+)\s+(?P<method>[A-Z_]+)\s+(?P<url>\S+)\s+\S+\s+(?P<hier>[A-Z_]+)/(?P<peer>\S+)")
+    r"\d+\s+(?P<method>[A-Z_]+)\s+(?P<url>\S+)\s+\S+\s+(?P<hier>[A-Z_]+)/(?P<peer>\S+)")
 
 
 @register
@@ -45,7 +45,6 @@ class SquidParser(Parser):
         denied = m.group("result") in ("TCP_DENIED", "TCP_DENIED_REPLY", "NONE_NONE", "TAG_NONE") and status >= 400
         peer = m.group("peer")
         rec = make_record(env, m.group("client"), peer if peer != "-" else None, None, None, "tcp",
-                          "deny" if denied else "allow", bytes_=m.group("bytes"),
-                          timestamp=parse_epoch(m.group("ts")) or env.timestamp, url=url, fqdn_only=True,
+                          "deny" if denied else "allow", timestamp=parse_epoch(m.group("ts")) or env.timestamp, url=url, fqdn_only=True,
                           application_hint=m.group("method").lower())
         return [rec] if rec else []

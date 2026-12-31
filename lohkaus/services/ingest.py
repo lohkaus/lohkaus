@@ -1,7 +1,7 @@
-"""Normalise canonical flow records and upsert them (aggregated) into the database.
+"""Normalise canonical flow records and upsert them into the database, each flow once.
 
 Designed for large imports (100k+ records): records are validated one by one,
-aggregated in memory per batch, existing rows for the batch's keys are preloaded
+merged in memory per batch, existing rows for the batch's keys are preloaded
 in chunks, and new / changed rows are written with bulk INSERT / UPDATE.
 """
 
@@ -13,11 +13,11 @@ from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import insert, select, update
+from sqlalchemy import func, insert, select, update
 from sqlalchemy.orm import Session
 
-from ..dbcompat import dialect_name, pair_in
-from ..models import Application, DnsRecord, Endpoint, FqdnFlow, Flow, ImportBatch, Source
+from ..dbcompat import chunks, dialect_name, pair_in
+from ..models import Application, DnsRecord, Endpoint, Flow, FlowSource, FqdnFlow, ImportBatch, Source
 from ..schemas import FlowRecord, ImportResult
 from .formats import _ParseError
 from .fqdn import clean_fqdn, host_from_url, port_from_url
@@ -26,6 +26,8 @@ from .mapping import apply_mappings, load_matcher
 BATCH_SIZE = 20_000
 CHUNK = 400  # keys per preload query (2 bound params each for pairs; < 2100 params for SQL Server)
 MAX_ERRORS = 50
+# What a source logs about a flow (columns of ``flow_sources``).
+SOURCE_FIELDS = ("device", "rule", "src_zone", "dst_zone", "application_hint")
 
 PROTOCOL_NUMBERS = {1: "icmp", 6: "tcp", 17: "udp", 47: "gre", 50: "esp", 58: "icmpv6"}
 PROTOCOL_ALIASES = {
@@ -136,6 +138,10 @@ class _Importer:
         self.imported = 0
         self.failed = 0
         self.errors: list[str] = []
+        self.now = datetime.now(timezone.utc)  # first / last seen of records without timestamps
+        # ids from here on are rows this import adds
+        self.new_flows = (db.scalar(select(func.max(Flow.id))) or 0) + 1
+        self.new_fqdn_flows = (db.scalar(select(func.max(FqdnFlow.id))) or 0) + 1
 
     # -- lookups -----------------------------------------------------------------
     def source_id(self, name: str) -> int:
@@ -200,24 +206,17 @@ class _Importer:
                 self.fail(idx, _error_text(exc))
                 continue
 
-            first = as_utc(rec.first_seen) or as_utc(rec.timestamp) or as_utc(rec.last_seen)
+            first = as_utc(rec.first_seen) or as_utc(rec.timestamp) or as_utc(rec.last_seen) or self.now
             last = as_utc(rec.last_seen) or as_utc(rec.timestamp) or first
             source_name = (rec.source or self.default_source)[:200]
-            counted = dst_ip is not None and not rec.fqdn_only
             if fqdn is not None:
                 fkey = (source_name, src_ip, dst_ip or "", fqdn, protocol, port, action)
                 fagg = self.fqdn_flows.get(fkey)
                 if fagg is None:
-                    fagg = self.fqdn_flows[fkey] = {"connections": 0, "bytes": 0, "flow_connections": 0,
-                                                    "flow_bytes": 0, "first_seen": first, "last_seen": last}
-                fagg["connections"] += rec.connections
-                fagg["bytes"] += rec.bytes
-                if counted:
-                    fagg["flow_connections"] += rec.connections
-                    fagg["flow_bytes"] += rec.bytes
+                    fagg = self.fqdn_flows[fkey] = {"first_seen": first, "last_seen": last}
                 fagg["first_seen"] = _min(fagg["first_seen"], first)
                 fagg["last_seen"] = _max(fagg["last_seen"], last)
-            if not counted:
+            if dst_ip is None or rec.fqdn_only:
                 # FQDN evidence only: keep the source host in the inventory, nothing goes to flows.
                 ep = eps.setdefault(src_ip, {"hostname": None, "app": None, "first": first, "last": last})
                 ep["first"], ep["last"] = _min(ep["first"], first), _max(ep["last"], last)
@@ -233,16 +232,12 @@ class _Importer:
             agg = flows.get(key)
             if agg is None:
                 flows[key] = {
-                    "connections": rec.connections, "bytes": rec.bytes, "packets": rec.packets,
                     "first_seen": first, "last_seen": last,
                     "device": _clean(rec.device, 200), "rule": _clean(rec.rule, 200),
                     "src_zone": _clean(rec.src_zone, 64), "dst_zone": _clean(rec.dst_zone, 64),
                     "application_hint": _clean(rec.application_hint, 128),
                 }
             else:
-                agg["connections"] += rec.connections
-                agg["bytes"] += rec.bytes
-                agg["packets"] += rec.packets
                 agg["first_seen"] = _min(agg["first_seen"], first)
                 agg["last_seen"] = _max(agg["last_seen"], last)
                 for field, val, limit in (("device", rec.device, 200), ("rule", rec.rule, 200),
@@ -278,6 +273,14 @@ class _Importer:
             self._flush_fqdn_flows(self.fqdn_flows)
             self.fqdn_flows = {}
 
+    def _seen(self, row_id: int, new_from: int, old: tuple[datetime | None, datetime | None], agg: dict) -> dict:
+        """First / last seen of a known row. A later import only moves ``last_seen``; rows this import added itself
+        (id from ``new_from``) also take an earlier ``first_seen``, so the order of records in a file does not matter."""
+        first, last = as_utc(old[0]), as_utc(old[1])
+        if first is None or row_id >= new_from:
+            first = _min(first, agg["first_seen"])
+        return {"id": row_id, "first_seen": first, "last_seen": _max(last, agg["last_seen"])}
+
     def _flush_fqdn_flows(self, items: dict[tuple, dict]) -> None:
         by_source: dict[int, dict[tuple, dict]] = {}
         for (source_name, *rest), agg in items.items():
@@ -292,32 +295,21 @@ class _Importer:
             for i in range(0, len(pairs), CHUNK):
                 stmt = select(
                     FqdnFlow.id, FqdnFlow.src_ip, FqdnFlow.dst_ip, FqdnFlow.fqdn, FqdnFlow.protocol,
-                    FqdnFlow.dst_port, FqdnFlow.action, FqdnFlow.connections, FqdnFlow.bytes,
-                    FqdnFlow.flow_connections, FqdnFlow.flow_bytes, FqdnFlow.first_seen, FqdnFlow.last_seen,
+                    FqdnFlow.dst_port, FqdnFlow.action, FqdnFlow.first_seen, FqdnFlow.last_seen,
                 ).where(FqdnFlow.source_id == sid,
                         pair_in(FqdnFlow.src_ip, FqdnFlow.dst_ip, pairs[i : i + CHUNK], dialect))
                 for row in self.db.execute(stmt):
                     existing[tuple(row[1:7])] = row
             for key, agg in rows.items():
                 if key[1]:
-                    d = dns.setdefault((key[2], key[1]), {"hits": 0, "first": agg["first_seen"],
-                                                          "last": agg["last_seen"]})
-                    d["hits"] += agg["connections"]
+                    d = dns.setdefault((key[2], key[1]), {"first": agg["first_seen"], "last": agg["last_seen"]})
                     d["first"], d["last"] = _min(d["first"], agg["first_seen"]), _max(d["last"], agg["last_seen"])
                 row = existing.get(key)
                 if row is None:
                     inserts.append({"source_id": sid, "src_ip": key[0], "dst_ip": key[1], "fqdn": key[2],
                                     "protocol": key[3], "dst_port": key[4], "action": key[5], **agg})
                 else:
-                    updates.append({
-                        "id": row[0],
-                        "connections": (row[7] or 0) + agg["connections"],
-                        "bytes": (row[8] or 0) + agg["bytes"],
-                        "flow_connections": (row[9] or 0) + agg["flow_connections"],
-                        "flow_bytes": (row[10] or 0) + agg["flow_bytes"],
-                        "first_seen": _min(as_utc(row[11]), agg["first_seen"]),
-                        "last_seen": _max(as_utc(row[12]), agg["last_seen"]),
-                    })
+                    updates.append(self._seen(row[0], self.new_fqdn_flows, (row[7], row[8]), agg))
         if inserts:
             self.db.execute(insert(FqdnFlow), inserts)
         if updates:
@@ -325,51 +317,61 @@ class _Importer:
         if dns:
             upsert_dns(self.db, dns, origin="observed")
 
-    def _flush_flows(self, flows: dict[tuple, dict]) -> None:
-        by_source: dict[int, dict[tuple, dict]] = {}
-        for (source_name, *rest), agg in flows.items():
-            by_source.setdefault(self.source_id(source_name), {})[tuple(rest)] = agg
-
-        inserts: list[dict] = []
-        updates: list[dict] = []
+    def _flow_rows(self, keys: Iterable[tuple]) -> dict[tuple, tuple]:
+        """Stored flows of the address pairs in ``keys``: flow key -> (id, first seen, last seen)."""
+        pairs = list({(k[0], k[1]) for k in keys})
         dialect = dialect_name(self.db)
-        for sid, items in by_source.items():
-            existing: dict[tuple, tuple] = {}
-            pairs = list({(k[0], k[1]) for k in items})
-            for i in range(0, len(pairs), CHUNK):
-                stmt = select(
-                    Flow.id, Flow.src_ip, Flow.dst_ip, Flow.protocol, Flow.dst_port, Flow.action,
-                    Flow.connections, Flow.bytes, Flow.packets, Flow.first_seen, Flow.last_seen,
-                ).where(Flow.source_id == sid, pair_in(Flow.src_ip, Flow.dst_ip, pairs[i : i + CHUNK], dialect))
-                for row in self.db.execute(stmt):
-                    existing[(row[1], row[2], row[3], row[4], row[5])] = row
-            for key, agg in items.items():
-                row = existing.get(key)
-                if row is None:
-                    inserts.append({"source_id": sid, "src_ip": key[0], "dst_ip": key[1], "protocol": key[2],
-                                    "dst_port": key[3], "action": key[4], **agg})
-                else:
-                    upd = {
-                        "id": row[0],
-                        "connections": (row[6] or 0) + agg["connections"],
-                        "bytes": (row[7] or 0) + agg["bytes"],
-                        "packets": (row[8] or 0) + agg["packets"],
-                        "first_seen": _min(as_utc(row[9]), agg["first_seen"]),
-                        "last_seen": _max(as_utc(row[10]), agg["last_seen"]),
-                    }
-                    for field in ("device", "rule", "src_zone", "dst_zone", "application_hint"):
-                        if agg[field] is not None:
-                            upd[field] = agg[field]
-                    updates.append(upd)
+        out: dict[tuple, tuple] = {}
+        for i in range(0, len(pairs), CHUNK):
+            stmt = select(Flow.id, Flow.first_seen, Flow.last_seen, Flow.src_ip, Flow.dst_ip, Flow.protocol,
+                          Flow.dst_port, Flow.action).where(pair_in(Flow.src_ip, Flow.dst_ip, pairs[i : i + CHUNK], dialect))
+            for row in self.db.execute(stmt):
+                out[tuple(row[3:])] = row
+        return out
+
+    def _flush_flows(self, items: dict[tuple, dict]) -> None:
+        if not items:
+            return
+        # one row per flow, whichever sources saw it
+        flows: dict[tuple, dict] = {}
+        for (_source, *rest), agg in items.items():
+            f = flows.setdefault(tuple(rest), {"first_seen": agg["first_seen"], "last_seen": agg["last_seen"]})
+            f["first_seen"] = _min(f["first_seen"], agg["first_seen"])
+            f["last_seen"] = _max(f["last_seen"], agg["last_seen"])
+        existing = self._flow_rows(flows)
+        inserts = [{"src_ip": k[0], "dst_ip": k[1], "protocol": k[2], "dst_port": k[3], "action": k[4], **f}
+                   for k, f in flows.items() if k not in existing]
+        updates = [self._seen(existing[k][0], self.new_flows, existing[k][1:3], f)
+                   for k, f in flows.items() if k in existing]
+        if updates:
+            self.db.execute(update(Flow), updates)
         if inserts:
             self.db.execute(insert(Flow), inserts)
-        if updates:
-            # Group by key set: bulk UPDATE by primary key needs uniform dicts.
-            groups: dict[tuple, list[dict]] = {}
-            for u in updates:
-                groups.setdefault(tuple(sorted(u)), []).append(u)
-            for group in groups.values():
-                self.db.execute(update(Flow), group)
+            existing |= self._flow_rows(k for k in flows if k not in existing)
+
+        # what each source logged about them
+        seen: dict[tuple[int, int], datetime] = {}
+        ids = [row[0] for k, row in existing.items() if k in flows]
+        for part in chunks(ids):
+            for flow_id, sid, last in self.db.execute(
+                    select(FlowSource.flow_id, FlowSource.source_id, FlowSource.last_seen).where(FlowSource.flow_id.in_(part))):
+                seen[(flow_id, sid)] = as_utc(last)
+        new: list[dict] = []
+        groups: dict[tuple, list[dict]] = {}  # bulk UPDATE by primary key needs uniform dicts
+        for (source_name, *rest), agg in items.items():
+            pk = (existing[tuple(rest)][0], self.source_id(source_name))
+            details = {k: agg[k] for k in SOURCE_FIELDS}
+            row = {"flow_id": pk[0], "source_id": pk[1], "last_seen": agg["last_seen"]}
+            if pk not in seen:
+                new.append({**row, **details})
+                continue
+            row["last_seen"] = _max(seen[pk], agg["last_seen"])
+            row.update({k: v for k, v in details.items() if v is not None})
+            groups.setdefault(tuple(row), []).append(row)
+        if new:
+            self.db.execute(insert(FlowSource), new)
+        for group in groups.values():
+            self.db.execute(update(FlowSource), group)
 
     def _flush_endpoints(self, eps: dict[str, dict]) -> None:
         self.ensure_apps({e["app"] for e in eps.values() if e["app"]})
@@ -406,12 +408,12 @@ class _Importer:
 
 
 def upsert_dns(db: Session, items: dict[tuple[str, str], dict], origin: str = "dns") -> int:
-    """Add IP -> name evidence: ``{(fqdn, ip): {"hits", "first", "last"}}``. Returns rows written."""
+    """Add IP -> name evidence: ``{(fqdn, ip): {"first", "last"}}``. Returns rows written."""
     keys = list(items)
     existing: dict[tuple[str, str], tuple] = {}
     dialect = dialect_name(db)
     for i in range(0, len(keys), CHUNK):
-        stmt = select(DnsRecord.id, DnsRecord.fqdn, DnsRecord.ip, DnsRecord.hits, DnsRecord.first_seen,
+        stmt = select(DnsRecord.id, DnsRecord.fqdn, DnsRecord.ip, DnsRecord.first_seen,
                       DnsRecord.last_seen).where(pair_in(DnsRecord.fqdn, DnsRecord.ip, keys[i : i + CHUNK], dialect))
         for row in db.execute(stmt):
             existing[(row[1], row[2])] = row
@@ -419,12 +421,11 @@ def upsert_dns(db: Session, items: dict[tuple[str, str], dict], origin: str = "d
     for key, v in items.items():
         row = existing.get(key)
         if row is None:
-            inserts.append({"fqdn": key[0], "ip": key[1], "hits": v.get("hits", 1), "origin": origin,
+            inserts.append({"fqdn": key[0], "ip": key[1], "origin": origin,
                             "first_seen": v.get("first"), "last_seen": v.get("last")})
         else:
-            updates.append({"id": row[0], "hits": (row[3] or 0) + v.get("hits", 1),
-                            "first_seen": _min(as_utc(row[4]), v.get("first")),
-                            "last_seen": _max(as_utc(row[5]), v.get("last"))})
+            updates.append({"id": row[0], "first_seen": _min(as_utc(row[3]), v.get("first")),
+                            "last_seen": _max(as_utc(row[4]), v.get("last"))})
     if inserts:
         db.execute(insert(DnsRecord), inserts)
     if updates:

@@ -104,14 +104,14 @@ bad mapping), `3` output/API failure, `4` no input file matched.
 Each record has the canonical fields, in the CSV column order of `lohkaus.schemas.CANONICAL_FIELDS`
 (the list is copied into `syslog_exporter/__init__.py`, and a test checks that both stay the same):
 
-`src_ip, dst_ip, src_port, dst_port, protocol, action, connections, bytes, packets, first_seen,
+`src_ip, dst_ip, src_port, dst_port, protocol, action, first_seen,
 last_seen, timestamp, src_hostname, dst_hostname, src_app, dst_app, src_zone, dst_zone, device,
 rule, application_hint, source, dst_fqdn, url, fqdn_only`
 
 - `dst_fqdn` is the destination host name the client asked for (TLS SNI, HTTP Host, proxy
   CONNECT host, URL host, Azure Firewall application rule FQDN). With a name, `dst_ip` may be
   empty (FQDN-only record). `fqdn_only: true` marks records that only add a name to traffic a
-  firewall log already counts (Squid, PAN-OS URL logs); the server keeps them for the internet
+  firewall log already lists (Squid, PAN-OS URL logs); the server keeps them for the internet
   egress view and does not add them to flows. `url` is not written: its host becomes `dst_fqdn`.
 
 - `action` is normalised to `allow` / `deny` / `unknown`. `protocol` is a lowercase name
@@ -121,23 +121,23 @@ rule, application_hint, source, dst_fqdn, url, fqdn_only`
 - Timestamps are written as ISO-8601 in UTC.
 
 **Aggregation** is on by default. Records are grouped by `(src_ip, dst_ip, protocol, dst_port,
-action, dst_fqdn, fqdn_only)` within one run (or one flush in follow/listen mode). For each group, `connections`,
-`bytes` and `packets` are summed, and `first_seen`/`last_seen` are the min/max event time.
+action, dst_fqdn, fqdn_only)` within one run (or one flush in follow/listen mode). For each group,
+`first_seen`/`last_seen` are the min/max event time.
 `device`, `rule`, the zones, the hostnames and `application_hint` come from the last event.
 
 ## Supported vendors and messages
 
 | parser | input | counted | notes |
 |---|---|---|---|
-| `paloalto` | PAN-OS TRAFFIC syslog CSV, 8.x–11.x | `end`, `drop`, `deny` (and `start` with `--count-session-start`) | Field index map in `parsers/paloalto.py`: 7 src, 8 dst, 11 rule, 14 app, 16/17 zones, 23 repeat count (= connections), 24/25 ports, 29 proto, 30 action, 31 bytes, 34 packets, 46 session end reason, 52 device name. Actions `allow` → allow; `deny`, `drop`, `drop-icmp`, `reset-client/server/both` → deny. THREAT `url` logs (URL filtering) become `fqdn_only` records with the URL host as `dst_fqdn` (field 31); other THREAT/SYSTEM/CONFIG lines are skipped. |
+| `paloalto` | PAN-OS TRAFFIC syslog CSV, 8.x–11.x | `end`, `drop`, `deny` (and `start` with `--count-session-start`) | Field index map in `parsers/paloalto.py`: 7 src, 8 dst, 11 rule, 14 app, 16/17 zones, 24/25 ports, 29 proto, 30 action, 46 session end reason, 52 device name. Actions `allow` → allow; `deny`, `drop`, `drop-icmp`, `reset-client/server/both` → deny. THREAT `url` logs (URL filtering) become `fqdn_only` records with the URL host as `dst_fqdn` (field 31); other THREAT/SYSTEM/CONFIG lines are skipped. |
 | `cef` | CEF from any vendor (PAN-OS, Check Point, Fortinet, others) | every event with src+dst | `csN`/`cnN` + `csNLabel` (Rule, Source Zone, ...) are read through their labels. PAN-OS events other than TRAFFIC, and `start` events, are skipped. The action comes from `act`, else the header Signature ID or Name. |
-| `leef` | LEEF 1.0/2.0 (tab, `\|`, or a delimiter declared in LEEF 2.0) | every event with src+dst | Handles PAN-OS LEEF fields (`SourceZone`, `RuleName`, `totalBytes`, ...). |
-| `fortinet` | FortiOS key=value, `type="traffic"` | everything except `action=start` | accept/close/timeout/server-rst/client-rst → allow; deny/blocked/ip-conn → deny. Time from `eventtime` (s/ms/µs/ns) or `date`+`time`+`tz`. Bytes = sentbyte+rcvdbyte. Zones = `srcintf`/`dstintf`. Rule = `policyname` or `policyid`. `hostname` (HTTP Host / SNI) → `dst_fqdn`. |
-| `cisco` | ASA / FTD `%ASA-`/`%FTD-` | 302014/302016 teardown (TCP/UDP, with bytes), 302021 (ICMP), 106001, 106006/7, 106015, 106023, 106100 denied (hit-cnt = connections), 710002/710003, FTD 430003 | Built messages (302013/15/20) are not counted. They only record the direction of each connection id, so a teardown can tell initiator from responder (inbound: first endpoint is the source; outbound: the second). If a teardown arrives without its built message, the side with the lower port is taken as the responder. With `--count-session-start`, built and 430002 are counted and teardown/430003 are skipped. Either way a connection is never counted twice. |
-| `checkpoint` | Log Exporter `[key:"value"; ...]` and LEA/legacy key=value | logs with src+dst | Keys: action (Accept → allow; Drop/Reject/Block → deny), src, dst, s_port, service (a port or a name), proto, origin (device), rule_name, inzone/outzone, time (epoch), client_* bytes and packets. CEF output is handled by the `cef` parser. |
+| `leef` | LEEF 1.0/2.0 (tab, `\|`, or a delimiter declared in LEEF 2.0) | every event with src+dst | Handles PAN-OS LEEF fields (`SourceZone`, `RuleName`, ...). |
+| `fortinet` | FortiOS key=value, `type="traffic"` | everything except `action=start` | accept/close/timeout/server-rst/client-rst → allow; deny/blocked/ip-conn → deny. Time from `eventtime` (s/ms/µs/ns) or `date`+`time`+`tz`. Zones = `srcintf`/`dstintf`. Rule = `policyname` or `policyid`. `hostname` (HTTP Host / SNI) → `dst_fqdn`. |
+| `cisco` | ASA / FTD `%ASA-`/`%FTD-` | 302014/302016 teardown (TCP/UDP), 302021 (ICMP), 106001, 106006/7, 106015, 106023, 106100 denied, 710002/710003, FTD 430003 | Built messages (302013/15/20) are not counted. They only record the direction of each connection id, so a teardown can tell initiator from responder (inbound: first endpoint is the source; outbound: the second). If a teardown arrives without its built message, the side with the lower port is taken as the responder. With `--count-session-start`, built and 430002 are counted and teardown/430003 are skipped. Either way a connection is never counted twice. |
+| `checkpoint` | Log Exporter `[key:"value"; ...]` and LEA/legacy key=value | logs with src+dst | Keys: action (Accept → allow; Drop/Reject/Block → deny), src, dst, s_port, service (a port or a name), proto, origin (device), rule_name, inzone/outzone, time (epoch). CEF output is handled by the `cef` parser. |
 | `juniper` | SRX `RT_FLOW_SESSION_CLOSE` / `_DENY` (`_CREATE` with `--count-session-start`) | | Structured data (RFC 5424, or `[junos@...]` inside a BSD line) and the brief text form (`src/sport->dst/dport ... proto policy from-zone to-zone session-id pkts(bytes) pkts(bytes)`). |
-| `nsx` | VMware NSX distributed firewall packet logs (`dfwpktlogs`), NSX-V 6.x, NSX-T 3.x, NSX 4.x, with or without the `[nsx@6876 ...]` structured data | `TERM` (allowed session end, with packets and bytes) and `match DROP`/`REJECT` (`match PASS` with `--count-session-start`) | Fields: `INET`/`INET6`, `match` + action or `TERM`, `[ruleset/]rule-id`, direction, length, protocol (`TCP`, `UDP`, `ICMP`, `PROTO n`), `src[/port]->dst[/port]`, TERM counters `pkts/pkts bytes/bytes`. Rule = the numeric rule id, which the NSX ruleset import keeps as the rule id, so hits count per rule. Device = ESXi host from the syslog header. Enable logging on the DFW rules you want to see. |
-| `pfsense` | pfSense / OPNsense `filterlog` CSV, IPv4 and IPv6 | every line (one line = first packet of a state) | pass → allow; block/reject → deny. Rule = tracker id. Zone = interface. Bytes = IP length. |
+| `nsx` | VMware NSX distributed firewall packet logs (`dfwpktlogs`), NSX-V 6.x, NSX-T 3.x, NSX 4.x, with or without the `[nsx@6876 ...]` structured data | `TERM` (allowed session end) and `match DROP`/`REJECT` (`match PASS` with `--count-session-start`) | Fields: `INET`/`INET6`, `match` + action or `TERM`, `[ruleset/]rule-id`, direction, length, protocol (`TCP`, `UDP`, `ICMP`, `PROTO n`), `src[/port]->dst[/port]`. Rule = the numeric rule id, which the NSX ruleset import keeps as the rule id, so hits count per rule. Device = ESXi host from the syslog header. Enable logging on the DFW rules you want to see. |
+| `pfsense` | pfSense / OPNsense `filterlog` CSV, IPv4 and IPv6 | every line (one line = first packet of a state) | pass → allow; block/reject → deny. Rule = tracker id. Zone = interface. |
 | `iptables` | Linux netfilter kernel log: iptables, nftables, UFW, firewalld (`IN= OUT= SRC= DST= PROTO= SPT= DPT=`) | every line (one packet) | The action is taken from the log prefix with regexes. User rules (`--iptables-action`, or the mapping's `iptables_actions`) are tried first, then `block\|drop\|deny\|reject\|refuse` → deny and `accept\|allow\|pass\|permit` → allow, else `--iptables-default-action`. Zones = IN/OUT interface. |
 | `azure` | Azure Firewall diagnostic logs as JSON lines (Storage account `PT1H.json` blobs, Event Hub messages with `records`, or a Log Analytics export): resource-specific `AZFWNetworkRule` / `AZFWNatRule` and legacy `AzureFirewallNetworkRule` / `AzureFirewallApplicationRule` (`properties.msg`) | every network / NAT record (one connection) | Fields `SourceIp`, `SourcePort`, `DestinationIp`, `DestinationPort`, `Protocol`, `Action`, `Rule`. NAT records use `TranslatedIp:TranslatedPort` as the destination and count as allow. Application rule records (`AZFWApplicationRule` `Fqdn` / `TargetUrl`, legacy `HTTPS request from ... to host:443`) name an FQDN instead of a destination IP: they become FQDN-only records (`dst_fqdn`, no `dst_ip`). Device = firewall name from `resourceId`. Pretty-printed (multi-line) JSON is not supported: one object per line. |
 | `squid` | Squid access log, native format (`time elapsed client result/status bytes method URL ident hierarchy/peer type`) | every request, as `fqdn_only` | Source = client, `dst_fqdn` = request host (CONNECT `host:port` or URL), `dst_ip` = `HIER_DIRECT/<ip>` (empty behind a parent proxy), port from CONNECT / URL. `TCP_DENIED` (4xx) → deny. |
@@ -171,8 +171,8 @@ use `--assume-tz` (default UTC). Use `--assume-tz local` when your syslog server
 ```
 
 `fields` adds key names in front of the built-in ones (`"replace": true` uses only yours).
-Canonical names you can map: `src_ip dst_ip src_port dst_port protocol action bytes bytes_in
-bytes_out packets packets_in packets_out connections timestamp src_zone dst_zone device rule
+Canonical names you can map: `src_ip dst_ip src_port dst_port protocol action timestamp
+src_zone dst_zone device rule
 application_hint src_hostname dst_hostname src_app dst_app`. Key matching ignores case and `-`/`_`/`.`.
 `match` limits the generic parser to lines that match a regex. An INI form with sections
 `[fields]`, `[actions]`, `[options]` and `[iptables_actions]` works too
@@ -223,8 +223,7 @@ See `examples/`:
        def parse(self, env):             # -> list of records ([] = recognised but not counted)
            f = dict(x.split("=", 1) for x in env.message.split() if "=" in x)
            rec = make_record(env, f.get("src"), f.get("dst"), f.get("sport"), f.get("dport"),
-                             f.get("proto"), f.get("verdict"), bytes_=f.get("bytes"),
-                             rule=f.get("rule"), src_zone=f.get("from"), dst_zone=f.get("to"))
+                             f.get("proto"), f.get("verdict"), rule=f.get("rule"), src_zone=f.get("from"), dst_zone=f.get("to"))
            return [rec] if rec else []
    ```
 
@@ -259,8 +258,7 @@ the exporter output through the real app.
   no connection) is reported as a deny flow.
 - PAN-OS: only the default (BSD/CSV) syslog format, plus CEF/LEEF if you configured those custom
   formats. Other custom formats need `--mapping` with the `kv` parser. Addresses are pre-NAT.
-- iptables/pfSense log packets, not sessions. `connections` counts logged packets, so log only
-  NEW/SYN packets for meaningful numbers.
+- iptables/pfSense log packets, not sessions. Log only NEW/SYN packets to keep the logs small.
 - NVIDIA/Mellanox switches: Onyx ACLs have no per-flow syslog, and switch flow telemetry (sFlow)
   is not a syslog format, so there is no Onyx parser. Cumulus Linux ACL rules with a `LOG` action
   write netfilter kernel lines, which the `iptables` parser reads (`--iptables-action` maps the
@@ -269,7 +267,7 @@ the exporter output through the real app.
   not write them, use `--count-session-start` to count `match PASS` instead.
 - Azure Firewall: application rule logs carry the FQDN, not the destination IP, so they are not
   flows. Network, NAT and (with explicit IP destinations) legacy records are.
-- Aggregation is per run or per flush. The server aggregates further on import.
+- Aggregation is per run or per flush. The server stores each flow once.
 - RFC 3164 timestamps have no zone. Set `--assume-tz` to match your syslog server.
 - The built-in listener has no TLS (RFC 5425) and no rate limiting. For production ingestion,
   put rsyslog or syslog-ng in front and read their files.

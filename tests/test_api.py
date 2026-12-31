@@ -11,13 +11,13 @@ API = "/api/v1"
 
 FLOWS = [
     {"src_ip": "172.16.0.10", "dst_ip": "10.0.1.5", "dst_port": 8080, "protocol": "tcp", "action": "allow",
-     "bytes": 1000, "packets": 10, "timestamp": "2026-03-01T10:00:00Z", "src_app": "web", "dst_app": "api",
+     "timestamp": "2026-03-01T10:00:00Z", "src_app": "web", "dst_app": "api",
      "src_hostname": "web01", "dst_hostname": "api01", "src_zone": "dmz", "dst_zone": "app",
      "device": "fw1", "rule": "allow-web", "application_hint": "web-browsing"},
     {"src_ip": "10.0.1.5", "dst_ip": "10.0.2.7", "dst_port": 5432, "protocol": 6, "action": "accept",
-     "bytes": 500, "timestamp": "2026-03-01T11:00:00Z", "dst_app": "db"},
+     "timestamp": "2026-03-01T11:00:00Z", "dst_app": "db"},
     {"src_ip": "10.0.1.5", "dst_ip": "10.0.2.7", "dst_port": 5432, "protocol": "TCP", "action": "permit",
-     "bytes": 500, "timestamp": "2026-03-02T11:00:00Z"},
+     "timestamp": "2026-03-02T11:00:00Z"},
     {"src_ip": "8.8.4.4", "dst_ip": "172.16.0.10", "dst_port": 22, "protocol": "tcp", "action": "drop"},
     {"src_ip": "10.0.9.9", "dst_ip": "10.0.2.7", "dst_port": 5432, "protocol": "tcp"},
     {"src_ip": "10.0.1.5", "dst_ip": "10.0.1.6", "dst_port": 8080, "protocol": "tcp", "dst_app": "api"},
@@ -43,11 +43,11 @@ def test_import_json_and_list(client):
     body = client.get(f"{API}/flows").json()
     assert body["total"] == 5  # two 5432 records aggregated
     top = body["items"][0]
-    assert set(top) >= {"id", "source", "src_ip", "dst_ip", "protocol", "dst_port", "action", "connections",
-                        "bytes", "packets", "first_seen", "last_seen", "device", "rule", "src_zone", "dst_zone",
+    assert set(top) >= {"id", "sources", "src_ip", "dst_ip", "protocol", "dst_port", "action",
+                        "first_seen", "last_seen", "device", "rule", "src_zone", "dst_zone",
                         "application_hint", "src_app", "dst_app"}
     agg = client.get(f"{API}/flows", params={"src": "10.0.1.5", "port": 5432}).json()["items"][0]
-    assert agg["connections"] == 2 and agg["bytes"] == 1000 and agg["dst_app"] == "db" and agg["src_app"] == "api"
+    assert agg["dst_app"] == "db" and agg["src_app"] == "api"
     assert agg["first_seen"].startswith("2026-03-01T11:00:00") and agg["first_seen"].endswith("+00:00")
     assert agg["last_seen"].startswith("2026-03-02T11:00:00")
 
@@ -72,8 +72,10 @@ def test_flow_filters_and_pagination(client):
     page1, page2 = get(limit=2, offset=0), get(limit=2, offset=2)
     assert page1["total"] == 5 and len(page1["items"]) == 2 and len(page2["items"]) == 2
     assert not {i["id"] for i in page1["items"]} & {i["id"] for i in page2["items"]}
-    by_bytes = get(sort="bytes")["items"]
-    assert by_bytes[0]["bytes"] >= by_bytes[1]["bytes"]
+    newest = [i["last_seen"] for i in get()["items"]]
+    assert newest == sorted(newest, reverse=True) and newest == [i["last_seen"] for i in get(sort="last_seen")["items"]]
+    first = [i["first_seen"] for i in get(sort="first_seen")["items"]]
+    assert first == sorted(first, reverse=True)
     assert client.get(f"{API}/flows", params={"sort": "bogus"}).status_code == 422
 
 
@@ -82,17 +84,15 @@ def test_import_reports_invalid_records(client):
         {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2"},
         {"src_ip": "999.1.1.1", "dst_ip": "10.0.0.2"},
         {"dst_ip": "10.0.0.2"},
-        {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "bytes": "lots"},
+        {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": "lots"},
     ])
     assert res["received"] == 4 and res["imported"] == 1 and res["failed"] == 3
     assert len(res["errors"]) == 3 and all(e.startswith("record ") for e in res["errors"])
 
 
-def test_reimport_aggregates(client):
+def test_reimport_keeps_one_flow(client):
     do_import(client)
     do_import(client)
-    item = client.get(f"{API}/flows", params={"src": "10.0.1.5", "port": 5432}).json()["items"][0]
-    assert item["connections"] == 4 and item["bytes"] == 2000
     assert client.get(f"{API}/flows").json()["total"] == 5
 
 
@@ -146,7 +146,7 @@ def test_export_roundtrip(client, app, fmt):
     assert r.status_code == 200
     exported = r.content
     before = sorted(
-        (i["src_ip"], i["dst_ip"], i["protocol"], i["dst_port"], i["action"], i["connections"], i["bytes"],
+        (i["src_ip"], i["dst_ip"], i["protocol"], i["dst_port"], i["action"],
          i["first_seen"], i["last_seen"], i["src_app"], i["dst_app"])
         for i in client.get(f"{API}/flows").json()["items"]
     )
@@ -156,12 +156,12 @@ def test_export_roundtrip(client, app, fmt):
     assert r.json()["imported"] == 5 and r.json()["failed"] == 0
     after_items = client.get(f"{API}/flows").json()["items"]
     after = sorted(
-        (i["src_ip"], i["dst_ip"], i["protocol"], i["dst_port"], i["action"], i["connections"], i["bytes"],
+        (i["src_ip"], i["dst_ip"], i["protocol"], i["dst_port"], i["action"],
          i["first_seen"], i["last_seen"], i["src_app"], i["dst_app"])
         for i in after_items
     )
     assert after == before
-    assert {i["source"] for i in after_items} == {"fw1"}  # per-record source preserved
+    assert {s for i in after_items for s in i["sources"]} == {"fw1"}  # per-record source preserved
 
 
 def test_export_source_filter_and_delete(client):
@@ -170,8 +170,10 @@ def test_export_source_filter_and_delete(client):
     data = client.get(f"{API}/flows/export", params={"format": "json", "source": "b"}).json()
     assert len(data) == 2 and {d["source"] for d in data} == {"b"}
     assert client.delete(f"{API}/flows").status_code == 400
-    assert client.delete(f"{API}/flows", params={"confirm": "true", "source": "b"}).json() == {"deleted": 2}
-    assert client.get(f"{API}/flows").json()["total"] == 5
+    assert client.delete(f"{API}/flows", params={"confirm": "true", "source": "b"}).json() == {"deleted": 0}
+    items = client.get(f"{API}/flows").json()["items"]  # "a" saw them too, so they stay
+    assert len(items) == 5 and all(i["sources"] == ["a"] for i in items)
+    assert client.delete(f"{API}/flows", params={"confirm": "true", "source": "a"}).json() == {"deleted": 5}
 
 
 def test_sources_crud(client):
@@ -287,13 +289,13 @@ def test_graph_application_level(client):
     assert set(nodes) == {"app:web", "app:api", "app:db", "ip:10.0.9.9"}  # deny + external excluded
     for n in nodes.values():
         assert set(n) >= {"id", "label", "type", "application", "zone", "subnet", "endpoint_count", "ip",
-                          "connections", "bytes", "ips"}
+                          "flows", "ips"}
     assert nodes["ip:10.0.9.9"]["type"] == "unmapped"
     assert nodes["app:api"]["endpoint_count"] == 2 and sorted(nodes["app:api"]["ips"]) == ["10.0.1.5", "10.0.1.6"]
     edges = {e["id"]: e for e in g["edges"]}
     e = edges["app:api->app:db"]
-    assert e["connections"] == 2 and e["flow_count"] == 1 and e["bytes"] == 1000 and e["actions"] == ["allow"]
-    assert e["services"] == [{"protocol": "tcp", "port": 5432, "connections": 2}]
+    assert e["flows"] == 1 and e["actions"] == ["allow"]
+    assert e["services"] == [{"protocol": "tcp", "port": 5432, "flows": 1}]
     assert "app:api->app:api" in edges  # self loop for intra-app traffic
 
     g = client.get(f"{API}/graph", params={"action": "all"}).json()
@@ -302,8 +304,8 @@ def test_graph_application_level(client):
     assert edges.keys() < {e["id"] for e in g["edges"]}
     g = client.get(f"{API}/graph", params={"action": "all", "include_external": "false"}).json()
     assert "ip:8.8.4.4" not in {n["id"] for n in g["nodes"]}
-    g = client.get(f"{API}/graph", params={"min_connections": 2}).json()
-    assert [e["id"] for e in g["edges"]] == ["app:api->app:db"]
+    g = client.get(f"{API}/graph", params={"min_flows": 2}).json()
+    assert g["edges"] == []  # every pair has one flow
     assert client.get(f"{API}/graph", params={"level": "bogus"}).status_code == 422
 
 
@@ -319,11 +321,11 @@ def test_graph_endpoint_level(client):
 
 
 def test_graph_service_breakdown_limit(client):
-    flows = [{"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": p, "connections": p, "src_app": "a",
+    flows = [{"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "dst_port": p, "src_app": "a",
               "dst_app": "b"} for p in range(1000, 1030)]
     do_import(client, flows)
     e = client.get(f"{API}/graph").json()["edges"][0]
-    assert len(e["services"]) == 20 and e["services"][0]["port"] == 1029 and e["flow_count"] == 30
+    assert len(e["services"]) == 20 and e["services"][0]["port"] == 1000 and e["flows"] == 30
 
 
 VALID_POLICIES = [
@@ -378,13 +380,12 @@ def test_policy_crud(client):
 def test_stats(client):
     s = client.get(f"{API}/stats").json()
     assert s == {"flows": 0, "endpoints": 0, "applications": 0, "sources": 0, "policies": 0, "recommendations": 0,
-                 "total_connections": 0, "total_bytes": 0, "unmapped_endpoints": 0,
-                 "zone_crossing_connections": 0, "environment_crossing_connections": 0,
+                 "unmapped_endpoints": 0,
+                 "zone_crossing_flows": 0, "environment_crossing_flows": 0,
                  "zone_crossing_pairs": 0, "environment_crossing_pairs": 0}
     do_import(client)
     s = client.get(f"{API}/stats").json()
     assert s["flows"] == 5 and s["endpoints"] == 6 and s["applications"] == 3 and s["sources"] == 1
-    assert s["total_connections"] == 6 and s["total_bytes"] == 2000
     assert s["unmapped_endpoints"] == 1  # 10.0.9.9 (8.8.4.4 is external)
 
 
@@ -406,7 +407,7 @@ def test_api_key_enforced(client, monkeypatch):
 def test_sample_loaded_through_api(client, session):
     load_sample(session, count=1500, seed=5)
     s = client.get(f"{API}/stats").json()
-    assert s["applications"] >= 20 and s["policies"] == 6 and s["total_connections"] == 1500
+    assert s["applications"] >= 20 and s["policies"] == 6 and 0 < s["flows"] <= 1500
     apps = {a["name"]: a for a in client.get(f"{API}/applications").json()}
     assert apps["card-vault"]["zone"] == "pci" and apps["monitoring"]["endpoint_count"] == 2
     kinds = {p["kind"] for p in client.get(f"{API}/policies").json()}
@@ -419,7 +420,7 @@ def test_large_import_via_api(client):
     recs = generate_records(count=5000, seed=11)
     res = do_import(client, recs, source="big")
     assert res["imported"] == 5000
-    assert client.get(f"{API}/stats").json()["total_connections"] == 5000
+    assert client.get(f"{API}/stats").json()["flows"] == client.get(f"{API}/flows").json()["total"] > 1000
 
 
 def test_mapping_edit_server_type_and_region(client):
