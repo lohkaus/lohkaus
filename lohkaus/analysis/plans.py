@@ -497,12 +497,17 @@ def evaluate(
     ]
     cidrs = {k: v for k, v in lay.cidrs.items() if v}
     flows = [f for f in flows if f["services"]]
+    subnet_pairs = sum(1 for (a, b) in fw if a != firewall.EXTERNAL and b != firewall.EXTERNAL)
+    fw.clear()  # hundreds of MB on a large network
     rules = firewall.build_rules(flows + msdtc_flows, cidrs, deny=_boundary_denies(lay, index, prob))
 
     counts: Counter = Counter(lay.subnet_of.values())
+    ips_of: dict[str, list[str]] = defaultdict(list)
+    for ip, sn in lay.subnet_of.items():
+        ips_of[sn].append(ip)
     subnets = []
     for name in sorted(lay.cidrs, key=lambda n: ({"planned": 0, "proposed": 0, "current": 1, "host": 2}[lay.kind[n]], n)):
-        ips = [ip for ip, sn in lay.subnet_of.items() if sn == name]
+        ips = ips_of.get(name, [])
         meta = lay.meta.get(name, {})
         zones = Counter(_zone(index[ip]) for ip in ips)
         envs = Counter(str(index[ip]["environment"]) for ip in ips if index[ip].get("environment"))
@@ -546,7 +551,7 @@ def evaluate(
             "subnet_count": sum(1 for s in used if s["kind"] != "host"),
             "host_subnets": sum(1 for s in used if s["kind"] == "host"),
             "firewall_rule_count": sum(1 for r in rules if r["action"] == "allow"),
-            "subnet_pairs": sum(1 for (a, b) in fw if a != firewall.EXTERNAL and b != firewall.EXTERNAL),
+            "subnet_pairs": subnet_pairs,
             "violation_count": len(violations),
             "endpoints_moved": None,
         },

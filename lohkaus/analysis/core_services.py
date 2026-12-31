@@ -164,6 +164,14 @@ def sql_servers(graph: dict[str, Any]) -> set[str]:
     return out
 
 
+def known_services(sql_ports: Iterable[int] = ()) -> set[tuple[str, int]]:
+    """Every service that means something for the detection, whoever uses it."""
+    return {*_IN, *_SHARED, *_OUT, *_KERBEROS, MSDTC, *(("tcp", int(p)) for p in sql_ports)}
+
+
+GENERIC_MIN_CLIENTS = 5  # other services matter from this many clients
+
+
 def msdtc_callbacks(graph: dict[str, Any]) -> set[tuple[str, str]]:
     """(SQL server, application server) node pairs with MSDTC traffic: the SQL server connects to the application
     server on tcp/135. The application server's own SQL connection need not be in the flows: it can use a port nobody
@@ -248,7 +256,7 @@ def detect(
     min_clients: int = 3,
     min_share: float = 0.1,
     generic_share: float = 0.25,
-    generic_min_clients: int = 5,
+    generic_min_clients: int = GENERIC_MIN_CLIENTS,
 ) -> list[dict[str, Any]]:
     """Core service candidates of ``graph``, best first.
 

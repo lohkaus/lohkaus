@@ -11,9 +11,11 @@ lazily on first attribute access, so importing this module has no side effects.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -25,6 +27,7 @@ from .api.common import require_api_key
 from .audit import AuditMiddleware
 from .auth import validate_settings as validate_auth_settings
 from .config import get_settings
+from .slowlog import SlowRequestMiddleware
 from .security import SecurityHeadersMiddleware, cors_origins
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -37,6 +40,16 @@ PLACEHOLDER_HTML = """<!doctype html>
 </body></html>"""
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    from .services.summary import Worker
+
+    app.state.summary_worker = worker = Worker()
+    worker.start()
+    yield
+    await run_in_threadpool(worker.stop)
+
+
 def create_app(database_url: str | None = None) -> FastAPI:
     validate_auth_settings(get_settings())
     db.init_engine(database_url)
@@ -45,6 +58,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
         version=__version__,
         description="Store network flows from any source, visualise them and get subnet / firewall recommendations.",
         dependencies=[Depends(require_api_key)],
+        lifespan=lifespan,
     )
     origins = cors_origins()
     if origins:  # cross-origin browser access only when explicitly configured
@@ -52,6 +66,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
                            allow_credentials="*" not in origins)
     app.add_middleware(AuditMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(SlowRequestMiddleware)
     app.include_router(auth_api.router)  # /auth/*, /api/v1/auth/me, /api/v1/tokens, /api/v1/audit
 
     from .api.recommendations import router as recommendations_router

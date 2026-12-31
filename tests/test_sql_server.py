@@ -119,7 +119,7 @@ def test_rpc_alone_is_no_sql_server():
     assert not [c for c in core.detect(g) if c["role"] == "mssql"]
 
 
-def test_admin_ports_risk_and_summary(client):
+def test_admin_ports_risk_and_summary(client, fresh_summary):
     url = f"{API}/settings/sql-ports"
     assert [(p["protocol"], p["port"]) for p in client.get(url).json()] == [("tcp", 1433), ("udp", 1434), ("tcp", 135)]
     for bad, status in ((1433, 409), (445, 409), (0, 422), (70000, 422)):
@@ -132,7 +132,7 @@ def test_admin_ports_risk_and_summary(client):
              {"src_ip": "10.1.2.1", "dst_ip": "10.1.1.1", "dst_port": 135},
              {"src_ip": "10.1.2.1", "dst_ip": "10.1.1.2", "dst_port": 135}]
     client.post(f"{API}/flows/import", json={"source": "fw", "flows": flows})
-    forbidden = lambda: client.get(f"{API}/summary").json()["requirements"][0]["current"]["forbidden_flows"]  # noqa: E731
+    forbidden = lambda: fresh_summary()["requirements"][0]["current"]["forbidden_flows"]  # noqa: E731
     hidden = lambda: client.get(f"{API}/risk", params={"infra": "hide"}).json()  # noqa: E731
     assert forbidden() == 0  # the SQL server is known by its type, also without a known SQL port
     client.post(f"{API}/flows/import", json={"source": "fw", "flows": [

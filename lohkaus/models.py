@@ -19,6 +19,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -699,3 +700,25 @@ class VulnScan(Base):
     warnings: Mapped[list[Any]] = mapped_column(JSON, default=list)
     created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SummaryResult(Base):
+    """The last calculated management summary of one target, and its background job (services/summary.py)."""
+
+    __tablename__ = "summary_results"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    target: Mapped[str] = mapped_column(String(64), unique=True)  # none | plan:<id> | recommendation:<id>
+    status: Mapped[str] = mapped_column(String(16), default="queued")  # queued | running | ok | failed
+    token: Mapped[str | None] = mapped_column(String(32), nullable=True)  # the run that may store its result
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # what the last run was calculated from: amounts of data and a hash of the requirements and the target
+    data: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    config: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    calculated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    seconds: Mapped[float | None] = mapped_column(Float, nullable=True)

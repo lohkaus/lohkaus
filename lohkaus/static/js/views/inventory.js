@@ -121,14 +121,13 @@ const EP_PAGE = 50;
 const SERVER_TYPES = ['web', 'app', 'db', 'lb', 'cache', 'middleware', 'vm', 'k8s-node', 'bastion', 'infra', 'workstation'];
 
 async function renderEndpoints(body) {
-  let apps = [];
-  try { apps = await getApplications(); } catch (e) { toastError(e); }
-  try {
-    const core = await api.get('/core-services');
-    epCore = { roles: core.roles || [], detected: new Map((core.items || []).filter((c) => c.source === 'detected').flatMap((c) => c.ips.map((ip) => [ip, c.role_label]))) };
-  } catch (e) { toastError(e); }
-  let names = { environments: [], zones: [], server_types: [] };
-  try { names = await api.get('/endpoints/names'); } catch (e) { toastError(e); }
+  // finding the core services reads every flow: show the list first and fill that column when they arrive
+  api.get('/core-services').then((c) => {
+    epCore = { roles: c.roles || [], detected: new Map((c.items || []).filter((i) => i.source === 'detected').flatMap((i) => i.ips.map((ip) => [ip, i.role_label]))) };
+    body.querySelectorAll('select[data-ep-core]').forEach((sel) => setHTML(sel, coreOptions(sel.dataset.epCore, sel.value)));
+  }).catch(toastError);
+  const [apps, loaded] = await Promise.all([getApplications().catch((e) => { toastError(e); return []; }), api.get('/endpoints/names').catch(toastError)]);
+  const names = loaded || { environments: [], zones: [], server_types: [] };
   const { environments: envs, zones } = names;
   const types = Array.from(new Set([...SERVER_TYPES, ...names.server_types]));
   const opt = (list, sel) => list.map((v) => html`<option ${v === sel ? 'selected' : ''}>${v}</option>`);
@@ -212,12 +211,15 @@ async function loadEndpoints(body, apps) {
 
 /** Core service mark of one endpoint; without a mark the first option names the detected role, if any. */
 function coreSelect(ep) {
-  const mark = (ep.tags || {}).core_service || '';
-  const auto = epCore.detected.get(ep.ip);
-  return html`<select data-ep-core="${ep.ip}" style="max-width:170px" aria-label="Core service" title="Shared infrastructure such as Active Directory, DNS or monitoring. Hidden from the Flow map by default.">
-    <option value="">${auto ? `auto: ${auto}` : '— no —'}</option>
-    ${epCore.roles.map((r) => html`<option value="${r.role}" ${r.role === mark ? 'selected' : ''}>${r.label}</option>`)}
-    <option value="none" ${mark === 'none' ? 'selected' : ''}>Never (ignore detection)</option></select>`;
+  return html`<select data-ep-core="${ep.ip}" style="max-width:170px" aria-label="Core service" title="Shared infrastructure such as Active Directory, DNS or monitoring. Hidden from the Flow map by default.">${coreOptions(ep.ip, (ep.tags || {}).core_service || '')}</select>`;
+}
+
+function coreOptions(ip, mark) {
+  const auto = epCore.detected.get(ip);
+  const roles = epCore.roles.some((r) => r.role === mark) || !mark || mark === 'none' ? epCore.roles : [...epCore.roles, { role: mark, label: mark }];
+  return html`<option value="">${auto ? `auto: ${auto}` : '— no —'}</option>
+    ${roles.map((r) => html`<option value="${r.role}" ${r.role === mark ? 'selected' : ''}>${r.label}</option>`)}
+    <option value="none" ${mark === 'none' ? 'selected' : ''}>Never (ignore detection)</option>`;
 }
 
 function endpointForm(ep, apps, done) {

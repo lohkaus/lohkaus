@@ -210,6 +210,8 @@ class Reach:
         self.risky_edges: dict[str, set[str]] = defaultdict(set)
 
     def add_host(self, ip: str, subnet: str) -> None:
+        if ip in self.subnet_of:  # a host is in one subnet, so sizes can be added up
+            self.members[self.subnet_of[ip]].discard(ip)
         self.subnet_of[ip] = subnet
         self.members[subnet].add(ip)
 
@@ -225,7 +227,7 @@ class Reach:
         if sn is None:
             return {"subnet": None, "direct_hosts": 0, "direct_subnets": 0, "risky_hosts": 0, "lateral_hosts": 0,
                     "lateral_subnets": 0}
-        hosts = lambda subnets: len(set().union(*(self.members[s] for s in subnets)) - {ip}) if subnets else 0  # noqa: E731
+        hosts = lambda subnets: sum(len(self.members[s]) for s in subnets) - 1  # noqa: E731 - without ip itself
         direct = {sn} | self.edges[sn]
         risky_direct = {sn} | self.risky_edges[sn]
         seen, queue = {sn}, [sn]
@@ -237,6 +239,33 @@ class Reach:
                     queue.append(nxt)
         return {"subnet": sn, "direct_hosts": hosts(direct), "direct_subnets": len(direct) - 1,
                 "risky_hosts": hosts(risky_direct), "lateral_hosts": hosts(seen), "lateral_subnets": len(seen) - 1}
+
+
+    def lateral_hosts(self) -> dict[str, int]:
+        """Subnet -> ``lateral_hosts`` of its hosts, for all subnets at once: a walk stops at subnets whose reach is
+        already known. Reachable subnets are bit sets, there can be thousands of subnets that all reach each other."""
+        names = [n for n, ips in self.members.items() if ips]
+        bit = {n: 1 << i for i, n in enumerate(names)}
+        done: dict[str, int] = {}
+        size: dict[int, int] = {}  # many subnets reach the same set
+        out = {}
+        for name in names:
+            seen, queue = bit[name], [name]
+            while queue:
+                for nxt in self.risky_edges.get(queue.pop(), ()):
+                    b = bit.get(nxt, 0)
+                    if not b or seen & b:
+                        continue
+                    if nxt in done:
+                        seen |= done[nxt]
+                    else:
+                        seen |= b
+                        queue.append(nxt)
+            done[name] = seen
+            if seen not in size:
+                size[seen] = sum(len(self.members[n]) for n in names if seen & bit[n])
+            out[name] = size[seen] - 1
+        return out
 
 
 def current_reach(graph: dict[str, Any]) -> Reach:
@@ -332,14 +361,10 @@ def mean_reach(reach: Reach) -> dict[str, float]:
     """Average direct and lateral (risky multi-hop) reach over all hosts."""
     if not reach.subnet_of:
         return {"direct_hosts": 0.0, "lateral_hosts": 0.0}
-    per_subnet = {}
-    tot_d = tot_l = 0.0
-    for ip, sn in reach.subnet_of.items():
-        if sn not in per_subnet:
-            per_subnet[sn] = reach.describe(ip)
-        d = per_subnet[sn]
-        tot_d += d["direct_hosts"]
-        tot_l += d["lateral_hosts"]
+    size = {sn: len(ips) for sn, ips in reach.members.items() if ips}
+    lateral = reach.lateral_hosts()
+    tot_d = sum(n * (sum(size.get(s, 0) for s in {sn} | reach.edges.get(sn, set())) - 1) for sn, n in size.items())
+    tot_l = sum(n * lateral[sn] for sn, n in size.items())
     n = len(reach.subnet_of)
     return {"direct_hosts": round(tot_d / n, 1), "lateral_hosts": round(tot_l / n, 1)}
 

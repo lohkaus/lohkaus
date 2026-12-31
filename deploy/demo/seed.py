@@ -124,6 +124,7 @@ def main() -> None:
     args = ap.parse_args()
     fx = Path(args.fixtures)
     os.environ["LOHKAUS_AI_ENABLED"] = "0"
+    os.environ["LOHKAUS_SUMMARY_AUTO"] = "0"  # calculated at the end, for every target
     os.environ.pop("LOHKAUS_READ_ONLY", None)
 
     from lohkaus import db as dbmod
@@ -198,6 +199,10 @@ def main() -> None:
                      headers={"Content-Type": "text/csv"}), "NAT")
         print("exposure: imported")
         print("stats:", check(c.get("/api/v1/stats"), "stats"))
+
+    from lohkaus.cli import main as cli
+
+    cli(["summary", "--all"])
 
 
 if __name__ == "__main__":

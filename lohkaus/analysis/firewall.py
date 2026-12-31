@@ -128,6 +128,7 @@ def build_rules(
     grouped: dict[tuple[str, str, str, int | None, bool, bool], list[tuple[int | None, dict]]] = defaultdict(list)
     for (src, dst, proto, port, end, callback), rec in agg.items():
         grouped[(src, dst, proto, end, callback, rec["msdtc"])].append((port, rec))
+    agg.clear()  # with ``grouped`` below hundreds of MB on a large network
 
     raw: list[dict] = []
     for (src, dst, proto, end, callback, msdtc), items in grouped.items():
@@ -171,6 +172,7 @@ def build_rules(
                     "msdtc": msdtc,
                 }
             )
+    grouped.clear()
 
     raw.sort(
         key=lambda r: (

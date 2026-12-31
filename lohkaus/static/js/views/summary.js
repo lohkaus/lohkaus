@@ -1,7 +1,8 @@
 // Management summary (front page): how well today's production network and the planned target (a re-subnet plan or
 // a recommendation) meet the segmentation requirements, their security posture side by side, and production hygiene
-// numbers from the other views. API: GET /api/v1/summary (see analysis/summary.py).
-import { api } from '../api.js';
+// numbers from the other views. The server calculates it in the background; this page shows the last result and polls
+// while a calculation runs. API: GET /api/v1/summary, POST /api/v1/summary/recalculate (see services/summary.py).
+import { api, hasRole, session } from '../api.js';
 import { html, raw, setHTML, fmtNum, fmtPct, fmtDate, loading, emptyState, toastError } from '../util.js';
 
 const STORE = 'lohkaus.summary.target';
@@ -11,7 +12,10 @@ const STATUS = {
   bad: ['bad', '✕', 'Does not meet requirements'],
   unknown: ['', '?', 'No requirements defined'],
 };
+const POLL = 5000;
 let root = null;
+let timer = null;
+let latest = 0; // the newest request; older answers are dropped
 
 export async function render(el, _args, query) {
   root = el;
@@ -19,7 +23,9 @@ export async function render(el, _args, query) {
     <div class="page-head"><h1>Security summary</h1><span class="sub">Production today vs the planned target, against your segmentation requirements</span>
       <span class="spacer"></span>
       <label class="field inline" for="sm-target">Planned target <select id="sm-target" aria-label="Planned target"><option>Loading…</option></select></label>
+      <button class="btn" type="button" id="sm-recalc" hidden title="Calculate the summary again from the current data, in the background">↻ Recalculate</button>
       <button class="btn" type="button" id="sm-print" title="Print or save as PDF">⎙ Print</button></div>
+    <p class="small muted" id="sm-job" role="status"></p>
     <div id="sm-body">${loading()}</div>`);
   el.querySelector('#sm-print').onclick = () => window.print();
   el.querySelector('#sm-target').onchange = (e) => {
@@ -28,26 +34,62 @@ export async function render(el, _args, query) {
   };
   const pick = query && query.target ? query.target : localStorage.getItem(STORE) || 'auto';
   await load(pick);
-  return () => { root = null; };
+  return () => { root = null; clearTimeout(timer); };
 }
 
-async function load(pick) {
+function jobLine(j) {
+  const busy = j.status === 'queued' || j.status === 'running';
+  if (busy) return `${j.calculated_at ? `Calculated ${fmtDate(j.calculated_at)}. ` : ''}${j.status === 'running' ? `Calculating since ${fmtDate(j.started_at)}` : 'Waiting to be calculated'}. You can leave this page.`;
+  const more = j.flows_calculated == null ? 0 : j.flows - j.flows_calculated;
+  return [j.calculated_at ? `Calculated ${fmtDate(j.calculated_at)}.` : '',
+    j.calculated_at && more ? `${fmtNum(Math.abs(more))} flows ${more > 0 ? 'added' : 'removed'} since.` : '',
+    j.error ? `The last calculation failed: ${j.error}` : ''].filter(Boolean).join(' ');
+}
+
+/** When the result was calculated, the Recalculate button, and polling while a calculation runs. */
+function renderJob(j, pick, params) {
+  const busy = j.status === 'queued' || j.status === 'running';
+  root.querySelector('#sm-job').textContent = jobLine(j);
+  const btn = root.querySelector('#sm-recalc');
+  btn.hidden = Boolean(session.read_only) || !hasRole('admin') || !j.flows;
+  btn.disabled = busy;
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try { await api.post(`/summary/recalculate?${new URLSearchParams(params)}`); } catch (e) { toastError(e); }
+    load(pick, true);
+  };
+  if (busy) timer = setTimeout(() => load(pick, true), POLL);
+}
+
+async function load(pick, quiet = false) {
   if (!root) return;
+  clearTimeout(timer);
   const body = root.querySelector('#sm-body');
-  setHTML(body, loading('Evaluating requirements…'));
+  if (!quiet) setHTML(body, loading());
   const [type, id] = String(pick || 'auto').split(':');
   const params = type === 'plan' || type === 'recommendation' ? { target: type, target_id: id } : { target: type === 'none' ? 'none' : 'auto' };
   let d;
+  const ticket = ++latest;
   try {
     d = await api.get('/summary', params);
   } catch (e) {
+    if (!root || ticket !== latest) return;
+    if (quiet) { timer = setTimeout(() => load(pick, true), POLL); return; }  // e.g. the server restarts
     if (pick !== 'auto') { localStorage.removeItem(STORE); return load('auto'); }  // the stored target was deleted
     setHTML(body, emptyState('Could not load the summary'));
     toastError(e);
     return;
   }
-  if (!root) return;
+  if (!root || ticket !== latest) return;
   renderTargets(d, pick);
+  renderJob(d.job, pick, params);
+  if (d.job.flows && !d.current) {
+    const busy = d.job.status === 'queued' || d.job.status === 'running';
+    setHTML(body, html`<div class="card">${emptyState(busy ? 'Calculating the summary' : 'Not calculated yet', busy
+      ? 'This can take some minutes on a large network. The result appears here when it is ready.'
+      : 'The summary is calculated in the background after imports have finished. An administrator can also start it with Recalculate.')}</div>`);
+    return;
+  }
   if (!d.endpoints) {
     setHTML(body, html`<div class="card">${emptyState('No flows yet', html`Import flows on the <a href="#/import">Import</a> page (or run <code>lohkaus sample</code>) to see how today's network meets your requirements.`)}</div>`);
     return;

@@ -63,6 +63,19 @@ def test_summary_front_page(page):
     no_errors(page)
 
 
+def test_summary_recalculate(page):
+    goto(page, "")
+    page.wait_for_selector(".sm-reqs table")
+    assert "7 flows added since" in page.inner_text("#sm-job")
+    page.click("#sm-recalc")
+    page.wait_for_selector("#sm-job:has-text('Calculating since')")
+    assert page.is_disabled("#sm-recalc")
+    assert page.locator(".sm-reqs table").count() == 1  # the last result stays visible
+    page.wait_for_selector("#sm-recalc:enabled")  # polled
+    assert "Calculating" not in page.inner_text("#sm-job")
+    no_errors(page)
+
+
 def test_version_in_sidebar(page):
     goto(page, "")
     page.wait_for_selector("#app-version:not([hidden])")

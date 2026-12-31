@@ -4,6 +4,7 @@
     lohkaus import FILE [--source NAME] [--kind KIND] [--format csv|ndjson|json|nsx] [--db URL]
     lohkaus import-servers FILE [--format csv|ndjson|json] [--db URL]
     lohkaus sample [--count 5000] [--seed 42] [--db URL]
+    lohkaus summary [--all] [--db URL]
     lohkaus import-akvorado [--clickhouse-url URL] [--source akvorado] [--since 24h|ISO] [--until ISO] [--db URL]
 """
 
@@ -129,6 +130,33 @@ def _cmd_sample(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_summary(args: argparse.Namespace) -> int:
+    import logging
+
+    from . import db
+    from .services import summary
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(message)s")
+    db.init_engine(args.db)
+    with db.SessionLocal() as session:
+        if args.job:  # started by the web server, which has claimed the job
+            if hasattr(os, "nice"):
+                os.nice(10)
+            try:
+                with open("/proc/self/oom_score_adj", "w") as f:
+                    f.write("1000")  # when memory runs out, stop this process and not the web server
+            except OSError:
+                pass  # not Linux
+            return 0 if summary.run(session, *args.job) else 1
+        targets = summary.list_targets(session)
+        chosen = [None, *targets] if args.all else [summary.default_target(targets)]
+        for t in chosen:
+            summary.enqueue(session, summary.target_key(t))
+        n = summary.run_queued(session)
+    print(f"{n} calculated")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="lohkaus", description="Lohkaus")
     sub = p.add_subparsers(dest="command", required=True)
@@ -172,6 +200,12 @@ def build_parser() -> argparse.ArgumentParser:
     ak.add_argument("--max-rows", type=int, default=500_000, help="cap on aggregated rows per run")
     ak.add_argument("--db", help="SQLAlchemy URL")
     ak.set_defaults(func=_cmd_import_akvorado)
+
+    su = sub.add_parser("summary", help="calculate the management summary now, in this process")
+    su.add_argument("--all", action="store_true", help="for every plan and recommendation, not only the default target")
+    su.add_argument("--job", nargs=2, help=argparse.SUPPRESS)
+    su.add_argument("--db", help="SQLAlchemy URL")
+    su.set_defaults(func=_cmd_summary)
 
     sm = sub.add_parser("sample", help="load a synthetic sample environment into the database")
     sm.add_argument("--count", type=int, default=5000, help="number of flow records to generate")

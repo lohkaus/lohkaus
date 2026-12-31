@@ -30,7 +30,8 @@ def list_core_services(
     db=DB,
 ) -> dict[str, Any]:
     """Detected and confirmed core services, best first, plus the role catalogue."""
-    graph = build_graph(db, level=level, action="allow", source=source, include_external=False, facets=False)
+    graph = build_graph(db, level=level, action="allow", source=source, include_external=False, facets=False,
+                        detection=level == "endpoint")
     items = core.detect(graph, min_clients=min_clients, min_share=min_share)
     ports = {r: [[f"{p}/{port}" for p, port in side] for side in core.role_ports(r, graph.get("sql_ports") or [])] for r in core.ROLES}
     return {

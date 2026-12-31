@@ -39,7 +39,13 @@ Each flow is stored once, per `(src_ip, dst_ip, protocol, dst_port, action)`, wh
 
 ### Management summary
 The UI front page ("Summary"): how well today's production network and a planned target meet the segmentation requirements (`analysis/summary.py`, `api/summary.py`).
-- `GET /api/v1/summary?target=auto|plan|recommendation|none&target_id=` -> `{endpoints, current, target, requirements, changes, notes, disabled_requirements, target_info, targets, hygiene}`.
+The server calculates the summary in the background, in a separate process, and stores it. No request calculates it. It is calculated again by itself when
+no flow import has arrived for 2 minutes (or, with imports all the time, at most once an hour) and at least `LOHKAUS_SUMMARY_MIN_CHANGE` percent of the flows, endpoints or mapped endpoints
+are new or gone, a new ruleset analysis, vulnerability scan or exposure import exists, or the requirements, applications' zones / environments, CIDR mappings, SQL Server or RPC ports or the target changed.
+Only the default target is kept up to date; other targets are calculated when somebody opens them. `LOHKAUS_SUMMARY_AUTO=0` turns all of this off.
+- `POST /api/v1/summary/recalculate?target=&target_id=` (admin) -> 202 and the `job` below: calculates it now. Poll `GET /api/v1/summary`. `lohkaus summary [--all]` does the same from the command line.
+- `GET /api/v1/summary?target=auto|plan|recommendation|none&target_id=` -> `{endpoints, current, target, requirements, changes, notes, disabled_requirements, target_info, targets, hygiene, job}`.
+  `job`: `{status: none|queued|running|ok|failed, calculated_at, started_at, seconds, error, flows (now), flows_calculated (at the last calculation)}`. Before the first calculation `current` and `target` are null.
   `target=auto` (default) picks the most recently saved re-subnet plan, else the approved (or newest) completed recommendation; `plan` / `recommendation` need `target_id` (404 when it doesn't exist); `none` evaluates today only. `targets` lists every plan and completed recommendation that can be picked.
   `requirements`: one row per enabled segmentation policy, each checked on its own on the endpoint-level graph of allowed flows: `{name, kind, kind_label, description, current: {met, findings, details, forbidden_flows}, target: {met, findings, details, blocked_flows} | null, change: fixed|broken|still_open|kept|null}`. Subnet findings are the plan evaluator's violations (mixed zones / environments, apps apart or together, isolated apps, [dedicated zones](#applications), subnet size, both sides of a boundary in one subnet). Today, observed allowed traffic that a `deny_flow` policy or a deny-first boundary forbids is a finding too; in the target that traffic is denied by the generated rules (`blocked_flows`).
   `current` / `target`: `{requirements_total, requirements_met, score (met / total), status: good|warning|bad|unknown, findings, warnings, security: {total_flows, crossing_flows, crossing_ratio, subnets, firewall_rules, risky_paths, mean_reach: {direct_hosts, lateral_hosts}, endpoints_moved}}`. Today's risky numbers are observed flows on risky ports crossing a border (as `/risk`); the target's are its allow rules on risky ports. `mean_reach` is the mean blast radius (see `/risk/blast-radius`).
@@ -705,6 +711,7 @@ Anonymous read access: with `LOHKAUS_OIDC_ANONYMOUS_ROLE=viewer` a request witho
 | `POST /api/v1/plans/compare` (read-only preview of an unsaved plan) | yes | yes | yes |
 | `DELETE` anything | - | - | yes |
 | `POST /api/v1/recommendations/{id}/approve` | - | - | yes |
+| `POST /api/v1/summary/recalculate` | - | - | yes |
 | `/api/v1/tokens`, `/api/v1/audit`, `/api/v1/settings*`, `/api/v1/ai/chat-links*` (any method) | - | - | yes |
 | `POST/PATCH/DELETE /api/v1/egress/ranges*` (what counts as egress) | - | - | yes |
 | `POST/PATCH/DELETE /api/v1/regions*` (region ranges are the organisation's address plan) | - | - | yes |
