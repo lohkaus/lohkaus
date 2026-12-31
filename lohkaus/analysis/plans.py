@@ -22,10 +22,11 @@ links for drawing, and the segmentation requirements the layout breaks.
 
 from __future__ import annotations
 
+import heapq
 import ipaddress
 import math
 from collections import Counter, defaultdict
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 from . import boundaries as bnd_model
 from . import core_services, firewall
@@ -43,6 +44,7 @@ from .optimizer import (
 LAYOUTS = ("current", "recommendation", "plan")
 UNLIMITED = 10**9
 MAX_PAIRS = 500
+MAX_DENIES = 1000
 MAX_LINK_SERVICES = 10
 MAX_ENDPOINT_ROWS = 500
 
@@ -361,14 +363,20 @@ def _boundary_denies(lay: Layout, index: dict[str, dict[str, Any]], prob: Proble
         sets: dict[str, set[tuple]] = defaultdict(set)
         for ip, sn in lay.subnet_of.items():
             sets[sn].add(b.side(index[ip].get("labels") or {}))
-        for sa in sorted(sets):
-            for sb in sorted(sets):
-                if sa == sb or not any(b.blocks_sides(x, y) for x in sets[sa] for y in sets[sb]):
+        names = sorted(sets)
+        kinds = {sn: frozenset(sides) for sn, sides in sets.items()}  # few, while there can be 10,000s of subnets
+        blocked = {x: {y for y in set(kinds.values()) if any(b.blocks_sides(p, q) for p in x for q in y)} for x in set(kinds.values())}
+        for sa in names:
+            others = blocked[kinds[sa]]
+            for sb in names if others else ():
+                if sa == sb or kinds[sb] not in others:
                     continue
                 for proto, lo, hi in b.services or [("any", None, None)]:
                     out.append({"src_subnet": sa, "dst_subnet": sb, "protocol": proto, "port": lo,
                                 "port_end": hi if hi != lo else None, "callbacks": b.callbacks, "comment": f"boundary {b.name}: {b.describe()}"})
-    return out[:1000]
+            if len(out) >= MAX_DENIES:
+                return out[:MAX_DENIES]
+    return out
 
 
 def _cidr_warnings(lay: Layout, counts: Counter) -> list[str]:
@@ -388,24 +396,37 @@ def _cidr_warnings(lay: Layout, counts: Counter) -> list[str]:
     return out
 
 
+class Facts:
+    """What :func:`evaluate` finds out from the graph alone, the same for every layout."""
+
+    def __init__(self, graph: dict) -> None:
+        self.nodes = {str(n["id"]): n for n in graph.get("nodes", [])}
+        self.roles = core_services.applied_roles(core_services.detect(graph))
+        self.msdtc = core_services.Msdtc(graph)
+
+
 def evaluate(
     graph: dict,
     index: dict[str, dict[str, Any]],
     lay: Layout,
     prob: Problem,
-    pair_acc: dict[tuple[str, str], dict[str, Any]] | None = None,
     *,
     light: bool = False,
+    max_links: int = 0,
+    facts: Facts | None = None,
 ) -> dict[str, Any]:
     """Metrics, subnets, links, firewall rules and violations of one layout.
 
-    ``pair_acc`` (optional) collects per application-pair crossing traffic for :func:`compare`. ``light`` is for the
-    summary: no links and violations, and the firewall rules don't name applications and external addresses. On a large
-    network those are most of the time and gigabytes of memory.
+    ``light`` is for the summary: no links and violations, and the firewall rules don't name applications and external
+    addresses. On a large network those are most of the time and gigabytes of memory. ``max_links`` is for the Re-subnet
+    page: rules as with ``light``, and only the biggest links (``link_count`` = all). ``facts``: :class:`Facts` of the
+    graph, when several layouts are evaluated.
     """
-    nodes = {str(n["id"]): n for n in graph.get("nodes", [])}
-    ad = AdDomains(nodes, core_services.applied_roles(core_services.detect(graph)))
-    msdtc = core_services.Msdtc(graph)
+    facts = facts or Facts(graph)
+    nodes, msdtc = facts.nodes, facts.msdtc
+    ad = AdDomains(nodes, facts.roles)
+    named = not light and not max_links
+    link_flows: dict[tuple[str, str], float] = defaultdict(float)
     msdtc_flows: list[dict[str, Any]] = []
     ip_of = {ep["node"]: ip for ip, ep in index.items()}
     intra = inter = external = 0.0
@@ -437,7 +458,8 @@ def evaluate(
                     sub_boundary[x] += c
             la, lb = _app_label(sep, nodes.get(s), s), _app_label(tep, nodes.get(t), t)
             link = None
-            if not light:
+            link_flows[(sa, sb)] += c
+            if named:
                 link = links.setdefault((sa, sb), {"flows": 0.0, "services": Counter(), "pairs": Counter()})
                 link["flows"] += c
                 link["pairs"][f"{la}->{lb}"] += c
@@ -467,9 +489,9 @@ def evaluate(
                 blocked.update((_proto(sv.get("protocol")), _port(sv.get("port"))) for sv in e["services"] if sv not in other)
             if allowed and not denied:
                 rec = fw.setdefault((sa, sb), {"services": Counter(), "pairs": set(), "ext": set()})
-                if not light:
+                if named:
                     rec["pairs"].add(f"{la}->{lb}")
-                for x, ep, nid in () if light else ((si, sep, s), (ti, tep, t)):
+                for x, ep, nid in () if not named else ((si, sep, s), (ti, tep, t)):
                     if x is None:
                         n = nodes.get(nid, {})
                         rec["ext"].add(str(n.get("ip") or n.get("label") or nid))
@@ -481,17 +503,19 @@ def evaluate(
                     fw[(sa, sb)]["services"][key] += float(sv.get("flows") or 0)
             if not e.get("services") and allowed and not denied:
                 fw[(sa, sb)]["services"][("any", None)] += c
-        if pair_acc is not None and si and ti:
-            ka, kb = sep["key"], tep["key"]
-            p = pair_acc.setdefault((ka, kb), {"flows": 0.0, "services": Counter(), "layouts": {}})
-            if lay.label == "current":
-                p["flows"] += c
-                for sv in e.get("services") or []:
-                    p["services"][(_proto(sv.get("protocol")), _port(sv.get("port")))] += float(sv.get("flows") or 0)
-            pl = p["layouts"].setdefault(lay.label, {"crossing": 0.0, "subnets": Counter()})
-            if sa != sb:
-                pl["crossing"] += c
-                pl["subnets"][f"{sa} → {sb}"] += c
+    if max_links:
+        links = {pair: {"flows": c, "services": Counter(), "pairs": Counter()} for pair, c in
+                 heapq.nlargest(max_links, link_flows.items(), key=lambda kv: kv[1])}
+        for e in graph.get("edges", []):
+            s, t = str(e["source"]), str(e["target"])
+            si, ti = ip_of.get(s), ip_of.get(t)
+            link = links.get((lay.subnet_of[si] if si else firewall.EXTERNAL, lay.subnet_of[ti] if ti else firewall.EXTERNAL))
+            if link is None or (si is None and ti is None):
+                continue
+            la, lb = _app_label(index[si] if si else None, nodes.get(s), s), _app_label(index[ti] if ti else None, nodes.get(t), t)
+            link["pairs"][f"{la}->{lb}"] += float(e.get("flows") or 0)
+            for sv in e.get("services") or []:
+                link["services"][(_proto(sv.get("protocol")), _port(sv.get("port")))] += float(sv.get("flows") or 0)
 
     flows = [
         {
@@ -565,6 +589,7 @@ def evaluate(
         },
         "subnets": subnets,
         "links": out_links,
+        "link_count": len(link_flows),
         "firewall_rules": rules,
         "violations": violations,
         "warnings": lay.warnings + _cidr_warnings(lay, counts),
@@ -588,13 +613,14 @@ def compare(
     *,
     headroom: float = 0.5,
     min_prefix: int = 28,
+    max_links: int = 0,
 ) -> dict[str, Any]:
     """Evaluate current / recommendation / plan on one endpoint-level graph.
 
     Returns ``{"layouts": {label: evaluation | None}, "nodes": [...], "pairs": [...]}``.
     ``nodes`` lists the movable items (applications, unmapped endpoints) with their subnets in
     every layout; ``pairs`` lists application pairs whose traffic crosses a subnet boundary in at
-    least one layout.
+    least one layout. ``max_links``: only the biggest links of each layout, and no firewall rules.
     """
     index = endpoint_index(graph)
     prob = _policy_problem(policies)
@@ -605,10 +631,12 @@ def compare(
     if plan is not None:
         layouts["plan"] = plan_layout(index, plan, headroom=headroom, min_prefix=min_prefix)
 
-    pair_acc: dict[tuple[str, str], dict[str, Any]] = {}
     evals: dict[str, dict[str, Any] | None] = {k: None for k in LAYOUTS}
+    facts = Facts(graph)
     for label, lay in layouts.items():
-        evals[label] = evaluate(graph, index, lay, prob, pair_acc)
+        evals[label] = evaluate(graph, index, lay, prob, max_links=max_links, facts=facts)
+        if max_links:
+            del evals[label]["firewall_rules"]
     cur = layouts["current"]
 
     def _moved(lay: Layout, ip: str) -> bool:  # re-addressed = different network, not just a new name
@@ -619,11 +647,12 @@ def compare(
         evals[label]["metrics"]["endpoints_moved"] = sum(1 for ip in lay.subnet_of if _moved(lay, ip))
 
     # movable items
+    pair_flows, crossing = _pair_flows(graph, index, layouts)
     traffic: Counter = Counter()
-    for (ka, kb), p in pair_acc.items():
-        traffic[ka] += p["flows"]
+    for (ka, kb), c in pair_flows.items():
+        traffic[ka] += c
         if kb != ka:
-            traffic[kb] += p["flows"]
+            traffic[kb] += c
     items: dict[str, dict[str, Any]] = {}
     assignments = (plan or {}).get("assignments") or {}
     for ip in sorted(index):
@@ -663,28 +692,65 @@ def compare(
         nodes.append(row)
 
     labels = {k: v["label"] for k, v in items.items()}
+    crossing_pairs = [k for k, by_layout in crossing.items() if any(int(round(c)) for c in by_layout)]
+    top = heapq.nsmallest(MAX_PAIRS, crossing_pairs, key=lambda k: (-int(round(pair_flows[k])), labels.get(k[0], k[0]), labels.get(k[1], k[1])))
+    details = _pair_details(graph, index, layouts, top)
     pairs = []
-    for (ka, kb), p in pair_acc.items():
-        if ka == kb and not any(pl["crossing"] for pl in p["layouts"].values()):
-            continue
-        lay_out = {}
-        for label in LAYOUTS:
-            pl = p["layouts"].get(label)
-            lay_out[label] = None if pl is None else {
-                "crossing": int(round(pl["crossing"])),
-                "subnets": [k for k, _ in pl["subnets"].most_common(3)],
-            }
-        if not any(v and v["crossing"] for v in lay_out.values()):
-            continue
+    for ka, kb in top:
+        services, subnets = details[(ka, kb)]
+        by_layout = dict(zip(layouts, crossing[(ka, kb)]))
         pairs.append({
             "source": labels.get(ka, ka), "target": labels.get(kb, kb), "source_key": ka, "target_key": kb,
-            "flows": int(round(p["flows"])),
-            "services": [firewall_service_label(pr, port) for (pr, port), _ in p["services"].most_common(3)],
-            **lay_out,
+            "flows": int(round(pair_flows[(ka, kb)])),
+            "services": [firewall_service_label(pr, port) for (pr, port), _ in services.most_common(3)],
+            **{label: {"crossing": int(round(by_layout[label])), "subnets": [k for k, _ in subnets[label].most_common(3)]}
+               if label in layouts else None for label in LAYOUTS},
         })
-    pairs.sort(key=lambda x: (-x["flows"], x["source"], x["target"]))
-    return {"layouts": evals, "nodes": nodes, "pairs": pairs[:MAX_PAIRS], "pair_count": len(pairs),
+    return {"layouts": evals, "nodes": nodes, "pairs": pairs, "pair_count": len(crossing_pairs),
             "endpoint_count": len(index), "notes": list(prob.notes)}
+
+
+def _internal_edges(graph: dict, index: dict[str, dict[str, Any]]) -> Iterator[tuple[dict, str, str]]:
+    """(edge, source address, destination address) of the edges between endpoints."""
+    ip_of = {ep["node"]: ip for ip, ep in index.items()}
+    for e in graph.get("edges", []):
+        si, ti = ip_of.get(str(e["source"])), ip_of.get(str(e["target"]))
+        if si and ti:
+            yield e, si, ti
+
+
+def _pair_flows(graph: dict, index: dict[str, dict[str, Any]], layouts: dict[str, Layout]
+                ) -> tuple[dict[tuple[str, str], float], dict[tuple[str, str], list[float]]]:
+    """Flows per pair of movable items, and for the pairs that cross a subnet anywhere the crossing flows per layout."""
+    flows: dict[tuple[str, str], float] = defaultdict(float)
+    crossing: dict[tuple[str, str], list[float]] = {}
+    places = [lay.subnet_of for lay in layouts.values()]
+    for e, si, ti in _internal_edges(graph, index):
+        pair, c = (index[si]["key"], index[ti]["key"]), float(e.get("flows") or 0)
+        flows[pair] += c
+        for i, subnet_of in enumerate(places):
+            if subnet_of[si] != subnet_of[ti]:
+                if pair not in crossing:
+                    crossing[pair] = [0.0] * len(places)
+                crossing[pair][i] += c
+    return flows, crossing
+
+
+def _pair_details(graph: dict, index: dict[str, dict[str, Any]], layouts: dict[str, Layout], pairs: list[tuple[str, str]]
+                  ) -> dict[tuple[str, str], tuple[Counter, dict[str, Counter]]]:
+    """Services, and per layout the subnets crossed, of a few pairs (there can be hundreds of thousands)."""
+    out = {pair: (Counter(), {label: Counter() for label in layouts}) for pair in pairs}
+    for e, si, ti in _internal_edges(graph, index):
+        found = out.get((index[si]["key"], index[ti]["key"]))
+        if found is None:
+            continue
+        for sv in e.get("services") or []:
+            found[0][(_proto(sv.get("protocol")), _port(sv.get("port")))] += float(sv.get("flows") or 0)
+        for label, lay in layouts.items():
+            sa, sb = lay.subnet_of[si], lay.subnet_of[ti]
+            if sa != sb:
+                found[1][label][f"{sa} → {sb}"] += float(e.get("flows") or 0)
+    return out
 
 
 def firewall_service_label(proto: str, port: int | None) -> str:

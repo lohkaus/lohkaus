@@ -69,7 +69,7 @@ class Settings:
 
     # The management summary is calculated in the background when the data has changed enough. "0" = only when an
     # admin asks for it.
-    summary_auto: bool = field(default_factory=lambda: os.environ.get("LOHKAUS_SUMMARY_AUTO", "1") != "0")
+    summary_auto: bool = field(default_factory=lambda: os.environ.get("LOHKAUS_SUMMARY_AUTO", "0") == "1")
     # Percent of flows or endpoints that must be new (or gone) before it is calculated again by itself.
     summary_min_change: float = field(default_factory=lambda: _float_env("LOHKAUS_SUMMARY_MIN_CHANGE", 5.0))
 

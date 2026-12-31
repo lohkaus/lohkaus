@@ -771,6 +771,50 @@ def test_resubnet_plan(page):
     no_errors(page)
 
 
+def test_propose_subnets(page):
+    goto(page, "regions")
+    page.click("#rg-propose")
+    page.wait_for_selector("#rg-prop-table")
+    assert "2 of 3 subnets chosen, for 17 of 27" in page.inner_text("#rg-prop-count")  # not the one around a known subnet
+    page.select_option("dialog select[name=prefix]", "26")
+    page.wait_for_selector("#rg-prop-table >> text=10.77.0.0/26")
+    page.check("#rg-prop-all")
+    page.uncheck('[data-cidr="10.77.1.0/26"]')
+    with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/regions/subnets/proposals")) as req:
+        page.click("dialog button[type=submit]")
+    assert sorted(req.value.post_data_json["cidrs"]) == ["10.77.0.0/26", "10.77.2.0/26"]
+    page.wait_for_selector("text=2 subnets added, 19 endpoints updated")
+    no_errors(page)
+
+
+def test_resubnet_plan_with_a_slow_comparison(page):
+    # "running" for longer than the page calls slow, then the mock's own answer
+    page.add_init_script("""const send = window.fetch; let first = 0;
+      window.fetch = async (url, o) => {
+        if (!String(url).includes('/plans/compare')) return send(url, o);
+        first = first || Date.now();
+        if (Date.now() - first > 5500) return send(url, o);
+        await new Promise((r) => setTimeout(r, 1000));
+        return new Response('{"status": "running", "seconds": 7}', { status: 202, headers: { 'Content-Type': 'application/json' } });
+      };""")
+    goto(page, "plans")
+    page.click("#plan-new")
+    page.fill("dialog input[name=name]", "slow plan")
+    page.click("dialog button[type=submit]")
+    page.wait_for_selector("#plan-running >> text=7 seconds so far")
+    page.wait_for_selector("#plan-cmp-table tbody tr")
+    # changes are only compared on request
+    subnet = page.locator('select[data-assign="app:orders"] option').nth(1).get_attribute("value")
+    page.select_option('select[data-assign="app:orders"]', subnet)
+    page.wait_for_selector("#plan-stale")
+    page.wait_for_timeout(600)
+    assert page.locator("#plan-stale").count() == 1 and page.locator("#plan-cmp-table").count() == 1
+    page.click("#plan-recompare")
+    page.wait_for_selector("#plan-stale", state="detached")
+    page.wait_for_selector("#plan-cmp-table tbody tr")
+    no_errors(page)
+
+
 def test_load_balancers(page):
     from pathlib import Path
 

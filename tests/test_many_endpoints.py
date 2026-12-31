@@ -70,6 +70,18 @@ def test_light_evaluation_has_the_same_numbers(session, full):
     assert names(a) == names(b) and len(names(a)) > 5
 
 
+def test_boundary_with_thousands_of_subnets_is_fast():
+    env = lambda i: ["prod", "test", None][i % 3]  # noqa: E731
+    index = {f"10.{i // 250}.{i % 250}.1": {"ip": f"10.{i // 250}.{i % 250}.1", "subnet": None, "labels": {"env": env(i)} if env(i) else {}}
+             for i in range(20_000)}
+    policies = [{"name": "never", "kind": "boundary", "params": {"src": {"env": "lab"}, "dst": {"env": "prod"}}},
+                {"name": "envs", "kind": "boundary", "params": {"across": "env", "services": ["tcp/445"]}}]
+    start = time.monotonic()
+    denies = plans._boundary_denies(plans.current_layout(index), index, plans._policy_problem(policies))
+    assert time.monotonic() - start < 20  # every pair of subnets would be an hour
+    assert len(denies) == plans.MAX_DENIES and {d["comment"].split(":")[0] for d in denies} == {"boundary envs"}
+
+
 def test_blast_radius_equals_the_full_graph(client, session, full):
     reach = risk.current_reach(full)
     assert len(reach.subnet_of) > 10

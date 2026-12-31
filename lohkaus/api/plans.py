@@ -5,23 +5,25 @@ See ``analysis/plans.py`` for the plan format and how layouts are evaluated.
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..analysis import firewall
 from .common import aerleon_response
-from ..analysis.plans import PlanError, compare, plan_layout, endpoint_index, seed_plan
-from ..analysis.service import load_policies
+from ..analysis.plans import PlanError, plan_layout, endpoint_index, seed_plan
 from ..auth import current_principal
 from ..db import get_db
 from ..models import Recommendation, SubnetPlan
+from ..services import plancompare
+from ..services.graph import build_graph
 
 router = APIRouter(prefix="/api/v1/plans", tags=["plans"])
 
@@ -125,9 +127,8 @@ def _get(db: Session, plan_id: int) -> SubnetPlan:
 
 
 def _graph(db: Session) -> dict[str, Any]:
-    from ..services.graph import build_graph
-
-    return build_graph(db, level="endpoint", action="allow", include_external=True, facets=False)
+    """The endpoints of the flow graph, without its edges."""
+    return build_graph(db, level="endpoint", action="allow", facets=False, services=())
 
 
 def _recommendation(db: Session, rec_id: int | None, strict: bool = False) -> Recommendation | None:
@@ -165,18 +166,20 @@ def _validate(db: Session, plan: dict[str, Any], graph: dict[str, Any] | None = 
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-def _compare(db: Session, plan: dict[str, Any], rec_id: int | None) -> dict[str, Any]:
-    rec = _recommendation(db, rec_id)
+def _run(db: Session, request: dict[str, Any], wait: float | None = None) -> bytes | float:
     try:
-        out = compare(_graph(db), load_policies(db), plan, rec.result if rec else None)
+        return plancompare.submit(db, request, wait)
     except PlanError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    out["recommendation"] = {"id": rec.id, "name": rec.name} if rec else None
-    # full rule lists only for the plan (the others are summarised by their metrics)
-    for label in ("current", "recommendation"):
-        if out["layouts"].get(label):
-            out["layouts"][label].pop("firewall_rules", None)
-    return out
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+def _compare(db: Session, plan: dict[str, Any], rec_id: int | None, *, page: bool = False, wait: float | None = None) -> Response:
+    out = _run(db, {"plan": plan, "recommendation_id": rec_id, "page": page}, wait)
+    if isinstance(out, float):
+        return JSONResponse({"status": "running", "seconds": round(out)}, status_code=202)
+    return Response(out, media_type="application/json")
 
 
 @router.get("", response_model=list[PlanSummary])
@@ -217,11 +220,19 @@ def create_plan(request: Request, body: PlanCreate | None = None, db: Session = 
 
 
 @router.post("/compare")
-def compare_unsaved(body: CompareRequest, request: Request, db: Session = Depends(get_db)):
+def compare_unsaved(
+    body: CompareRequest,
+    request: Request,
+    page: bool = Query(False, description="only what the page shows: the biggest links, no firewall rules"),
+    wait: float | None = Query(None, ge=0, le=300, description="seconds to wait for a slow comparison; then 202 "
+                               "`{status: running}`, and the same request again gets the result"),
+    db: Session = Depends(get_db),
+):
     """Evaluate an unsaved plan (live preview while editing). Read-only: viewers may call it, not audited."""
     request.state.audited = True
     plan = _plan_dict(None, body.plan)
-    return _compare(db, plan, body.recommendation_id if body.recommendation_id is not None else plan.get("recommendation_id"))
+    return _compare(db, plan, body.recommendation_id if body.recommendation_id is not None else plan.get("recommendation_id"),
+                    page=page, wait=wait)
 
 
 @router.get("/{plan_id}", response_model=PlanOut)
@@ -272,11 +283,7 @@ def plan_firewall_rules(
     db: Session = Depends(get_db),
 ):
     p = _get(db, plan_id)
-    try:
-        res = compare(_graph(db), load_policies(db), _plan_dict(p))
-    except PlanError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    rules = res["layouts"]["plan"]["firewall_rules"]
+    rules = json.loads(_run(db, {"plan": _plan_dict(p), "rules": True}))
     if format == "json":
         return rules
     if format == "aerleon":

@@ -89,9 +89,9 @@ def test_other_targets_are_calculated_when_opened(client, session, fresh_summary
     default = jobs.default_target(jobs.list_targets(session))["id"]
     other = next(i for i in ids if i != default)
     assert get(default) == "none"  # the background thread looks after this one
-    monkeypatch.setenv("LOHKAUS_SUMMARY_AUTO", "0")
+    monkeypatch.delenv("LOHKAUS_SUMMARY_AUTO", raising=False)  # by default only on request
     assert get(other) == "none"
-    monkeypatch.delenv("LOHKAUS_SUMMARY_AUTO")
+    monkeypatch.setenv("LOHKAUS_SUMMARY_AUTO", "1")
     assert get(other) == "queued"
     client.delete(f"{API}/plans/{other}")
     jobs.Worker._check(session)
@@ -130,6 +130,7 @@ def test_failure_keeps_the_last_result(client, session, fresh_summary, monkeypat
 
 
 def test_worker_calculates_in_another_process(session, monkeypatch):
+    monkeypatch.setenv("LOHKAUS_SUMMARY_AUTO", "1")
     load_sample(session, count=300, seed=5)
     age(session, minutes=10)
     started = []

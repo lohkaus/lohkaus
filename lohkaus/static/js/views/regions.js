@@ -81,6 +81,7 @@ function renderOverview(body) {
     ${o.warnings.map((w) => html`<div class="callout warn small" style="margin-bottom:12px">${w}</div>`)}
     <div class="card" style="margin-bottom:16px">
       <div class="card-head"><h2>Regions and address ranges</h2><span class="spacer"></span>
+        <button class="btn admin-only" type="button" id="rg-propose" title="Subnets for the endpoints that have none">Propose subnets</button>
         <button class="btn admin-only" type="button" id="rg-import">Import subnets</button>
         <button class="btn primary admin-only" type="button" id="rg-new">+ New region</button></div>
       <p class="muted small" style="margin-top:0">Map private (RFC 1918) or public address ranges to the place they run. The most specific range wins, so a /24 carved out of a data centre's /16 can belong to a cloud region. Only admins can change regions.</p>
@@ -104,6 +105,8 @@ function renderOverview(body) {
   body.querySelectorAll('[data-outside]').forEach((b) => (b.onclick = () => body.querySelector('#rg-outside').scrollIntoView({ behavior: 'smooth' })));
   const nb = body.querySelector('#rg-new');
   if (nb) nb.onclick = () => regionForm(null);
+  const pb = body.querySelector('#rg-propose');
+  if (pb) pb.onclick = proposeForm;
   const ib = body.querySelector('#rg-import');
   if (ib) ib.onclick = importForm;
   const cards = body.querySelector('#rg-cards');
@@ -148,6 +151,80 @@ function renderSubnets(box, subnets) {
   };
   q.oninput = debounce(draw, 200);
   draw();
+}
+
+/** Subnets for the endpoints without one: pick a size, review, add. */
+function proposeForm() {
+  let found = null;
+  const chosen = new Set();
+  openModal('Propose subnets', html`
+    <p class="muted small" style="margin-top:0">Groups the internal endpoints that have no subnet. Only the subnets you leave ticked are added, and endpoints that already have a subnet keep it.</p>
+    <label class="field">Subnet size<select name="prefix">${[20, 21, 22, 23, 24, 25, 26, 27, 28].map((n) => html`<option value="${n}" ${n === 24 ? 'selected' : ''}>/${n}</option>`)}</select></label>
+    <div id="rg-prop-list" style="margin-top:12px">${loading('Looking for endpoints without a subnet…')}</div>`, {
+    wide: true, submitLabel: 'Add subnets',
+    onSubmit: async () => {
+      if (!found) return false;
+      if (!chosen.size && !found.covered) { toast('Choose at least one subnet', 'error'); return false; }
+      const r = await api.post('/regions/subnets/proposals', { cidrs: [...chosen] });
+      toast(`${fmtNum(r.created)} subnets added, ${fmtNum(r.servers_updated)} endpoints updated`, 'success');
+      st.imported = r;
+      st.overview = null;
+      renderTab();
+      return true;
+    },
+  });
+  const dlg = document.getElementById('modal');
+  const list = dlg.querySelector('#rg-prop-list');
+  const select = dlg.querySelector('select[name=prefix]');
+  const count = () => {
+    const n = found.subnets.reduce((sum, x) => sum + (chosen.has(x.cidr) ? x.endpoints : 0), 0);
+    list.querySelector('#rg-prop-count').textContent = `${fmtNum(chosen.size)} of ${fmtNum(found.subnets.length)} subnets chosen, for ${fmtNum(n)} of ${fmtNum(found.without_subnet)} endpoints without a subnet`;
+  };
+  const draw = () => {
+    const notes = html`${found.covered ? html`<p class="small">${fmtNum(found.covered)} endpoints are in a subnet that is already known. They get it when you press Add subnets.</p>` : ''}
+      ${found.skipped ? html`<p class="small muted">${fmtNum(found.skipped)} multicast, link-local or similar addresses are left out.</p>` : ''}`;
+    if (!found.subnets.length) {
+      setHTML(list, html`${notes}${found.covered ? '' : emptyState('Nothing to propose', 'Every internal endpoint has a subnet.')}`);
+      return;
+    }
+    setHTML(list, html`${notes}<p class="small" id="rg-prop-count"></p>
+      <div class="table-wrap" style="max-height:380px"><table class="tbl" id="rg-prop-table"><thead><tr><th><input type="checkbox" id="rg-prop-all" checked aria-label="Choose all subnets"></th><th>Subnet</th><th class="right">Endpoints</th><th>Environments</th><th>Applications</th></tr></thead>
+      <tbody>${found.subnets.slice(0, ROWS).map((x) => html`<tr><td><input type="checkbox" data-cidr="${x.cidr}" ${chosen.has(x.cidr) ? 'checked' : ''} aria-label="Choose ${x.cidr}"></td>
+        <td class="mono nowrap">${x.cidr}${x.overlaps.length ? html` <span class="badge warn" title="Smaller subnets inside it are already known and keep their endpoints: ${x.overlaps.slice(0, 10).join(', ')}">overlaps ${fmtNum(x.overlaps.length)}</span>` : ''}</td>
+        <td class="right">${fmtNum(x.endpoints)}</td><td class="small">${x.environments.map((e) => `${e.environment} ${fmtNum(e.endpoints)}`).join(', ')}</td>
+        <td class="small muted">${x.applications.join(', ')}${x.application_count > x.applications.length ? ` +${fmtNum(x.application_count - x.applications.length)}` : ''}</td></tr>`)}</tbody></table></div>
+      ${found.subnets.length > ROWS ? html`<p class="faint small">The ${fmtNum(ROWS)} subnets with the most endpoints are shown. The box at the top chooses all ${fmtNum(found.subnets.length)}.</p>` : ''}`);
+    count();
+    list.querySelector('#rg-prop-all').onchange = (e) => {
+      chosen.clear();
+      if (e.target.checked) found.subnets.forEach((x) => chosen.add(x.cidr));
+      list.querySelectorAll('[data-cidr]').forEach((b) => { b.checked = e.target.checked; });
+      count();
+    };
+    list.querySelector('tbody').onchange = (e) => {
+      const cidr = e.target.dataset.cidr;
+      if (e.target.checked) chosen.add(cidr); else chosen.delete(cidr);
+      count();
+    };
+  };
+  const look = async () => {
+    const prefix = select.value;
+    found = null;
+    setHTML(list, loading('Looking for endpoints without a subnet…'));
+    try {
+      const r = await api.get('/regions/subnets/proposals', { prefix });
+      if (select.value !== prefix || !list.isConnected) return;
+      found = r;
+      chosen.clear();
+      // a subnet around known ones is the user's decision
+      found.subnets.filter((x) => !x.overlaps.length).forEach((x) => chosen.add(x.cidr));
+      draw();
+      const all = list.querySelector('#rg-prop-all');
+      if (all) all.checked = chosen.size === found.subnets.length;
+    } catch (e) { setHTML(list, emptyState('Could not propose subnets', e.message)); }
+  };
+  select.onchange = look;
+  look();
 }
 
 function importForm() {

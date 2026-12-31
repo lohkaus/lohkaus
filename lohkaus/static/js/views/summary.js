@@ -87,7 +87,7 @@ async function load(pick, quiet = false) {
     const busy = d.job.status === 'queued' || d.job.status === 'running';
     setHTML(body, html`<div class="card">${emptyState(busy ? 'Calculating the summary' : 'Not calculated yet', busy
       ? 'This can take some minutes on a large network. The result appears here when it is ready.'
-      : 'The summary is calculated in the background after imports have finished. An administrator can also start it with Recalculate.')}</div>`);
+      : 'An administrator can start the calculation with Recalculate. It runs in the background.')}</div>`);
     return;
   }
   if (!d.endpoints) {

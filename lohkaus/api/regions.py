@@ -22,7 +22,7 @@ from ..auth import current_principal
 from ..models import CidrMapping, Recommendation, Region, RegionRange, SubnetPlan
 from ..services.formats import FormatError, detect_format, iso, parse_records
 from ..services.graph import grouped_graph
-from ..services.subnets import import_subnets
+from ..services.subnets import accept_subnets, import_subnets, propose_subnets
 from .common import DB, not_found
 
 router = APIRouter(prefix="/api/v1/regions", tags=["regions"])
@@ -200,6 +200,30 @@ async def import_region_subnets(
     db.commit()
     record(request, "regions.subnets_import", filename,
            {k: v for k, v in out.items() if k not in ("errors", "outside_examples")})
+    return out
+
+
+class ProposedSubnets(BaseModel):
+    cidrs: list[str] = Field(default_factory=list, max_length=100_000)
+
+    @field_validator("cidrs")
+    @classmethod
+    def _cidrs(cls, v: list[str]) -> list[str]:
+        return [RangeIn(cidr=c).cidr for c in v]
+
+
+@router.get("/subnets/proposals")
+def subnet_proposals(prefix: int = Query(24, ge=8, le=30), db: Session = DB) -> dict[str, Any]:
+    """Subnets of size ``prefix`` (IPv6: /64) for the internal endpoints that have none. Nothing is saved."""
+    return propose_subnets(db, prefix)
+
+
+@router.post("/subnets/proposals")
+def accept_subnet_proposals(body: ProposedSubnets, request: Request, db: Session = DB) -> dict[str, Any]:
+    """Save the chosen subnets and assign them to the endpoints without a subnet (also those an existing subnet covers)."""
+    out = accept_subnets(db, body.cidrs, _actor(request))
+    db.commit()
+    record(request, "regions.subnets_propose", None, {k: out[k] for k in ("created", "servers_updated")})
     return out
 
 
