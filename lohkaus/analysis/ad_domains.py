@@ -35,7 +35,7 @@ class AdDomains:
         self.dcs: dict[str, str] = {nid: d for nid, d in dcs.items() if d}
         self.unknown = sorted(self._label(nid) for nid, d in dcs.items() if not d)
         self._hits: dict[tuple[str, str], dict[str, Any]] = defaultdict(
-            lambda: {"clients": set(), "services": set(), "connections": 0.0})
+            lambda: {"clients": set(), "services": set(), "flows": 0.0})
 
     @property
     def active(self) -> bool:
@@ -54,32 +54,32 @@ class AdDomains:
         d = domain_of(self.nodes.get(nid))
         return f"domain {d}" if d else "no domain"
 
-    def blocked(self, src: str, dst: str, services: Iterable[dict[str, Any]], connections: float = 0) -> list[dict]:
+    def blocked(self, src: str, dst: str, services: Iterable[dict[str, Any]], flows: float = 0) -> list[dict]:
         """The ``services`` of allowed traffic ``src`` -> ``dst`` that must get no allow rule; remembers them for
         :meth:`violations`. Traffic without services counts as ``any``."""
         want = self.dcs.get(dst)
         if want is None or domain_of(self.nodes.get(src)) == want:
             return []
-        out = [sv for sv in list(services) or [{"protocol": "any", "port": None, "connections": connections}]
+        out = [sv for sv in list(services) or [{"protocol": "any", "port": None, "flows": flows}]
                if _covers(sv)]
         if out:
             h = self._hits[(dst, domain_of(self.nodes.get(src)) or "")]
             h["clients"].add(self._label(src))
             for sv in out:
                 h["services"].add(f"{sv.get('protocol')}/{sv['port']}" if sv.get("port") is not None else str(sv.get("protocol")))
-                h["connections"] += float(sv.get("connections") or 0)
+                h["flows"] += float(sv.get("flows") or 0)
         return out
 
     def violations(self) -> list[dict[str, Any]]:
         out = []
-        for (dc, dom), h in sorted(self._hits.items(), key=lambda kv: (kv[0][0], -kv[1]["connections"])):
+        for (dc, dom), h in sorted(self._hits.items(), key=lambda kv: (kv[0][0], -kv[1]["flows"])):
             clients = sorted(h["clients"])
             shown = ", ".join(clients[:5]) + (f" and {len(clients) - 5} more" if len(clients) > 5 else "")
             what = f"of domain {dom}" if dom else "without a known (single) domain"
             out.append({"policy": POLICY, "kind": KIND,
                         "detail": f"{len(clients)} client(s) {what} use {self._label(dc)}, a domain controller of "
                                   f"{self.dcs[dc]}, on {', '.join(sorted(h['services']))} ({shown}): "
-                                  f"{int(round(h['connections']))} connections; no allow rule generated"})
+                                  f"{int(round(h['flows']))} flow(s); no allow rule generated"})
         return out
 
     def mixed_subnet(self, subnet: str, nids: Iterable[str]) -> dict[str, Any] | None:

@@ -66,7 +66,7 @@ async function renderTab() {
       const s = st.data.summary;
       const off = st.data.crosses.hidden_crossings;
       setHTML(root.querySelector('#rk-tiles'), html`
-        ${tile('Risky crossings', fmtNum(s.risky_crossings), `${fmtNum(s.risky_connections)} connections${st.infra === 'hide' ? ', infra servers hidden' : ''}${off ? `, ${fmtNum(off)} flows filtered out` : ''}`, s.risky_crossings ? 'bad' : off ? '' : 'good')}
+        ${tile('Risky crossings', fmtNum(s.risky_crossings), [st.infra === 'hide' ? 'infra servers hidden' : '', off ? `${fmtNum(off)} flows filtered out` : ''].filter(Boolean).join(', '), s.risky_crossings ? 'bad' : off ? '' : 'good')}
         ${tile('From the internet', fmtNum(s.from_internet), 'risky ports reached from outside', s.from_internet ? 'bad' : '')}
         ${tile('Across environments', fmtNum(s.across_environments), `${fmtNum(s.across_zones)} across zones`)}
         ${tile('High-risk hosts', fmtNum(s.hosts_high_risk), 'score ≥ 60', s.hosts_high_risk ? 'bad' : '')}
@@ -98,12 +98,12 @@ function renderCrossings(body) {
     <div class="chips" id="rk-crosses" role="group" aria-label="Filter by what the flow crosses" style="padding:0 16px 10px;align-items:center"><span class="small muted">Crosses</span>
       ${CROSS_TYPES.map(([k, label, tip]) => html`<button type="button" class="chip ${st.crossHidden.has(k) ? '' : 'active'}" data-cross="${k}" aria-pressed="${st.crossHidden.has(k) ? 'false' : 'true'}" title="${tip}">${label} ${fmtNum(types[k])}</button>`)}
       ${filtered ? html`<span class="muted small" id="rk-cross-hidden">${fmtNum(filtered)} flow${filtered > 1 ? 's' : ''} filtered out</span>` : ''}</div>
-    <p class="small muted" style="padding:0 16px">Observed allowed traffic on SMB, RDP, WinRM, SSH, Telnet, RPC, NetBIOS, VNC and FTP that crosses an environment, zone or subnet border, or comes from outside. Score = port weight × border × volume × destination CVSS. Block them with <a href="#/policies">deny-first boundaries</a>.</p>
-    ${rows.length ? html`<div class="table-wrap" style="max-height:560px"><table class="tbl" id="rk-cross"><thead><tr><th class="num">Score</th><th>Service</th><th>Source</th><th>Destination</th><th>Crosses</th><th class="num">Conns</th></tr></thead>
+    <p class="small muted" style="padding:0 16px">Observed allowed traffic on SMB, RDP, WinRM, SSH, Telnet, RPC, NetBIOS, VNC and FTP that crosses an environment, zone or subnet border, or comes from outside. Score = port weight × border × destination CVSS. Block them with <a href="#/policies">deny-first boundaries</a>.</p>
+    ${rows.length ? html`<div class="table-wrap" style="max-height:560px"><table class="tbl" id="rk-cross"><thead><tr><th class="num">Score</th><th>Service</th><th>Source</th><th>Destination</th><th>Crosses</th></tr></thead>
       <tbody>${rows.map((r) => html`<tr><td class="num"><b>${r.score}</b></td><td class="nowrap">${r.service} <span class="mono small faint">${r.protocol}/${r.port}</span></td>
         <td><b>${serverLink(r.src, r.src_label)}</b><div class="small muted">${[r.src_application, r.src_environment, r.src_zone].filter(Boolean).join(' · ')}</div></td>
         <td><b>${serverLink(r.dst, r.dst_label)}</b><div class="small muted">${[r.dst_application, r.dst_environment, r.dst_zone].filter(Boolean).join(' · ')}${r.dst_max_cvss ? html` · <span class="badge bad">CVSS ${r.dst_max_cvss}</span>` : ''}</div></td>
-        <td><div class="chips">${r.crossings.map((c) => html`<span class="badge ${CROSS_CLS[c] || ''}">${c}</span>`)}</div></td><td class="num">${fmtNum(r.connections)}</td></tr>`)}</tbody></table></div>`
+        <td><div class="chips">${r.crossings.map((c) => html`<span class="badge ${CROSS_CLS[c] || ''}">${c}</span>`)}</div></td></tr>`)}</tbody></table></div>`
       : emptyState('No risky crossings', filtered ? 'Some are filtered out. Turn on more types next to “Crosses” to see them.' : hidden ? 'All of them are to or from infra servers, which are hidden.' : 'No SMB, RDP, WinRM, SSH or Telnet traffic crosses a border in the observed flows.')}
   </div>`);
   body.querySelector('#rk-infra').onchange = (e) => {

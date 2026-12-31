@@ -49,8 +49,8 @@ def app(name, zone=None, n=2):
 
 
 def edge(a, b, c):
-    return {"source": f"app:{a}", "target": f"app:{b}", "connections": c,
-            "services": [{"protocol": "tcp", "port": 443, "connections": c}]}
+    return {"source": f"app:{a}", "target": f"app:{b}", "flows": c,
+            "services": [{"protocol": "tcp", "port": 443, "flows": c}]}
 
 
 def graph():
@@ -124,9 +124,9 @@ def test_improvement_accepted():
     bad.place("app:api", g_new)
     names = p.name_groups(bad)
     web_sn = names[bad.unit_group["app:web"]]
-    before = p.crossing(bad)["inter_subnet_connections"]
+    before = p.crossing(bad)["inter_subnet_flows"]
     out = ai.refine(p, bad, client=FakeClient(proposal(moves=[("app:api", web_sn)])))
-    after = p.crossing(out.layout)["inter_subnet_connections"]
+    after = p.crossing(out.layout)["inter_subnet_flows"]
     assert after < before
     assert out.layout.unit_group["app:api"] == out.layout.unit_group["app:web"]
     assert any(c.startswith("accepted 1 AI move") for c in out.block["changes"])
@@ -187,11 +187,11 @@ def test_compute_result_has_ai_block():
 
 def test_recommendation_api_end_to_end(client):
     flows = [
-        {"src_ip": "10.1.0.1", "dst_ip": "10.2.0.1", "dst_port": 8443, "protocol": "tcp", "connections": 50,
+        {"src_ip": "10.1.0.1", "dst_ip": "10.2.0.1", "dst_port": 8443, "protocol": "tcp",
          "src_app": "web", "dst_app": "api"},
-        {"src_ip": "10.2.0.1", "dst_ip": "10.3.0.1", "dst_port": 5432, "protocol": "tcp", "connections": 40,
+        {"src_ip": "10.2.0.1", "dst_ip": "10.3.0.1", "dst_port": 5432, "protocol": "tcp",
          "src_app": "api", "dst_app": "db"},
-        {"src_ip": "10.1.0.1", "dst_ip": "8.8.8.8", "dst_port": 53, "protocol": "udp", "connections": 5,
+        {"src_ip": "10.1.0.1", "dst_ip": "8.8.8.8", "dst_port": 53, "protocol": "udp",
          "src_app": "web"},
     ]
     r = client.post("/api/v1/flows/import", json={"source": "t", "flows": flows})

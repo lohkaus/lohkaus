@@ -233,7 +233,7 @@ def suggest(
     """Label suggestions per endpoint.
 
     ``endpoints``: ip -> index entry (``hostname``, ``app``, ``external``, ``labels``); ``pairs``: (src ip, dst ip,
-    connections). Returns ``[{ip, hostname, labels: {k: v}, current: {k: v}, sources: {k: naming|traffic}}]``
+    number of flows). Returns ``[{ip, hostname, labels: {k: v}, current: {k: v}, sources: {k: naming|traffic}}]``
     with only labels that differ from the endpoint's current ones (unless ``include_existing``)."""
     sources = set(sources)
     rx = compile_pattern(pattern) if "naming" in sources else None

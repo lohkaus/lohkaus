@@ -190,9 +190,9 @@ def R(name, pos, action="allow", src=("any",), dst=("any",), svc=((None, None, N
                 src_zones=list(sz), dst_zones=list(dz), **kw)
 
 
-def F(src, dst, port, proto="tcp", action="allow", conns=10, rule=None, **kw):
+def F(src, dst, port, proto="tcp", action="allow", rule=None, **kw):
     return {"src_ip": src, "dst_ip": dst, "dst_port": port, "protocol": proto, "action": action,
-            "connections": conns, "rule": rule, "first_seen": "2026-12-01T00:00:00Z",
+            "rule": rule, "first_seen": "2026-12-01T00:00:00Z",
             "last_seen": "2026-12-02T00:00:00Z", **kw}
 
 
@@ -200,16 +200,16 @@ def test_first_match_and_logged_rule_attribution():
     rules = [R("web", 1, dst=["10.0.0.0/24"], svc=[("tcp", 443, 443)]),
              R("all-tcp", 2, svc=[("tcp", None, None)]),
              R("cleanup", 3, "deny")]
-    flows = [F("1.1.1.1", "10.0.0.5", 443), F("1.1.1.1", "10.0.0.5", 22, conns=3),
-             F("1.1.1.1", "10.0.1.5", 53, proto="udp", action="deny", conns=2),
-             F("1.1.1.1", "10.0.0.6", 443, conns=5, rule="all-tcp")]
+    flows = [F("1.1.1.1", "10.0.0.5", 443), F("1.1.1.1", "10.0.0.5", 22),
+             F("1.1.1.1", "10.0.1.5", 53, proto="udp", action="deny"),
+             F("1.1.1.1", "10.0.0.6", 443, rule="all-tcp")]
     res = analyze(rules, flows)
     hits = {r["name"]: r["hits"] for r in res["rules"]}
-    assert hits["web"]["connections"] == 10
-    assert hits["all-tcp"]["connections"] == 8 and hits["all-tcp"]["by_logged_name"] == 5
-    assert hits["cleanup"]["connections"] == 2 and hits["cleanup"]["denied_connections"] == 2
+    assert hits["web"]["flows"] == 1
+    assert hits["all-tcp"]["flows"] == 2 and hits["all-tcp"]["by_logged_name"] == 1
+    assert hits["cleanup"]["flows"] == 1 and hits["cleanup"]["denied_flows"] == 1
     assert res["mismatches"] == [{**res["mismatches"][0], "logged_rule": "all-tcp", "evaluated_rule": "web",
-                                  "connections": 5, "flows": 1}]
+                                  "flows": 1}]
     assert res["summary"]["coverage"] == 1.0 and res["summary"]["used"] == 3
 
 
@@ -240,11 +240,11 @@ def test_broad_rules_and_suggestion():
     assert broad_reasons(r) == ["any source", "large port range tcp/1024-65535", "wide destination 10.0.0.0/8"]
     assert broad_reasons(R("ok", 1, src=["10.1.0.0/24"], dst=["10.2.0.5/32"], svc=[("tcp", 8000, 8090)])) == []
     assert broad_reasons(R("deny", 1, "deny")) == []
-    flows = [F("10.1.0.5", "10.2.0.5", 8080), F("10.1.0.6", "10.2.0.6", 8443, conns=4),
-             F("10.1.1.7", "10.2.0.5", 8080, conns=1)]
+    flows = [F("10.1.0.5", "10.2.0.5", 8080), F("10.1.0.6", "10.2.0.6", 8443),
+             F("10.1.1.7", "10.2.0.5", 8080)]
     res = analyze([r], flows)
     b = res["broad"][0]
-    assert b["severity"] == "high" and b["hits"]["connections"] == 15
+    assert b["severity"] == "high" and b["hits"]["flows"] == 3
     assert [s["value"] for s in b["observed"]["services"]] == ["tcp/8080", "tcp/8443"]
     sug = b["suggestion"]
     assert sug["src"] == ["10.1.0.0/23"]  # 10.1.0.0/24 + 10.1.1.0/24 aggregated
@@ -717,7 +717,7 @@ def test_nsx_logged_rule_id_counts_hits():
 
     p = parse_ruleset(fixture("nsx_policy.json"))
     flow = {"src_ip": "10.10.0.11", "dst_ip": "10.20.0.5", "protocol": "tcp", "dst_port": 8080, "action": "allow",
-            "connections": 3, "rule": "3001", "last_seen": datetime(2026, 12, 19, tzinfo=timezone.utc)}
+            "rule": "3001", "last_seen": datetime(2026, 12, 19, tzinfo=timezone.utc)}
     res = analyze(p.rules, [flow])
-    hits = {r["name"]: r["hits"]["connections"] for r in res["rules"] if r["hits"]["connections"]}
-    assert hits == {"allow-shop-to-app": 3}
+    hits = {r["name"]: r["hits"]["flows"] for r in res["rules"] if r["hits"]["flows"]}
+    assert hits == {"allow-shop-to-app": 1}

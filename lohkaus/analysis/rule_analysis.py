@@ -1,9 +1,9 @@
 """Analyse an existing (imported) firewall ruleset against observed flows.
 
-``analyze(rules, flows, ...)`` evaluates every aggregated flow against the ordered rules
+``analyze(rules, flows, ...)`` evaluates every flow against the ordered rules
 (first match, per rule group in group order) and reports:
 
-* per-rule hits (connections, flows, unique sources / destinations / services, last seen).
+* per-rule hits (flows, unique sources / destinations / services, last seen).
   A flow that carries the vendor rule name (``flow.rule``, e.g. from firewall logs) is
   attributed to that rule directly; disagreements with first-match evaluation are reported
   as ``mismatches``;
@@ -16,7 +16,7 @@
 * ``deny_flows``: observed deny traffic grouped by source/destination application or zone and
   service, classified as hitting an explicit deny rule, no rule (implicit deny) or a rule that
   would permit it; and ``allowed_not_permitted``: allowed traffic the ruleset would not allow;
-* a summary incl. coverage = share of allowed connections permitted by an explicit allow rule.
+* a summary incl. coverage = share of allowed flows permitted by an explicit allow rule.
 
 Zones are only compared when both the flow and the rule carry zone information *and* at least
 one of the rule's zones/interfaces occurs in the observed flows (interface names that never
@@ -292,13 +292,13 @@ def suggest_rule(rule: Rule, src_ips: Counter, dst_ips: Counter, services: Count
 
 
 class _Usage:
-    __slots__ = ("connections", "flows", "bytes", "allowed", "denied", "srcs", "dsts", "services",
-                 "by_name", "by_match", "eval_conns", "eval_flows", "first_seen", "last_seen", "src_c", "dst_c", "svc_c")
+    __slots__ = ("flows", "allowed", "denied", "srcs", "dsts", "services",
+                 "by_name", "by_match", "eval_flows", "first_seen", "last_seen", "src_c", "dst_c", "svc_c")
 
     def __init__(self, detailed: bool):
-        self.connections = self.flows = self.bytes = self.allowed = self.denied = 0
+        self.flows = self.allowed = self.denied = 0
         self.by_name = self.by_match = 0
-        self.eval_conns = self.eval_flows = 0  # first-match hits, whatever the logs attribute
+        self.eval_flows = 0  # first-match hits, whatever the logs attribute
         self.srcs: set[str] = set()
         self.dsts: set[str] = set()
         self.services: set[tuple] = set()
@@ -370,8 +370,7 @@ def analyze(
     unknown_names: Counter = Counter()
     deny_groups: dict[tuple, dict] = {}
     anp_groups: dict[tuple, dict] = {}
-    total_conns = allowed_conns = covered_conns = denied_conns = 0
-    flows_in_window = 0
+    flows_in_window = allowed_flows = covered_flows = denied_flows = 0
     first_obs: datetime | None = None
     last_obs: datetime | None = None
 
@@ -402,37 +401,32 @@ def analyze(
         logged = alias_map.get(logged_name.lower()) if logged_name else None
         if logged_name and logged_name.lower() not in alias_map:
             if in_window:
-                unknown_names[logged_name] += int(f.get("connections") or 0)
+                unknown_names[logged_name] += 1
         attributed = logged if logged is not None else evaluated
         if attributed is not None and ls and (attributed not in hist_last or ls > hist_last[attributed]):
             hist_last[attributed] = ls
         if not in_window:
             continue
         flows_in_window += 1
-        conns = int(f.get("connections") or 0)
         action = (f.get("action") or "unknown").lower()
-        total_conns += conns
         if fs and (first_obs is None or fs < first_obs):
             first_obs = fs
         if ls and (last_obs is None or ls > last_obs):
             last_obs = ls
         svc = (proto, port)
         if evaluated is not None:
-            usage[evaluated].eval_conns += conns
             usage[evaluated].eval_flows += 1
         if attributed is not None:
             u = usage[attributed]
-            u.connections += conns
             u.flows += 1
-            u.bytes += int(f.get("bytes") or 0)
             if action == "allow":
-                u.allowed += conns
+                u.allowed += 1
             elif action == "deny":
-                u.denied += conns
+                u.denied += 1
             if logged is not None:
-                u.by_name += conns
+                u.by_name += 1
             else:
-                u.by_match += conns
+                u.by_match += 1
             u.srcs.add(src_s)
             u.dsts.add(dst_s)
             u.services.add(svc)
@@ -441,30 +435,29 @@ def analyze(
             if ls and (u.last_seen is None or ls > u.last_seen):
                 u.last_seen = ls
             if u.src_c is not None:
-                u.src_c[src_s] += conns
-                u.dst_c[dst_s] += conns
-                u.svc_c[svc] += conns
+                u.src_c[src_s] += 1
+                u.dst_c[dst_s] += 1
+                u.svc_c[svc] += 1
         if logged is not None and evaluated != logged:
             key = (logged, evaluated)
-            m = mismatches.setdefault(key, {"connections": 0, "flows": 0, "examples": []})
-            m["connections"] += conns
+            m = mismatches.setdefault(key, {"flows": 0, "examples": []})
             m["flows"] += 1
             if len(m["examples"]) < 5:
                 m["examples"].append({"src_ip": src_s, "dst_ip": dst_s, "service": _service_label(proto, port),
-                                      "action": action, "connections": conns})
+                                      "action": action})
         decision = rules[evaluated].action if evaluated is not None else None
         ext_s, ext_d = bool(f.get("src_external")), bool(f.get("dst_external"))
         if action == "allow":
-            allowed_conns += conns
+            allowed_flows += 1
             if decision == "allow":
-                covered_conns += conns
+                covered_flows += 1
         if action == "deny":
-            denied_conns += conns
+            denied_flows += 1
             category = {"deny": "explicit_deny", "allow": "permitted_by_rule"}.get(decision or "", "implicit_deny")
-            _group(deny_groups, f, src_s, dst_s, proto, port, conns, ext_s, ext_d, category, evaluated, rules, logged_name)
+            _group(deny_groups, f, src_s, dst_s, proto, port, ext_s, ext_d, category, evaluated, rules, logged_name)
         elif action == "allow" and decision != "allow":
             category = "denied_by_rule" if decision == "deny" else "no_matching_rule"
-            _group(anp_groups, f, src_s, dst_s, proto, port, conns, ext_s, ext_d, category, evaluated, rules, logged_name)
+            _group(anp_groups, f, src_s, dst_s, proto, port, ext_s, ext_d, category, evaluated, rules, logged_name)
 
     # ---------------------------------------------------------------- results
     shadowed, overlaps = find_shadowed(rules)
@@ -492,11 +485,11 @@ def analyze(
             flags.append("unresolved")
         if r.name in zones_ignored:
             flags.append("zones-ignored")
-        hits = {"connections": u.connections, "flows": u.flows, "bytes": u.bytes,
-                "allowed_connections": u.allowed, "denied_connections": u.denied,
+        hits = {"flows": u.flows,
+                "allowed_flows": u.allowed, "denied_flows": u.denied,
                 "unique_sources": len(u.srcs), "unique_destinations": len(u.dsts), "unique_services": len(u.services),
                 "by_logged_name": u.by_name, "by_first_match": u.by_match,
-                "evaluated_connections": u.eval_conns, "evaluated_flows": u.eval_flows,
+                "evaluated_flows": u.eval_flows,
                 "first_seen": _iso(u.first_seen), "last_seen": _iso(u.last_seen or None),
                 "last_seen_any": _iso(hist_last.get(i))}
         rule_rows.append({
@@ -507,9 +500,9 @@ def analyze(
         })
         if i in broad:
             def top(c: Counter, with_app: bool = True) -> list[dict]:
-                return [{"value": k, "app": ip_app.get(k) if with_app else None, "connections": v}
+                return [{"value": k, "app": ip_app.get(k) if with_app else None, "flows": v}
                         for k, v in c.most_common(MAX_LIST)]
-            svc_rows = [{"value": _service_label(p, pt), "protocol": p, "port": pt, "connections": v}
+            svc_rows = [{"value": _service_label(p, pt), "protocol": p, "port": pt, "flows": v}
                         for (p, pt), v in (u.svc_c or Counter()).most_common(MAX_LIST)]
             broad_rows.append({
                 "position": r.position, "name": r.name, "group": r.group, "reasons": broad[i],
@@ -525,10 +518,10 @@ def analyze(
             })
 
     sev_rank = {"high": 0, "medium": 1, "low": 2}
-    broad_rows.sort(key=lambda b: (sev_rank[b["severity"]], -b["hits"]["connections"], b["position"]))
+    broad_rows.sort(key=lambda b: (sev_rank[b["severity"]], -b["hits"]["flows"], b["position"]))
 
     def finish(groups: dict) -> list[dict]:
-        rows = sorted(groups.values(), key=lambda g: -g["connections"])[:MAX_GROUPS]
+        rows = sorted(groups.values(), key=lambda g: -g["flows"])[:MAX_GROUPS]
         for g in rows:
             g["sources"] = sorted(g["sources"])[:5]
             g["destinations"] = sorted(g["destinations"])[:5]
@@ -542,7 +535,7 @@ def analyze(
         "evaluated_rule": rules[ev].name if ev is not None else None,
         "evaluated_position": rules[ev].position if ev is not None else None,
         "evaluated_action": rules[ev].action if ev is not None else "implicit deny",
-        **v} for (lg, ev), v in mismatches.items()), key=lambda m: -m["connections"])[:MAX_GROUPS]
+        **v} for (lg, ev), v in mismatches.items()), key=lambda m: -m["flows"])[:MAX_GROUPS]
 
     evaluable = [r for r in rules if r.enabled and r.action in EVALUATED_ACTIONS]
     used = sum(1 for i, r in enumerate(rules) if r.enabled and r.action in EVALUATED_ACTIONS
@@ -557,9 +550,9 @@ def analyze(
         "conflicting": sum(1 for s in shadowed if s["kind"] == "conflicting"), "overlaps": len(overlaps),
         "deny_groups": len(deny_rows), "possible_breakage": sum(1 for d in deny_rows if d["likelihood"] == "high"),
         "allowed_not_permitted": len(anp_rows), "mismatches": len(mismatch_rows),
-        "flows": flows_in_window, "connections": total_conns, "allowed_connections": allowed_conns,
-        "denied_connections": denied_conns, "covered_connections": covered_conns,
-        "coverage": round(covered_conns / allowed_conns, 4) if allowed_conns else None,
+        "flows": flows_in_window, "allowed_flows": allowed_flows,
+        "denied_flows": denied_flows, "covered_flows": covered_flows,
+        "coverage": round(covered_flows / allowed_flows, 4) if allowed_flows else None,
         "first_seen": _iso(first_obs), "last_seen": _iso(last_obs),
     }
     return {
@@ -574,13 +567,13 @@ def analyze(
         "deny_flows": deny_rows,
         "allowed_not_permitted": anp_rows,
         "mismatches": mismatch_rows,
-        "unknown_logged_rules": [{"name": n, "connections": c} for n, c in unknown_names.most_common(50)],
+        "unknown_logged_rules": [{"name": n, "flows": c} for n, c in unknown_names.most_common(50)],
         "zones_ignored": zones_ignored,
         "group_policies": group_policies or {},
     }
 
 
-def _group(groups: dict, f: dict, src_s: str, dst_s: str, proto: str, port: int | None, conns: int,
+def _group(groups: dict, f: dict, src_s: str, dst_s: str, proto: str, port: int | None,
            ext_s: bool, ext_d: bool, category: str, evaluated: int | None, rules: list[Rule], logged: str) -> None:
     sa, da = f.get("src_app"), f.get("dst_app")
     sz, dz = f.get("src_zone"), f.get("dst_zone")
@@ -604,10 +597,9 @@ def _group(groups: dict, f: dict, src_s: str, dst_s: str, proto: str, port: int 
             "protocol": proto, "port": port, "service": _service_label(proto, port), "category": category,
             "rule": r.name if r else None, "rule_position": r.position if r else None,
             "rule_action": r.action if r else None, "likelihood": likelihood,
-            "connections": 0, "flows": 0, "sources": set(), "destinations": set(), "logged_rules": set(),
+            "flows": 0, "sources": set(), "destinations": set(), "logged_rules": set(),
             "src_external": ext_s, "dst_external": ext_d,
         }
-    g["connections"] += conns
     g["flows"] += 1
     if len(g["sources"]) < 50:
         g["sources"].add(src_s)
@@ -619,29 +611,36 @@ def _group(groups: dict, f: dict, src_s: str, dst_s: str, proto: str, port: int 
 
 # --------------------------------------------------------------------------- DB access
 def load_flows(db, source: str | None = None, device: str | None = None) -> list[dict[str, Any]]:
-    """Observed flows from the database as dicts (with src/dst application names and external flags)."""
+    """Observed flows from the database as dicts (with src/dst application names and external flags).
+
+    Each flow is there once, with what the source that saw it last logged, among those ``source`` / ``device`` select."""
     from sqlalchemy import select
     from sqlalchemy.orm import aliased
 
-    from ..models import Application, Endpoint, Flow, Source
+    from ..models import Application, Endpoint, Flow, FlowSource, Source
 
     se, de = aliased(Endpoint), aliased(Endpoint)
     sa, da = aliased(Application), aliased(Application)
-    q = (select(Flow, Source.name, sa.name, da.name, se.external, de.external)
-         .outerjoin(Source, Source.id == Flow.source_id)
+    q = (select(Flow, FlowSource, Source.name, sa.name, da.name, se.external, de.external)
+         .join(FlowSource, FlowSource.flow_id == Flow.id).join(Source, Source.id == FlowSource.source_id)
          .outerjoin(se, se.ip == Flow.src_ip).outerjoin(sa, sa.id == se.application_id)
-         .outerjoin(de, de.ip == Flow.dst_ip).outerjoin(da, da.id == de.application_id))
+         .outerjoin(de, de.ip == Flow.dst_ip).outerjoin(da, da.id == de.application_id)
+         .order_by(Flow.id, FlowSource.last_seen.desc(), FlowSource.source_id))
     if source:
         q = q.where(Source.name == source)
     if device:
-        q = q.where(Flow.device == device)
-    out = []
-    for f, src_name, s_app, d_app, s_ext, d_ext in db.execute(q):
+        q = q.where(FlowSource.device == device)
+    out: list[dict[str, Any]] = []
+    previous = None
+    for f, seen, src_name, s_app, d_app, s_ext, d_ext in db.execute(q):
+        if f.id == previous:
+            continue
+        previous = f.id
         out.append({
             "src_ip": f.src_ip, "dst_ip": f.dst_ip, "protocol": f.protocol, "dst_port": f.dst_port,
-            "action": f.action, "connections": f.connections or 0, "bytes": f.bytes or 0,
-            "first_seen": f.first_seen, "last_seen": f.last_seen, "device": f.device, "rule": f.rule,
-            "src_zone": f.src_zone, "dst_zone": f.dst_zone, "application_hint": f.application_hint,
+            "action": f.action,
+            "first_seen": f.first_seen, "last_seen": seen.last_seen, "device": seen.device, "rule": seen.rule,
+            "src_zone": seen.src_zone, "dst_zone": seen.dst_zone, "application_hint": seen.application_hint,
             "source": src_name, "src_app": s_app, "dst_app": d_app,
             "src_external": bool(s_ext) or _is_public(f.src_ip), "dst_external": bool(d_ext) or _is_public(f.dst_ip),
         })
@@ -654,39 +653,39 @@ def _is_public(ip: str) -> bool:
 
 
 # --------------------------------------------------------------------------- CSV export
-FINDING_FIELDS = ["type", "severity", "rule_position", "rule", "detail", "connections", "suggestion"]
+FINDING_FIELDS = ["type", "severity", "rule_position", "rule", "detail", "flows", "suggestion"]
 
 
 def findings_rows(result: dict[str, Any]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for u in result.get("unused", []):
         rows.append({"type": "unused", "severity": "medium", "rule_position": u["position"], "rule": u["name"],
-                     "detail": f"no hits in window; last seen {u['last_seen'] or 'never'}", "connections": 0,
+                     "detail": f"no hits in window; last seen {u['last_seen'] or 'never'}", "flows": 0,
                      "suggestion": "remove or disable after owner review"})
     for b in result.get("broad", []):
         rows.append({"type": "broad", "severity": b.get("severity", "high"), "rule_position": b["position"], "rule": b["name"],
-                     "detail": "; ".join(b["reasons"]), "connections": b["hits"]["connections"],
+                     "detail": "; ".join(b["reasons"]), "flows": b["hits"]["flows"],
                      "suggestion": (b["suggestion"] or {}).get("text") or (b["suggestion"] or {}).get("note") or ""})
     for s in result.get("shadowed", []):
         rows.append({"type": f"shadowed-{s['kind']}", "severity": "high" if s["kind"] == "conflicting" else "low",
-                     "rule_position": s["position"], "rule": s["name"], "detail": s["detail"], "connections": "",
+                     "rule_position": s["position"], "rule": s["name"], "detail": s["detail"], "flows": "",
                      "suggestion": "remove" if s["kind"] == "redundant" else "move above the shadowing rule or remove"})
     for o in result.get("overlaps", []):
         rows.append({"type": "overlap", "severity": "info", "rule_position": o["position"], "rule": o["name"],
-                     "detail": o["detail"], "connections": "", "suggestion": ""})
+                     "detail": o["detail"], "flows": "", "suggestion": ""})
     for d in result.get("deny_flows", []):
         rows.append({"type": f"deny-{d['category']}", "severity": d["likelihood"],
                      "rule_position": d["rule_position"] or "", "rule": d["rule"] or "(implicit deny)",
-                     "detail": f"{d['src']} -> {d['dst']} {d['service']}", "connections": d["connections"],
+                     "detail": f"{d['src']} -> {d['dst']} {d['service']}", "flows": d["flows"],
                      "suggestion": "verify with application owner" if d["likelihood"] == "high" else ""})
     for a in result.get("allowed_not_permitted", []):
         rows.append({"type": f"allowed-{a['category']}", "severity": "medium",
                      "rule_position": a["rule_position"] or "", "rule": a["rule"] or "(no rule)",
                      "detail": f"{a['src']} -> {a['dst']} {a['service']} allowed in logs",
-                     "connections": a["connections"], "suggestion": "ruleset differs from device policy"})
+                     "flows": a["flows"], "suggestion": "ruleset differs from device policy"})
     for m in result.get("mismatches", []):
         rows.append({"type": "logged-rule-mismatch", "severity": "info", "rule_position": m["logged_position"],
                      "rule": m["logged_rule"],
                      "detail": f"logs name '{m['logged_rule']}', first match is '{m['evaluated_rule'] or 'implicit deny'}'",
-                     "connections": m["connections"], "suggestion": ""})
+                     "flows": m["flows"], "suggestion": ""})
     return rows

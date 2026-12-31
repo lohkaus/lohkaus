@@ -54,7 +54,7 @@ from .base import Parser, make_record, register
 IDX = {
     "type": 3, "subtype": 4, "generated_time": 6, "src": 7, "dst": 8, "rule": 11, "src_user": 12,
     "app": 14, "from_zone": 16, "to_zone": 17, "repeat": 23, "sport": 24, "dport": 25, "proto": 29,
-    "action": 30, "bytes": 31, "packets": 34, "end_reason": 46, "device_name": 52,
+    "action": 30, "end_reason": 46, "device_name": 52,
 }
 
 
@@ -95,11 +95,8 @@ class PaloAltoParser(Parser):
             i = IDX[key]
             return fields[i] if i < len(fields) else None
 
-        repeat = f("repeat")
         rec = make_record(
             env, f("src"), f("dst"), f("sport"), f("dport"), f("proto"), f("action") or subtype,
-            bytes_=f("bytes"), packets=f("packets"),
-            connections=repeat if repeat and repeat.isdigit() and int(repeat) > 0 else 1,
             timestamp=parse_timestamp(f("generated_time")) or env.timestamp,
             src_zone=f("from_zone"), dst_zone=f("to_zone"), rule=f("rule"), application_hint=f("app"),
             device=f("device_name") or env.host,
@@ -114,8 +111,7 @@ class PaloAltoParser(Parser):
         action = "deny" if act.startswith(("block", "drop", "reset", "deny", "override")) else "allow"
         rec = make_record(
             env, fields[IDX["src"]], fields[IDX["dst"]], fields[IDX["sport"]], fields[IDX["dport"]],
-            fields[IDX["proto"]], action, bytes_=0, packets=0,
-            timestamp=parse_timestamp(fields[IDX["generated_time"]]) or env.timestamp,
+            fields[IDX["proto"]], action, timestamp=parse_timestamp(fields[IDX["generated_time"]]) or env.timestamp,
             src_zone=fields[IDX["from_zone"]], dst_zone=fields[IDX["to_zone"]], rule=fields[IDX["rule"]],
             application_hint=fields[IDX["app"]], url=url if "://" in url else "http://" + url, fqdn_only=True,
             device=(fields[IDX["device_name"]] if len(fields) > IDX["device_name"] else None) or env.host,

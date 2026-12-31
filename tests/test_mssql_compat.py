@@ -46,7 +46,7 @@ def test_create_table_for_every_table():
                 size += 2 * length if length else 8
             assert size <= 900, (table.name, [c.name for c in cols], size)
     flows = str(CreateTable(Flow.__table__).compile(dialect=DIALECT))
-    assert "DATETIMEOFFSET" in flows and "BIGINT" in flows
+    assert "DATETIMEOFFSET" in flows
     assert "BIT" in str(CreateTable(ApiToken.__table__).compile(dialect=DIALECT))
     assert "NVARCHAR(max)" in str(CreateTable(AuditLog.__table__).compile(dialect=DIALECT))  # JSON
 
@@ -71,7 +71,7 @@ def test_key_statements_compile():
     s = sql(select(func.count()).select_from(Endpoint).where(Endpoint.external == False))  # noqa: E712
     assert " IS 0" not in s and "= 0" in s
     # paging needs ORDER BY on SQL Server (ROW_NUMBER() OVER / OFFSET .. FETCH)
-    s = sql(select(Flow).order_by(Flow.connections.desc(), Flow.id).limit(100).offset(200))
+    s = sql(select(Flow).order_by(Flow.last_seen.desc(), Flow.id).limit(100).offset(200))
     assert "ORDER BY" in s
     s = sql(select(AuditLog).order_by(AuditLog.id.desc()).limit(10).offset(0))
     assert "ORDER BY" in s
@@ -102,7 +102,7 @@ def test_chunks_keep_params_below_limit():
     from lohkaus.services.ingest import CHUNK
 
     pairs = [(f"a{i}", f"b{i}") for i in range(CHUNK)]
-    compiled = select(Flow.id).where(Flow.source_id == 1, pair_in(Flow.src_ip, Flow.dst_ip, pairs, "mssql")) \
+    compiled = select(Flow.id).where(Flow.id > 1, pair_in(Flow.src_ip, Flow.dst_ip, pairs, "mssql")) \
         .compile(dialect=DIALECT)
     assert len(compiled.params) < MSSQL_MAX_PARAMS
 

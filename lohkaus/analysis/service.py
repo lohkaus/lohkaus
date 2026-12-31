@@ -24,7 +24,7 @@ DEFAULT_PARAMS: dict[str, Any] = {
     "headroom": 0.5,
     "use_ai": True,
     "include_deny": False,
-    "min_connections": 0,
+    "min_flows": 0,
     "source": None,
     "ai_model": None,
     "core_services": "auto",
@@ -53,7 +53,7 @@ def build_recommendation_graph(db: Session, p: dict[str, Any]) -> dict[str, Any]
         db,
         level=p["level"],
         action="all" if p.get("include_deny") else "allow",
-        min_connections=int(p.get("min_connections") or 0),
+        min_flows=int(p.get("min_flows") or 0),
         source=p.get("source"),
         include_external=True,
     )

@@ -1,11 +1,11 @@
 // Flow map: interactive graph of observed flows (GET /graph).
 import { api, getSources } from '../api.js';
-import { html, setHTML, fmtNum, fmtBytes, fmtCompact, fmtPort, loading, emptyState, toast, toastError, actionBadge, debounce, serverLink } from '../util.js';
+import { html, setHTML, fmtNum, fmtCompact, fmtDate, fmtPort, loading, emptyState, toast, toastError, actionBadge, debounce, serverLink } from '../util.js';
 import { hasCytoscape, createCy, buildElements, runLayout, highlight, exportPng, edgeKind, collapseExternal, borderClass } from '../graph.js';
 
 export const fullBleed = true;
 
-const MIN_STEPS = [0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 50000, 100000];
+const MIN_STEPS = [0, 2, 3, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
 const state = JSON.parse(localStorage.getItem('lohkaus.map') || 'null') || {
   level: 'application', action: 'all', minIdx: 0, source: '', external: 'group', colorBy: 'zone', groupBy: 'none', search: '',
 };
@@ -40,12 +40,12 @@ export async function render(el) {
     <div class="map-toolbar" id="map-toolbar">
       <label class="field">Level ${seg('level', state.level, [['application', 'Applications'], ['endpoint', 'Endpoints']])}</label>
       <label class="field">Action ${seg('action', state.action, [['all', 'All'], ['allow', 'Allow'], ['deny', 'Deny']])}</label>
-      <label class="field">Min connections <span class="range"><input type="range" id="min-conn" min="0" max="${MIN_STEPS.length - 1}" step="1" value="${state.minIdx}"><output id="min-out">${fmtCompact(MIN_STEPS[state.minIdx])}</output></span></label>
+      <label class="field">Min flows <span class="range"><input type="range" id="min-conn" min="0" max="${MIN_STEPS.length - 1}" step="1" value="${state.minIdx}"><output id="min-out">${fmtCompact(MIN_STEPS[state.minIdx])}</output></span></label>
       <label class="field">Source <select id="source"><option value="">All sources</option></select></label>
       <label class="field">Colour by ${seg('colorBy', state.colorBy, [['zone', 'Zone'], ['environment', 'Env'], ['subnet', 'Subnet']])}</label>
       <label class="field">Group by ${seg('groupBy', state.groupBy, [['none', 'None'], ['zone', 'Zone'], ['environment', 'Env'], ['subnet', 'Subnet']])}</label>
       <label class="field">Borders ${seg('borders', state.borders, [['none', 'Off'], ['zone', 'Zone'], ['environment', 'Env'], ['both', 'Both']])}</label>
-      <label class="check" title="Show only connections that cross a zone / environment border"><input type="checkbox" id="only-crossing" ${state.onlyCrossing ? 'checked' : ''}> Only crossing</label>
+      <label class="check" title="Show only flows that cross a zone / environment border"><input type="checkbox" id="only-crossing" ${state.onlyCrossing ? 'checked' : ''}> Only crossing</label>
       <label class="field">External ${seg('external', state.external, [['hide', 'Hide'], ['group', 'Group'], ['each', 'Each IP']])}</label>
       <label class="field" title="Active Directory, DNS, monitoring, backup, jump hosts… Marked in Inventory → Core services, or from a node's panel here">Infra servers ${seg('infra', state.infra, [['hide', 'Hide'], ['show', 'Show']])}</label>
     </div>
@@ -178,7 +178,7 @@ async function load(el) {
   setHTML(overlay, loading('Loading graph…'));
   try {
     const g = await api.get('/graph', {
-      level: state.level, action: state.action, min_connections: MIN_STEPS[state.minIdx],
+      level: state.level, action: state.action, min_flows: MIN_STEPS[state.minIdx],
       source: state.source, include_external: state.external !== 'hide',
       crossing: state.onlyCrossing ? crossingParam() : '',
       environment: state.envs.join(','), env_mode: state.envPeers ? 'either' : 'both',
@@ -203,9 +203,9 @@ function trimSmallEdges(g) {
   g.hiddenEdges = 0;
   const edges = (g.edges || []).filter((e) => e.source !== e.target);
   if (state.showAll || MIN_STEPS[state.minIdx] > 0 || edges.length <= MAX_EDGES_BEFORE_TRIM) return g;
-  const max = Math.max(0, ...edges.map((e) => e.connections || 0));
-  const big = new Set(edges.slice().sort((a, b) => (b.connections || 0) - (a.connections || 0))
-    .filter((e) => (e.connections || 0) >= max * SMALL_EDGE_SHARE).slice(0, MAX_EDGES));
+  const max = Math.max(0, ...edges.map((e) => e.flows || 0));
+  const big = new Set(edges.slice().sort((a, b) => (b.flows || 0) - (a.flows || 0))
+    .filter((e) => (e.flows || 0) >= max * SMALL_EDGE_SHARE).slice(0, MAX_EDGES));
   const keep = (g.edges || []).filter((e) => e.source === e.target || big.has(e));
   const out = { ...g, edges: keep };
   out.hiddenEdges = (g.edges || []).length - keep.length;
@@ -309,11 +309,11 @@ function redraw(el, keepPositions) {
       setHTML(overlay, emptyState('Nothing left to show', html`${infraNote()}.`));
       bindInfraShow(el, overlay);
     } else if (state.onlyCrossing) {
-      setHTML(overlay, emptyState(`No connections cross a ${BORDER_LABEL[state.borders] || 'zone or environment'} border`,
+      setHTML(overlay, emptyState(`No flows cross a ${BORDER_LABEL[state.borders] || 'zone or environment'} border`,
         html`Zones and environments come from applications and the server list (<a href="#/import">Import → server list</a>). Untick “Only crossing” to see all flows.`));
     } else {
       setHTML(overlay, emptyState(MIN_STEPS[state.minIdx] || state.source || state.action !== 'all' ? 'No flows match these filters' : 'No flows yet',
-        html`Lower the minimum-connections filter, or import a file on the <a href="#/import">Import</a> page / run <code>lohkaus sample</code>.`));
+        html`Lower the minimum-flows filter, or import a file on the <a href="#/import">Import</a> page / run <code>lohkaus sample</code>.`));
     }
   } else setHTML(overlay, '');
   if (oldPos && oldPos.size && cy.nodes().every((n) => oldPos.has(n.id()))) {
@@ -329,7 +329,7 @@ function redraw(el, keepPositions) {
 /** "5 infra servers hidden, show": the link switches Infra servers to Show. */
 function infraNote() {
   const n = graph?.infra?.hidden_servers || 0;
-  return n ? html`<a href="#" data-infra-show title="${fmtNum(graph.infra.hidden_connections)} connections to or from Active Directory, DNS, monitoring and other infra servers are left out">${fmtNum(n)} infra server${n > 1 ? 's' : ''} hidden, show</a>` : '';
+  return n ? html`<a href="#" data-infra-show title="${fmtNum(graph.infra.hidden_flows)} flows to or from Active Directory, DNS, monitoring and other infra servers are left out">${fmtNum(n)} infra server${n > 1 ? 's' : ''} hidden, show</a>` : '';
 }
 
 function bindInfraShow(el, box) {
@@ -386,7 +386,7 @@ function renderLegend(el, scale) {
     <div class="row"><span class="sw-line"></span>allow</div>
     <div class="row"><span class="sw-line" style="border-top:3px dashed var(--edge-deny)"></span>deny</div>
     <div class="row"><span class="sw-line" style="border-color:var(--edge-mixed)"></span>allow + deny</div>
-    <div class="row faint">width ~ log(connections)</div></div>
+    <div class="row faint">width ~ log(flows)</div></div>
     <div class="lg-sec"><h4>Nodes</h4>
     <div class="row"><span class="dot" style="border:3px double var(--edge-hi);width:14px;height:14px;margin-right:0"></span>⟲ n intra-app</div>
     ${types.has('unmapped') ? html`<div class="row"><span class="dot" style="border-radius:3px;border:2px dashed var(--text-3);margin-right:0"></span>unmapped</div>` : ''}
@@ -418,17 +418,17 @@ async function showCrossings(el) {
     const box = p.querySelector('#crossings-body');
     if (!box || !crossingsOpen(el)) return;
     const rows = res.rows || [];
-    const cc = res.crossing_connections || {};
-    const unk = res.unknown_connections || {};
-    const pct = (x) => (res.total_connections ? `${((100 * (x || 0)) / res.total_connections).toFixed(1)}%` : '–');
+    const cc = res.crossing_flows || {};
+    const unk = res.unknown_flows || {};
+    const pct = (x) => (res.total_flows ? `${((100 * (x || 0)) / res.total_flows).toFixed(1)}%` : '–');
     const section = (kind, title) => {
       const list = rows.filter((r) => r.kind === kind);
       if (!(kind in cc)) return '';
-      return html`<section><h3>${title} <span class="faint" style="text-transform:none;letter-spacing:0;font-weight:500">${fmtCompact(cc[kind])} conns · ${pct(cc[kind])} of traffic${unk[kind] ? ` · ${fmtCompact(unk[kind])} unknown` : ''}</span></h3>
-        ${list.length ? html`<table class="tbl crossings" data-kind="${kind}"><thead><tr><th>From</th><th></th><th>To</th><th class="num">Conns</th><th>Top service</th></tr></thead>
+      return html`<section><h3>${title} <span class="faint" style="text-transform:none;letter-spacing:0;font-weight:500">${fmtCompact(cc[kind])} flows · ${pct(cc[kind])} of traffic${unk[kind] ? ` · ${fmtCompact(unk[kind])} unknown` : ''}</span></h3>
+        ${list.length ? html`<table class="tbl crossings" data-kind="${kind}"><thead><tr><th>From</th><th></th><th>To</th><th class="num">Flows</th><th>Top service</th></tr></thead>
         <tbody>${list.map((r) => html`<tr class="clickable" data-kind="${r.kind}" data-src="${r.src}" data-dst="${r.dst}" title="${(r.applications || []).join(', ')}">
           <td><span class="badge ${kind === 'zone' ? 'x-zone' : 'x-env'}">${r.src}</span></td><td class="faint">→</td><td><span class="badge ${kind === 'zone' ? 'x-zone' : 'x-env'}">${r.dst}</span></td>
-          <td class="num">${fmtCompact(r.connections)}</td><td class="mono small nowrap">${r.services && r.services[0] ? fmtPort(r.services[0].port, r.services[0].protocol) : ''}</td></tr>`)}</tbody></table>`
+          <td class="num">${fmtCompact(r.flows)}</td><td class="mono small nowrap">${r.services && r.services[0] ? fmtPort(r.services[0].port, r.services[0].protocol) : ''}</td></tr>`)}</tbody></table>`
         : html`<div class="faint small">No ${kind} crossings.</div>`}</section>`;
     };
     setHTML(box, html`${section('zone', 'Zone → zone')}${section('environment', 'Environment → environment')}`);
@@ -481,7 +481,7 @@ function peersOf(node) {
     const dir = e.source().id() === node.id() ? 'out' : 'in';
     const k = other.id();
     const cur = peers.get(k) || { id: k, label: other.data('label'), out: 0, in: 0 };
-    cur[dir] += e.data('raw').connections || 0;
+    cur[dir] += e.data('raw').flows || 0;
     peers.set(k, cur);
   });
   return Array.from(peers.values()).sort((a, b) => b.out + b.in - (a.out + a.in)).slice(0, 10);
@@ -489,7 +489,7 @@ function peersOf(node) {
 
 function showGroup(el, node) {
   const r = node.data('raw') || {};
-  const members = (r.members || []).slice().sort((a, b) => (b.connections || 0) - (a.connections || 0));
+  const members = (r.members || []).slice().sort((a, b) => (b.flows || 0) - (a.flows || 0));
   const kind = { zone: 'Zone', environment: 'Environment', subnet: 'Subnet', application: 'Application' }[r.group_by] || 'Group';
   const p = openPanel(el, html`
     <h2>${r.label}</h2>
@@ -497,13 +497,13 @@ function showGroup(el, node) {
     <dl class="kv">
       <dt>Members</dt><dd>${fmtNum(r.member_count)}</dd>
       <dt>Endpoints</dt><dd>${fmtNum(r.endpoint_count)}</dd>
-      <dt>To other groups</dt><dd>${fmtNum(r.connections)} connections</dd>
-      <dt>Inside the group</dt><dd>${fmtNum(r.internal_connections || 0)} connections</dd>
+      <dt>To other groups</dt><dd>${fmtNum(r.flows)} flows</dd>
+      <dt>Inside the group</dt><dd>${fmtNum(r.internal_flows || 0)} flows</dd>
     </dl>
     ${r.group_by === 'zone' || r.group_by === 'environment' ? html`<button class="btn small primary" id="expand" type="button">Expand: show its ${state.level === 'endpoint' ? 'servers' : 'applications'}</button>` : ''}
     <section><h3>Members</h3>
-      <table class="tbl"><thead><tr><th>Name</th><th class="num">Conns</th></tr></thead>
-      <tbody>${members.map((m) => html`<tr><td>${nodeName(m.id, m.label)}</td><td class="num">${fmtCompact(m.connections)}</td></tr>`)}</tbody></table>
+      <table class="tbl"><thead><tr><th>Name</th><th class="num">Flows</th></tr></thead>
+      <tbody>${members.map((m) => html`<tr><td>${nodeName(m.id, m.label)}</td><td class="num">${fmtCompact(m.flows)}</td></tr>`)}</tbody></table>
       ${r.members_truncated ? html`<div class="faint small">List truncated.</div>` : ''}
     </section>`);
   node.select();
@@ -534,9 +534,8 @@ async function showNode(el, node) {
       ${ip ? html`<dt>IP</dt><dd class="mono">${ip}</dd>` : ''}
       ${!ip && r.ips && r.ips.length ? html`<dt>IPs</dt><dd class="mono small">${r.ips.slice(0, 12).join(', ')}${r.ips.length > 12 ? ` … +${r.ips.length - 12}` : ''}</dd>` : ''}
       ${r.endpoint_count !== undefined && r.endpoint_count !== null ? html`<dt>Endpoints</dt><dd>${fmtNum(r.endpoint_count)}</dd>` : ''}
-      <dt>Connections</dt><dd>${fmtNum(r.connections)}</dd>
-      <dt>Traffic</dt><dd>${fmtBytes(r.bytes)}</dd>
-      ${d.intra ? html`<dt>Intra-app</dt><dd>${fmtNum(d.intra)} connections</dd>` : ''}
+      <dt>Flows</dt><dd>${fmtNum(r.flows)}</dd>
+      ${d.intra ? html`<dt>Intra-app</dt><dd>${fmtNum(d.intra)} flows</dd>` : ''}
     </dl>
     ${r.type !== 'external' && !r.collapsed ? html`<button class="btn small" id="infra-mark" type="button" title="${r.infra ? 'Always keep it on the map' : 'Active Directory, monitoring and similar: hidden from the map by default'}">${r.infra ? 'Not an infra server' : 'Mark as infra server'}</button>` : ''}
     <section><h3>Top peers</h3>
@@ -563,14 +562,14 @@ async function showNode(el, node) {
   }
   if (!flowQuery.application && !flowQuery.ip) { setHTML(p.querySelector('#node-flows'), ''); return; }
   try {
-    const res = await api.get('/flows', { ...flowQuery, limit: 25, sort: 'connections', action: state.action === 'all' ? '' : state.action, source: state.source });
+    const res = await api.get('/flows', { ...flowQuery, limit: 25, action: state.action === 'all' ? '' : state.action, source: state.source });
     const box = p.querySelector('#node-flows');
     if (!box) return;
     const items = res.items || [];
-    setHTML(box, items.length ? html`<div class="table-wrap"><table class="tbl"><thead><tr><th>Source</th><th>Destination</th><th>Service</th><th class="num">Conns</th></tr></thead>
+    setHTML(box, items.length ? html`<div class="table-wrap"><table class="tbl"><thead><tr><th>Source</th><th>Destination</th><th>Service</th><th>Last seen</th></tr></thead>
       <tbody>${items.map((f) => html`<tr><td>${f.src_hostname ? html`<div>${serverLink(f.src_ip, f.src_hostname)}</div>` : ''}<div class="mono">${f.src_ip}</div><div class="faint small">${f.src_app || ''}</div></td>
       <td>${f.dst_hostname ? html`<div>${serverLink(f.dst_ip, f.dst_hostname)}</div>` : ''}<div class="mono">${f.dst_ip}</div><div class="faint small">${f.dst_app || ''}</div></td>
-      <td class="nowrap">${fmtPort(f.dst_port, f.protocol)} ${f.action !== 'allow' ? actionBadge(f.action) : ''}</td><td class="num">${fmtCompact(f.connections)}</td></tr>`)}</tbody></table></div>
+      <td class="nowrap">${fmtPort(f.dst_port, f.protocol)} ${f.action !== 'allow' ? actionBadge(f.action) : ''}</td><td class="small muted">${fmtDate(f.last_seen)}</td></tr>`)}</tbody></table></div>
       <div class="faint small" style="margin-top:6px">${fmtNum(items.length)} of ${fmtNum(res.total)} flows</div>`
       : html`<div class="faint small">No flows found.</div>`);
   } catch (e) {
@@ -581,8 +580,8 @@ async function showNode(el, node) {
 
 function showEdge(el, edge) {
   const r = edge.data('raw') || {};
-  const services = (r.services || []).slice().sort((a, b) => (b.connections || 0) - (a.connections || 0));
-  const total = services.reduce((s, x) => s + (x.connections || 0), 0) || 1;
+  const services = (r.services || []).slice().sort((a, b) => (b.flows || 0) - (a.flows || 0));
+  const total = services.reduce((s, x) => s + (x.flows || 0), 0) || 1;
   const kind = edgeKind(r.actions);
   const src = edge.source().data('raw') || {}, dst = edge.target().data('raw') || {};
   const crosses = src.subnet && dst.subnet && src.subnet !== dst.subnet;
@@ -595,18 +594,16 @@ function showEdge(el, edge) {
       ${r.crosses_environment ? html`<span class="badge x-env" id="badge-x-env">crosses environment</span>` : ''}
       ${r.border_unknown && !r.crosses_zone && !r.crosses_environment ? html`<span class="badge" title="zone or environment not known on one side">border unknown</span>` : ''}</div>
     <dl class="kv">
-      <dt>Connections</dt><dd>${fmtNum(r.connections)}</dd>
-      <dt>Traffic</dt><dd>${fmtBytes(r.bytes)}</dd>
-      <dt>Flow records</dt><dd>${fmtNum(r.flow_count)}</dd>
+      <dt>Flows</dt><dd>${fmtNum(r.flows)}</dd>
       <dt>Source zone</dt><dd>${r.src_zone ?? src.zone ?? '–'} <span class="faint mono">${src.subnet || ''}</span></dd>
       <dt>Dest. zone</dt><dd>${r.dst_zone ?? dst.zone ?? '–'} <span class="faint mono">${dst.subnet || ''}</span></dd>
       <dt>Source env.</dt><dd>${r.src_environment ?? src.environment ?? '–'}</dd>
       <dt>Dest. env.</dt><dd>${r.dst_environment ?? dst.environment ?? '–'}</dd>
     </dl>
     <section><h3>Services</h3>
-      ${services.length ? html`<table class="tbl"><thead><tr><th>Service</th><th class="num">Connections</th><th style="width:40%">Share</th></tr></thead>
-      <tbody>${services.map((s) => html`<tr><td class="mono">${fmtPort(s.port, s.protocol)}</td><td class="num">${fmtNum(s.connections)}</td>
-        <td><div class="bar-track" style="height:8px"><div class="bar prop" style="width:${Math.max(2, (100 * (s.connections || 0)) / total).toFixed(1)}%"></div></div></td></tr>`)}</tbody></table>`
+      ${services.length ? html`<table class="tbl"><thead><tr><th>Service</th><th class="num">Flows</th><th style="width:40%">Share</th></tr></thead>
+      <tbody>${services.map((s) => html`<tr><td class="mono">${fmtPort(s.port, s.protocol)}</td><td class="num">${fmtNum(s.flows)}</td>
+        <td><div class="bar-track" style="height:8px"><div class="bar prop" style="width:${Math.max(2, (100 * (s.flows || 0)) / total).toFixed(1)}%"></div></div></td></tr>`)}</tbody></table>`
       : html`<div class="faint small">No service breakdown.</div>`}
     </section>
     ${state.level === 'endpoint' && src.ip && dst.ip ? html`<section><a class="btn small" href="#/flows?src=${encodeURIComponent(src.ip)}&dst=${encodeURIComponent(dst.ip)}">Show flows</a></section>`

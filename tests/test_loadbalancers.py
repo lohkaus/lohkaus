@@ -211,9 +211,8 @@ def test_dns_map_netscaler():
 
 
 # --------------------------------------------------------------------------- analysis
-def _flow(src, dst, port, conns=1, proto="tcp", action="allow"):
-    return {"src_ip": src, "dst_ip": dst, "dst_port": port, "protocol": proto, "action": action,
-            "connections": conns, "bytes": conns * 100}
+def _flow(src, dst, port, proto="tcp", action="allow"):
+    return {"src_ip": src, "dst_ip": dst, "dst_port": port, "protocol": proto, "action": action}
 
 
 def test_analyze_two_legs():
@@ -221,22 +220,22 @@ def test_analyze_two_legs():
     eps = {"10.50.1.11": {"app": "app"}, "10.50.1.12": {"app": "app"}, "10.50.2.21": {"app": "api"},
            "10.50.2.22": {"app": "api"}, "10.50.3.31": {"app": "static"}, "10.50.4.41": {"app": "ldap"},
            "10.1.0.5": {"app": "crm"}, "10.50.0.11": {"app": None}}
-    flows = [_flow("10.1.0.5", "10.50.0.10", 443, 10), _flow("10.1.0.6", "10.50.0.10", 443, 5),
-             _flow("10.50.0.4", "10.50.1.11", 8443, 7), _flow("10.50.0.5", "10.50.2.21", 8080, 4),
-             _flow("10.9.9.9", "10.50.1.11", 8443, 99),  # not from a SNAT address: not the back leg
-             _flow("10.1.0.5", "10.50.0.10", 22, 2, action="deny"), _flow("10.1.0.5", "10.50.0.10", 8080, 3),
-             _flow("10.1.0.7", "10.50.0.11", 636, 6), _flow("10.50.0.200", "10.50.4.41", 636, 6)]
+    flows = [_flow("10.1.0.5", "10.50.0.10", 443), _flow("10.1.0.6", "10.50.0.10", 443),
+             _flow("10.50.0.4", "10.50.1.11", 8443), _flow("10.50.0.5", "10.50.2.21", 8080),
+             _flow("10.9.9.9", "10.50.1.11", 8443),  # not from a SNAT address: not the back leg
+             _flow("10.1.0.5", "10.50.0.10", 22, action="deny"), _flow("10.1.0.5", "10.50.0.10", 8080),
+             _flow("10.1.0.7", "10.50.0.11", 636), _flow("10.50.0.200", "10.50.4.41", 636)]
     r = analyze(p, eps, flows)
     fe = {f["name"]: f for f in r["frontends"]}
     www = fe["/Common/vs_www_https"]
-    assert www["front"]["connections"] == 15 and www["client_count"] == 2
-    assert www["back"]["connections"] == 11  # app_pool 7 + api_pool 4, the 99 from 10.9.9.9 excluded
+    assert www["front"]["flows"] == 2 and www["client_count"] == 2
+    assert www["back"]["flows"] == 2  # app_pool + api_pool, the one from 10.9.9.9 excluded
     assert www["backend_apps"] == ["api", "app", "static"] and www["status"] == "ok"
     assert fe["/Common/vs_dns"]["status"] == "disabled"
     ldap = fe["/Common/vs_ldaps"]
-    assert ldap["back"]["connections"] == 6 and ldap["entries"][0]["back"]["exact"]
+    assert ldap["back"]["flows"] == 1 and ldap["entries"][0]["back"]["exact"]
     assert r["unmatched"] == [{"vip": "10.50.0.10", "protocol": "tcp", "port": 8080, "action": "allow",
-                               "connections": 3, "sources": 1}]  # the deny is filtered by action=allow
+                               "flows": 1, "sources": 1}]  # the deny is filtered by action=allow
     sugg = {s["ip"]: s for s in r["suggestions"] if s["role"] == "vip"}
     assert sugg["10.50.0.11"]["suggested_app"] == "ldap"  # VIP serving one app
     assert sugg["10.50.0.10"]["suggested_app"] is None  # shared VIP
@@ -250,11 +249,11 @@ def test_analyze_two_legs():
 
 def test_analyze_client_ip_kept():
     p = parse_lb(fixture("azure_lb_appgw_frontdoor.json"))
-    flows = [_flow("10.1.1.1", "10.90.3.10", 1433, 4), _flow("10.1.1.1", "10.90.3.11", 1433, 4),
-             _flow("10.7.7.7", "10.90.3.12", 1433, 9)]  # not a client of the VIP
+    flows = [_flow("10.1.1.1", "10.90.3.10", 1433), _flow("10.1.1.1", "10.90.3.11", 1433),
+             _flow("10.7.7.7", "10.90.3.12", 1433)]  # not a client of the VIP
     r = analyze(p, {}, flows)
     fe = {f["name"]: f for f in r["frontends"]}["ilb-sql/lbr-sql-1433"]
-    assert fe["front"]["connections"] == 4 and fe["back"]["connections"] == 4
+    assert fe["front"]["flows"] == 1 and fe["back"]["flows"] == 1
     back = [x for x in r["rules"] if x["leg"] == "back" and "ilb-sql/lbr-sql-1433" in x["frontends"]][0]
     assert back["sources"] == ["10.1.1.1"]  # client address preserved by Azure Load Balancer
 
@@ -270,7 +269,7 @@ def test_api_import_analysis_apply(client, session):
     assert client.get(API).json()[0]["id"] == cfg["id"]
     a = client.get(f"{API}/{cfg['id']}/analysis").json()
     fe = {f["name"]: f for f in a["frontends"]}
-    assert fe["cs_www_https"]["front"]["connections"] > 0 and fe["cs_www_https"]["back"]["connections"] > 0
+    assert fe["cs_www_https"]["front"]["flows"] > 0 and fe["cs_www_https"]["back"]["flows"] > 0
     assert set(fe["cs_www_https"]["backend_apps"]) == {"api-gateway", "web-portal", "web-shop"}
     assert any(x["client"] == "external" for x in a["e2e"])
     assert a["summary"]["names"] >= 6

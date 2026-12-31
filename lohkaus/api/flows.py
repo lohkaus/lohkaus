@@ -13,17 +13,18 @@ from starlette.concurrency import run_in_threadpool
 from ..audit import record
 from ..auth import current_principal, enforce_source_scope
 from ..dbcompat import chunks
-from ..models import Application, Endpoint, Flow, ImportBatch, Source
+from ..models import Application, Endpoint, Flow, FlowSource, ImportBatch, Source
 from pydantic import BaseModel
 
 from ..schemas import FlowRecord, ImportResult
+from ..services.flows import delete_source_flows, seen_by
 from ..services.formats import MEDIA_TYPES, _ParseError, FormatError, detect_format, parse_records, serialise_records
-from ..services.ingest import ingest_records, normalise_action, normalise_protocol
+from ..services.ingest import SOURCE_FIELDS, ingest_records, normalise_action, normalise_protocol
 from .common import DB, iso
 
 router = APIRouter(prefix="/api/v1", tags=["flows"])
 
-SORTS = {"connections": Flow.connections, "bytes": Flow.bytes, "last_seen": Flow.last_seen}
+SORTS = {"last_seen": Flow.last_seen, "first_seen": Flow.first_seen}
 
 
 # --------------------------------------------------------------------------- import
@@ -126,22 +127,27 @@ def _endpoint_index(db: Session) -> dict[str, tuple[str | None, str | None]]:
 
 
 def iter_export_records(db: Session, source: str | None = None):
+    """One record per flow, with what the source that saw it last (or ``source``) logged about it."""
     eps = _endpoint_index(db)
-    stmt = select(Flow, Source.name).outerjoin(Source, Source.id == Flow.source_id).order_by(Flow.id)
+    stmt = (select(Flow, FlowSource, Source.name).outerjoin(FlowSource, FlowSource.flow_id == Flow.id)
+            .outerjoin(Source, Source.id == FlowSource.source_id)
+            .order_by(Flow.id, FlowSource.last_seen.desc(), FlowSource.source_id))
     if source:
         stmt = stmt.where(Source.name == source)
-    for flow, src_name in db.execute(stmt.execution_options(yield_per=5000)):
+    previous = None
+    for flow, seen, src_name in db.execute(stmt.execution_options(yield_per=5000)):
+        if flow.id == previous:
+            continue
+        previous = flow.id
         sh, sa = eps.get(flow.src_ip, (None, None))
         dh, da = eps.get(flow.dst_ip, (None, None))
         yield {
             "src_ip": flow.src_ip, "dst_ip": flow.dst_ip,
             "dst_port": flow.dst_port if flow.dst_port is not None and flow.dst_port >= 0 else None,
-            "protocol": flow.protocol, "action": flow.action, "connections": flow.connections,
-            "bytes": flow.bytes, "packets": flow.packets,
+            "protocol": flow.protocol, "action": flow.action,
             "first_seen": iso(flow.first_seen), "last_seen": iso(flow.last_seen),
             "src_hostname": sh, "dst_hostname": dh, "src_app": sa, "dst_app": da,
-            "src_zone": flow.src_zone, "dst_zone": flow.dst_zone, "device": flow.device, "rule": flow.rule,
-            "application_hint": flow.application_hint, "source": src_name,
+            **{k: getattr(seen, k, None) for k in SOURCE_FIELDS}, "source": src_name,
         }
 
 
@@ -162,17 +168,17 @@ def export_flows(
 
 @router.delete("/flows")
 def delete_flows(confirm: bool = Query(False), source: str | None = Query(None), db: Session = DB) -> dict:
+    """Delete all flows, or the ones that only ``source`` saw (flows another source also saw stay)."""
     if not confirm:
         raise HTTPException(status_code=400, detail="pass confirm=true to delete flows")
-    stmt = delete(Flow)
     if source:
         sid = db.scalar(select(Source.id).where(Source.name == source))
-        if sid is None:
-            return {"deleted": 0}
-        stmt = stmt.where(Flow.source_id == sid)
-    res = db.execute(stmt)
+        deleted = delete_source_flows(db, sid) if sid is not None else 0
+    else:
+        db.execute(delete(FlowSource))
+        deleted = db.execute(delete(Flow)).rowcount
     db.commit()
-    return {"deleted": res.rowcount or 0}
+    return {"deleted": deleted or 0}
 
 
 # --------------------------------------------------------------------------- query
@@ -195,10 +201,10 @@ def list_flows(
     source: str | None = None,
     limit: int = Query(100, ge=1, le=10000),
     offset: int = Query(0, ge=0),
-    sort: Literal["connections", "bytes", "last_seen"] = Query("connections"),
+    sort: Literal["last_seen", "first_seen"] = Query("last_seen"),
     db: Session = DB,
 ) -> dict[str, Any]:
-    """List aggregated flows. ``src``/``dst``/``ip`` accept an exact IP or a prefix ending in ``*``."""
+    """List flows, newest first. ``src``/``dst``/``ip`` accept an exact IP or a prefix ending in ``*``."""
     conds = []
     if src:
         conds.append(_ip_filter(Flow.src_ip, src))
@@ -219,14 +225,17 @@ def list_flows(
         )
         conds.append(or_(Flow.src_ip.in_(app_ips), Flow.dst_ip.in_(app_ips)))
     if source:
-        conds.append(Flow.source_id.in_(select(Source.id).where(Source.name == source)))
+        conds.append(seen_by(source))
 
     total = db.scalar(select(func.count()).select_from(Flow).where(*conds)) or 0
-    rows = db.execute(
-        select(Flow, Source.name).outerjoin(Source, Source.id == Flow.source_id).where(*conds)
-        .order_by(SORTS[sort].desc(), Flow.id).limit(limit).offset(offset)
-    ).all()
-    ips = {f.src_ip for f, _ in rows} | {f.dst_ip for f, _ in rows}
+    rows = db.scalars(select(Flow).where(*conds).order_by(SORTS[sort].desc(), Flow.id).limit(limit).offset(offset)).all()
+    ips = {f.src_ip for f in rows} | {f.dst_ip for f in rows}
+    seen: dict[int, list[tuple[str, FlowSource]]] = {f.id: [] for f in rows}  # flow -> its sources, newest first
+    for part in chunks(list(seen)):
+        for name, s in db.execute(select(Source.name, FlowSource).join(FlowSource, FlowSource.source_id == Source.id)
+                                  .where(FlowSource.flow_id.in_(part)).order_by(FlowSource.last_seen.desc(), Source.id)):
+            if not source or name == source:
+                seen[s.flow_id].append((name, s))
     eps: dict[str, tuple[str | None, str | None]] = {}  # ip -> (hostname, application name)
     if ips:
         for part in chunks(sorted(ips)):  # chunked: SQL Server allows max 2100 bound params
@@ -236,12 +245,11 @@ def list_flows(
             )})
     unknown = (None, None)
     items = [{
-        "id": f.id, "source": name, "src_ip": f.src_ip, "dst_ip": f.dst_ip, "protocol": f.protocol,
-        "dst_port": f.dst_port, "action": f.action, "connections": f.connections, "bytes": f.bytes,
-        "packets": f.packets, "first_seen": iso(f.first_seen), "last_seen": iso(f.last_seen),
-        "device": f.device, "rule": f.rule, "src_zone": f.src_zone, "dst_zone": f.dst_zone,
-        "application_hint": f.application_hint,
+        "id": f.id, "sources": [name for name, _ in seen[f.id]], "src_ip": f.src_ip, "dst_ip": f.dst_ip, "protocol": f.protocol,
+        "dst_port": f.dst_port, "action": f.action,
+        "first_seen": iso(f.first_seen), "last_seen": iso(f.last_seen),
+        **{k: getattr(seen[f.id][0][1], k) if seen[f.id] else None for k in SOURCE_FIELDS},
         "src_hostname": eps.get(f.src_ip, unknown)[0], "dst_hostname": eps.get(f.dst_ip, unknown)[0],
         "src_app": eps.get(f.src_ip, unknown)[1], "dst_app": eps.get(f.dst_ip, unknown)[1],
-    } for f, name in rows]
+    } for f in rows]
     return {"total": total, "items": items}

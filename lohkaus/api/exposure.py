@@ -387,9 +387,9 @@ def delete_nat(nat_id: int, db: Session = DB) -> Response:
 
 # --------------------------------------------------------------------------- analysis
 def _flows(db: Session) -> list[dict[str, Any]]:
-    cols = (Flow.src_ip, Flow.dst_ip, Flow.protocol, Flow.dst_port, Flow.action, Flow.connections)
-    return [{"src_ip": s, "dst_ip": d, "protocol": p, "dst_port": port, "action": a, "connections": c or 0}
-            for s, d, p, port, a, c in db.execute(select(*cols))]
+    cols = (Flow.src_ip, Flow.dst_ip, Flow.protocol, Flow.dst_port, Flow.action)
+    return [{"src_ip": s, "dst_ip": d, "protocol": p, "dst_port": port, "action": a}
+            for s, d, p, port, a in db.execute(select(*cols))]
 
 
 def _analysis(db: Session) -> dict:
@@ -526,7 +526,7 @@ def apply(body: ApplyBody, request: Request, db: Session = DB) -> dict:
     result = _analysis(db)
     out = {"dns_records": 0, "nat_added": 0}
     if body.dns_records:
-        items = {(n["fqdn"], ip): {"hits": 0} for n in result["names"] for ip in n["ips"]}
+        items = {(n["fqdn"], ip): {} for n in result["names"] for ip in n["ips"]}
         out["dns_records"] = upsert_dns(db, items, origin="public-dns") if items else 0
     if body.accept_nat:
         wanted = set(body.nat) - {"*"}

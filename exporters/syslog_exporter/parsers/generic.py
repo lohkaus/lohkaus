@@ -27,7 +27,7 @@ import re
 from typing import Dict, List, Optional
 
 from ..common import normalize_action, parse_colon_kv, parse_epoch, parse_kv, parse_timestamp
-from .base import Parser, make_record, register, sum_ints
+from .base import Parser, make_record, register
 
 DEFAULT_FIELDS: Dict[str, List[str]] = {
     "src_ip": ["src", "srcip", "src_ip", "sourceaddress", "source_address", "sourceip", "source_ip", "saddr",
@@ -40,14 +40,6 @@ DEFAULT_FIELDS: Dict[str, List[str]] = {
                  "dest_port", "service_port"],
     "protocol": ["proto", "protocol", "ip_protocol", "transport", "protocol_id", "protoname"],
     "action": ["act", "action", "disposition", "deviceaction", "outcome", "verdict"],
-    "bytes": ["bytes", "totalbytes", "total_bytes", "bytes_total"],
-    "bytes_in": ["in", "bytesin", "bytes_in", "rcvdbyte", "dstbytes", "received_bytes", "bytes_recv",
-                 "bytes_received", "bytesrecv"],
-    "bytes_out": ["out", "bytesout", "bytes_out", "sentbyte", "srcbytes", "sent_bytes", "bytes_sent", "bytessent"],
-    "packets": ["packets", "totalpackets", "total_packets", "panospackets", "pkts"],
-    "packets_in": ["rcvdpkt", "ftntfgtrcvdpkt", "dstpackets", "packets_in", "pkts_in", "packets_received"],
-    "packets_out": ["sentpkt", "ftntfgtsentpkt", "srcpackets", "packets_out", "pkts_out", "packets_sent"],
-    "connections": ["cnt", "repeatcount", "connections", "hit_count", "hitcount", "count"],
     "timestamp": ["rt", "devtime", "timestamp", "@timestamp", "eventtime", "event_time", "time", "start",
                   "receipttime", "datetime"],
     "src_zone": ["srczone", "src_zone", "sourcezone", "source_zone", "from_zone", "fromzone", "inzone",
@@ -113,10 +105,8 @@ def record_from_fields(env, f: Dict[str, str], fmap: FieldMap, **override) -> Op
     if f.get("timestamp"):
         t = str(f["timestamp"])
         ts = parse_epoch(t) if t.isdigit() else parse_timestamp(t)
-    bytes_ = f.get("bytes") or sum_ints(f.get("bytes_in"), f.get("bytes_out"))
-    packets = f.get("packets") or sum_ints(f.get("packets_in"), f.get("packets_out"))
     args = dict(
-        bytes_=bytes_, packets=packets, connections=f.get("connections") or 1, timestamp=ts or env.timestamp,
+        timestamp=ts or env.timestamp,
         src_zone=f.get("src_zone"), dst_zone=f.get("dst_zone"), device=f.get("device") or env.host,
         rule=f.get("rule"), application_hint=f.get("application_hint"), src_hostname=f.get("src_hostname"),
         dst_hostname=f.get("dst_hostname"), src_app=f.get("src_app"), dst_app=f.get("dst_app"),

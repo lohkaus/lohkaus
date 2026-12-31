@@ -141,9 +141,9 @@ def delete_config(config_id: int, db: Session = DB) -> Response:
 
 
 def _flows(db: Session) -> list[dict[str, Any]]:
-    cols = (Flow.src_ip, Flow.dst_ip, Flow.protocol, Flow.dst_port, Flow.action, Flow.connections, Flow.bytes)
-    return [{"src_ip": s, "dst_ip": d, "protocol": p, "dst_port": port, "action": a, "connections": c or 0,
-             "bytes": b or 0} for s, d, p, port, a, c, b in db.execute(select(*cols))]
+    cols = (Flow.src_ip, Flow.dst_ip, Flow.protocol, Flow.dst_port, Flow.action)
+    return [{"src_ip": s, "dst_ip": d, "protocol": p, "dst_port": port, "action": a}
+            for s, d, p, port, a in db.execute(select(*cols))]
 
 
 def _analysis(db: Session, c: LoadBalancerConfig, action: str) -> dict:
@@ -209,16 +209,16 @@ def apply_config(config_id: int, body: ApplyBody, request: Request, db: Session 
         for r in result["dns"]:
             name = clean_fqdn(r["fqdn"]) if "*" not in r["fqdn"] else None
             if name and r["vip"]:
-                items[(name, r["vip"])] = {"hits": 0}
+                items[(name, r["vip"])] = {}
         for p in parsed.pools.values():
             for m in p.members:
                 name = clean_fqdn(m.fqdn) if m.fqdn else None
                 if name and m.ip:
-                    items[(name, m.ip)] = {"hits": 0}
+                    items[(name, m.ip)] = {}
         for d in parsed.dns:
             name = clean_fqdn(d.fqdn)
             if name:
-                items[(name, d.ip)] = {"hits": 0}
+                items[(name, d.ip)] = {}
         out["dns_records"] = upsert_dns(db, items, origin="loadbalancer") if items else 0
     roles: dict[str, dict[str, Any]] = {}
     vips: dict[str, dict[str, set]] = {}

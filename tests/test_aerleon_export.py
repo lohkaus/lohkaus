@@ -22,11 +22,11 @@ def flow(src, dst, services, apps=("a->b",)):
 @pytest.fixture()
 def rules():
     return build_rules([
-        flow("dmz-web", "app-api", [{"protocol": "tcp", "port": 8443, "connections": 100}], ["web->api"]),
-        flow("app-api", "db-sql", [{"protocol": "tcp", "port": p, "connections": 10} for p in (5432, 5433, 5434)]),
-        flow("app-api", "db-sql", [{"protocol": "icmp", "port": None, "connections": 2}]),
-        flow("dmz-web", "external", [{"protocol": "udp", "port": 53, "connections": 7}]),
-        flow("v6-net", "db-sql", [{"protocol": "any", "port": None, "connections": 3}]),
+        flow("dmz-web", "app-api", [{"protocol": "tcp", "port": 8443, "flows": 100}], ["web->api"]),
+        flow("app-api", "db-sql", [{"protocol": "tcp", "port": p, "flows": 10} for p in (5432, 5433, 5434)]),
+        flow("app-api", "db-sql", [{"protocol": "icmp", "port": None, "flows": 2}]),
+        flow("dmz-web", "external", [{"protocol": "udp", "port": 53, "flows": 7}]),
+        flow("v6-net", "db-sql", [{"protocol": "any", "port": None, "flows": 3}]),
     ], CIDRS)
 
 

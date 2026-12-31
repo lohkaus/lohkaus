@@ -227,7 +227,7 @@ function renderAnalysis(a) {
       ${tile('Overly broad', fmtNum(s.broad), `${s.broad_high} high severity`, s.broad_high ? 'bad' : '', 'broad')}
       ${tile('Shadowed', fmtNum(s.shadowed), `${s.redundant} redundant, ${s.conflicting} conflicting`, s.conflicting ? 'bad' : '', 'shadowed')}
       ${tile('Breakage risk', fmtNum(s.possible_breakage), `${s.deny_groups} denied flow groups, ${s.allowed_not_permitted} allowed flow groups no rule permits`, s.possible_breakage ? 'bad' : '', 'deny')}
-      ${tile('Coverage', s.coverage === null ? '–' : fmtPct(s.coverage), `${fmtNum(s.covered_connections)} of ${fmtNum(s.allowed_connections)} allowed connections are permitted by an explicit allow rule`, s.coverage !== null && s.coverage < 0.95 ? 'warn' : '')}
+      ${tile('Coverage', s.coverage === null ? '–' : fmtPct(s.coverage), `${fmtNum(s.covered_flows)} of ${fmtNum(s.allowed_flows)} allowed flows are permitted by an explicit allow rule`, s.coverage !== null && s.coverage < 0.95 ? 'warn' : '')}
     </div>
     <div class="card flush">
       <div class="tabs ra-tabs" role="tablist">${TABS.map(([k, l]) => html`<button type="button" role="tab" data-tab="${k}" class="${st.tab === k ? 'active' : ''}" aria-selected="${st.tab === k}">${l}<span class="ra-count">${fmtNum(counts[k])}</span></button>`)}</div>
@@ -303,14 +303,14 @@ function renderTab(a) {
 function broadTab(a) {
   const m = limited(a.broad);
   if (!m.total) return noRows('No overly broad allow rules — every allow rule names its sources, destinations and services.');
-  return html`<div class="table-wrap"><table class="tbl ra-tbl" id="ra-broad"><thead><tr><th style="width:44px">#</th><th>Rule</th><th>Severity</th><th>Why broad</th><th>Zones</th><th class="num">Connections</th><th class="num" title="unique sources / destinations / services actually used">Used src · dst · svc</th><th style="width:28px"></th></tr></thead>
+  return html`<div class="table-wrap"><table class="tbl ra-tbl" id="ra-broad"><thead><tr><th style="width:44px">#</th><th>Rule</th><th>Severity</th><th>Why broad</th><th>Zones</th><th class="num">Flows</th><th class="num" title="unique sources / destinations / services actually used">Used src · dst · svc</th><th style="width:28px"></th></tr></thead>
     <tbody>${m.rows.map((b) => {
       const open = st.expanded.has(b.position);
       const o = b.observed, sug = b.suggestion || {};
       return html`<tr class="clickable ${open ? 'selected' : ''}" data-expand="${b.position}" tabindex="0" aria-expanded="${open}">
         <td>${pos(b.position)}</td><td class="nowrap"><b>${b.name}</b></td><td><span class="badge ${SEV_CLASS[b.severity]}">${b.severity}</span></td>
         <td><div class="chips">${b.reasons.map((r) => html`<span class="badge warn">${r}</span>`)}</div></td><td>${zones(b)}</td>
-        <td class="num">${fmtNum(b.hits.connections)}</td><td class="num">${fmtNum(o.unique_sources)} · ${fmtNum(o.unique_destinations)} · ${fmtNum(o.unique_services)}</td>
+        <td class="num">${fmtNum(b.hits.flows)}</td><td class="num">${fmtNum(o.unique_sources)} · ${fmtNum(o.unique_destinations)} · ${fmtNum(o.unique_services)}</td>
         <td class="faint">${open ? '▾' : '▸'}</td></tr>
       ${open ? html`<tr class="ra-expand"><td></td><td colspan="7">
         <div class="ra-usage">
@@ -327,10 +327,10 @@ function broadTab(a) {
 
 function peerList(rows, withApp) {
   if (!rows || !rows.length) return html`<span class="faint small">none</span>`;
-  const max = Math.max(...rows.map((r) => r.connections), 1);
-  return html`<div class="ra-peers">${rows.slice(0, 8).map((r) => html`<div class="ra-peer" title="${r.value}${r.app ? ` (${r.app})` : ''}: ${fmtNum(r.connections)} connections">
+  const max = Math.max(...rows.map((r) => r.flows), 1);
+  return html`<div class="ra-peers">${rows.slice(0, 8).map((r) => html`<div class="ra-peer" title="${r.value}${r.app ? ` (${r.app})` : ''}: ${fmtNum(r.flows)} flows">
     <span class="mono ra-ellipsis">${r.value}</span><span class="faint small ra-ellipsis">${withApp && r.app ? r.app : ''}</span>
-    <span class="ra-bar"><span style="width:${Math.max(3, Math.round((r.connections / max) * 100))}%"></span></span><span class="num small">${fmtCompact(r.connections)}</span></div>`)}
+    <span class="ra-bar"><span style="width:${Math.max(3, Math.round((r.flows / max) * 100))}%"></span></span><span class="num small">${fmtCompact(r.flows)}</span></div>`)}
     ${rows.length > 8 ? html`<div class="faint small">+${rows.length - 8} more</div>` : ''}</div>`;
 }
 
@@ -358,13 +358,13 @@ function shadowedTab(a) {
 }
 
 function flowGroupTable(rows, id) {
-  return html`<div class="table-wrap"><table class="tbl ra-tbl" id="${id}"><thead><tr><th>Likelihood</th><th>Source → destination</th><th>Service</th><th>Ruleset verdict</th><th>Rule</th><th class="num">Connections</th><th>Sample IPs</th></tr></thead>
+  return html`<div class="table-wrap"><table class="tbl ra-tbl" id="${id}"><thead><tr><th>Likelihood</th><th>Source → destination</th><th>Service</th><th>Ruleset verdict</th><th>Rule</th><th class="num">Flows</th><th>Sample IPs</th></tr></thead>
     <tbody>${rows.map((d) => {
       const [label, cls] = CATEGORY[d.category] || [d.category, ''];
       return html`<tr><td><span class="badge ${SEV_CLASS[d.likelihood] || ''}">${d.likelihood || 'review'}</span></td>
         <td><b>${d.src}</b> <span class="faint">→</span> <b>${d.dst}</b>${d.src_zone || d.dst_zone ? html`<div class="faint small">${d.src_zone || '?'} → ${d.dst_zone || '?'}</div>` : ''}</td>
         <td class="mono">${d.service}</td><td><span class="badge ${cls}">${label}</span></td>
-        <td class="nowrap">${d.rule ? html`${pos(d.rule_position)} ${d.rule}` : html`<span class="faint">—</span>`}</td><td class="num">${fmtNum(d.connections)}</td>
+        <td class="nowrap">${d.rule ? html`${pos(d.rule_position)} ${d.rule}` : html`<span class="faint">—</span>`}</td><td class="num">${fmtNum(d.flows)}</td>
         <td class="small"><span class="mono ra-addr" title="${[...d.sources, ...d.destinations].join(', ')}">${d.sources.slice(0, 2).join(', ')} → ${d.destinations.slice(0, 2).join(', ')}</span></td></tr>`;
     })}</tbody></table></div>`;
 }
@@ -381,27 +381,27 @@ function denyTab(a) {
 function mismatchTab(a) {
   const m = limited(a.mismatches);
   return html`<div class="ra-sub"><h3>Logged rule ≠ first-match rule</h3><span class="hint">Flows whose log names one rule while first-match evaluation of the imported ruleset picks another (hits are attributed to the logged rule).</span></div>
-    ${m.total ? html`<div class="table-wrap"><table class="tbl ra-tbl" id="ra-mismatch"><thead><tr><th>Logged rule</th><th>First match</th><th class="num">Flows</th><th class="num">Connections</th><th>Examples</th></tr></thead>
+    ${m.total ? html`<div class="table-wrap"><table class="tbl ra-tbl" id="ra-mismatch"><thead><tr><th>Logged rule</th><th>First match</th><th class="num">Flows</th><th>Examples</th></tr></thead>
       <tbody>${m.rows.map((x) => html`<tr><td>${pos(x.logged_position)} <b>${x.logged_rule}</b></td>
         <td>${x.evaluated_rule ? html`${pos(x.evaluated_position)} ${x.evaluated_rule} ${actionBadge(x.evaluated_action)}` : html`<span class="badge bad">implicit deny</span>`}</td>
-        <td class="num">${fmtNum(x.flows)}</td><td class="num">${fmtNum(x.connections)}</td>
+        <td class="num">${fmtNum(x.flows)}</td>
         <td class="small mono">${x.examples.slice(0, 2).map((e) => html`<div>${e.src_ip} → ${e.dst_ip} ${e.service}</div>`)}</td></tr>`)}</tbody></table></div>${more(m)}`
       : noRows('No disagreements between logged rule names and first-match evaluation.')}
     ${a.unknown_logged_rules.length ? html`<div class="ra-sub"><h3>Rule names in logs that are not in this ruleset</h3></div>
-      <div class="chips ra-chips">${a.unknown_logged_rules.map((u) => html`<span class="badge" title="${fmtNum(u.connections)} connections">${u.name} · ${fmtCompact(u.connections)}</span>`)}</div>` : ''}
+      <div class="chips ra-chips">${a.unknown_logged_rules.map((u) => html`<span class="badge" title="${fmtNum(u.flows)} flows">${u.name} · ${fmtCompact(u.flows)}</span>`)}</div>` : ''}
     ${a.zones_ignored.length ? html`<div class="ra-sub"><h3>Zones / interfaces not seen in flow data</h3><span class="hint">These rules' zone constraints were ignored during evaluation.</span></div>
       <div class="chips ra-chips">${a.zones_ignored.map((n) => html`<span class="badge">${n}</span>`)}</div>` : ''}`;
 }
 
 function rulesTab(a) {
   const m = limited(a.rules);
-  const max = Math.max(1, ...a.rules.map((r) => r.hits.connections));
+  const max = Math.max(1, ...a.rules.map((r) => r.hits.flows));
   const FLAG = { unused: 'warn', broad: 'warn', shadowed: '', conflicting: 'bad', disabled: '', unresolved: 'warn', 'zones-ignored': '' };
   return html`<div class="table-wrap"><table class="tbl ra-tbl" id="ra-rules"><thead><tr><th style="width:44px">#</th><th>Rule</th><th>Action</th><th>Zones</th><th>Source</th><th>Destination</th><th>Service</th><th style="width:130px">Hits</th><th>Last hit</th></tr></thead>
     <tbody>${m.rows.map((r) => html`<tr class="${r.enabled ? '' : 'faint'}"><td>${pos(r.position)}</td>
       <td class="nowrap"><b>${r.name}</b><div class="chips">${r.flags.map((f) => html`<span class="badge ${FLAG[f] || ''}">${f}</span>`)}</div></td>
       <td>${r.action === 'other' ? html`<span class="badge" title="${r.comment || ''}">not evaluated</span>` : actionBadge(r.action)}</td><td>${zones(r)}</td>
       <td>${list(r.src)}</td><td>${list(r.dst)}</td><td>${list(r.services)}</td>
-      <td><div class="ra-hit" title="${fmtNum(r.hits.connections)} connections in ${fmtNum(r.hits.flows)} flows (${fmtNum(r.hits.by_logged_name)} attributed by logged rule name)"><span class="ra-bar"><span style="width:${r.hits.connections ? Math.max(2, Math.round((r.hits.connections / max) * 100)) : 0}%"></span></span><span class="num small">${fmtCompact(r.hits.connections)}</span></div></td>
+      <td><div class="ra-hit" title="${fmtNum(r.hits.flows)} flows (${fmtNum(r.hits.by_logged_name)} attributed by logged rule name)"><span class="ra-bar"><span style="width:${r.hits.flows ? Math.max(2, Math.round((r.hits.flows / max) * 100)) : 0}%"></span></span><span class="num small">${fmtCompact(r.hits.flows)}</span></div></td>
       <td class="nowrap small ${r.hits.last_seen ? '' : 'faint'}" title="${r.hits.last_seen ? fmtDate(r.hits.last_seen) : ''}">${shortDate(r.hits.last_seen)}</td></tr>`)}</tbody></table></div>${more(m)}`;
 }

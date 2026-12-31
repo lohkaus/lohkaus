@@ -91,9 +91,9 @@ def test_fqdn_import_naming_and_no_double_count(client, session):
     _imp(client, [
         # firewall flow with SNI: counted in flows and named
         {"src_ip": "10.0.0.5", "dst_ip": "140.82.112.6", "dst_port": 443, "dst_fqdn": "API.GitHub.com.",
-         "connections": 3, "bytes": 300, "timestamp": T, "src_app": "ci"},
+         "timestamp": T, "src_app": "ci"},
         # same flow key without a name: the unnamed remainder
-        {"src_ip": "10.0.0.5", "dst_ip": "140.82.112.6", "dst_port": 443, "connections": 2, "bytes": 200,
+        {"src_ip": "10.0.0.5", "dst_ip": "140.82.112.6", "dst_port": 443,
          "timestamp": T},
         # firewall-only flow to an IP that DNS evidence names
         {"src_ip": "10.0.0.5", "dst_ip": "52.1.1.1", "dst_port": 443, "timestamp": T},
@@ -115,14 +115,14 @@ def test_fqdn_import_naming_and_no_double_count(client, session):
     assert r.json()["pairs"] == 3
 
     flows = session.query(Flow).all()
-    assert sum(f.connections for f in flows if f.dst_ip == "140.82.112.6") == 5
+    assert len([f for f in flows if f.dst_ip == "140.82.112.6"]) == 1
     assert not any(f.dst_ip in ("93.184.216.34", "") for f in flows)  # fqdn_only / no IP: not in flows
     assert {f.fqdn for f in session.query(FqdnFlow)} == {"api.github.com", "www.example.com",
                                                           "updates.vendor.example"}
 
     d = _dest(client)
-    gh = _row(d, "api.github.com")  # 3 named + the 2 unnamed connections, named by the observed name/IP pair
-    assert (gh["connections"], gh["resolved_by"], gh["application"], gh["port"]) == (5, "observed", "ci", 443)
+    gh = _row(d, "api.github.com")  # the same flow with and without a name counts once
+    assert (gh["flows"], gh["resolved_by"], gh["application"], gh["port"]) == (1, "observed", "ci", 443)
     s3 = _row(d, "s3.amazonaws.com")
     assert s3["resolved_by"] == "dns" and s3["dst_ips"] == ["52.1.1.1"]
     cdn = _row(d, "151.101.1.1")
@@ -322,7 +322,7 @@ def test_category_filter_rules_and_export(client):
     assert [r["destination"] for r in d["items"]] == ["api.logistics.example"]
     assert _row(d, "api.logistics.example")["category_source"] == "custom"
     assert [c["category"] for c in d["summary"]["by_category"]] == sorted(
-        ["partners", "file-sharing", "code-repository"])  # equal connections -> by name
+        ["partners", "file-sharing", "code-repository"])  # equal flows -> by name
     assert [r["destination"] for r in _dest(client, q="file-shar")["items"]] == ["www.dropbox.com"]
 
     client.post("/api/v1/egress/rules/bulk", json={"rules": [

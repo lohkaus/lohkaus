@@ -1,5 +1,5 @@
 // Cytoscape helpers shared by the flow map and the proposed-topology view.
-import { cssVar, categoricalScale, fmtCompact, fmtNum, fmtBytes, esc } from './util.js';
+import { cssVar, categoricalScale, fmtCompact, fmtNum, esc } from './util.js';
 
 export const hasCytoscape = () => typeof window.cytoscape === 'function';
 const hasFcose = () => {
@@ -25,22 +25,22 @@ export function collapseExternal(graph) {
   if (ext.size < 2) return graph;
   const ips = Array.from(ext.values()).map((n) => n.ip || n.label).filter(Boolean);
   const node = { id: 'external', label: `external (${ext.size})`, type: 'external', application: null, zone: null, subnet: null,
-    endpoint_count: ext.size, ip: null, ips, collapsed: true, connections: 0, bytes: 0 };
-  for (const n of ext.values()) { node.connections += n.connections || 0; node.bytes += n.bytes || 0; }
+    endpoint_count: ext.size, ip: null, ips, collapsed: true, flows: 0 };
+  for (const n of ext.values()) { node.flows += n.flows || 0; }
   const map = (id) => (ext.has(id) ? 'external' : id);
   const edges = new Map();
   for (const e of graph.edges || []) {
     const source = map(e.source), target = map(e.target);
     const id = `${source}->${target}`;
     let m = edges.get(id);
-    if (!m) { m = { id, source, target, connections: 0, bytes: 0, flow_count: 0, actions: [], services: [] }; edges.set(id, m); }
-    m.connections += e.connections || 0; m.bytes += e.bytes || 0; m.flow_count += e.flow_count || 0;
+    if (!m) { m = { id, source, target, flows: 0, actions: [], services: [] }; edges.set(id, m); }
+    m.flows += e.flows || 0;
     m.actions = Array.from(new Set([...m.actions, ...(e.actions || [])]));
     for (const k of ['crosses_zone', 'crosses_environment', 'border_unknown']) m[k] = !!(m[k] || e[k]);
     for (const k of ['src_zone', 'dst_zone', 'src_environment', 'dst_environment']) if (m[k] === undefined) m[k] = e[k];
     for (const sv of e.services || []) {
       const hit = m.services.find((x) => x.protocol === sv.protocol && x.port === sv.port);
-      if (hit) hit.connections += sv.connections || 0; else m.services.push({ ...sv });
+      if (hit) hit.flows += sv.flows || 0; else m.services.push({ ...sv });
     }
   }
   return { ...graph, nodes: [...graph.nodes.filter((n) => !ext.has(n.id)), node], edges: Array.from(edges.values()) };
@@ -79,7 +79,7 @@ export function buildElements(graph, opts = {}) {
   const colorKey = typeof opts.colorBy === 'function' ? opts.colorBy : (n) => keyOf(n, opts.colorBy || 'zone');
   const groupKey = typeof opts.groupBy === 'function' ? opts.groupBy : (n) => keyOf(n, opts.groupBy);
   const intra = new Map();
-  for (const e of edges) if (e.source === e.target) intra.set(e.source, (intra.get(e.source) || 0) + (e.connections || 0));
+  for (const e of edges) if (e.source === e.target) intra.set(e.source, (intra.get(e.source) || 0) + (e.flows || 0));
 
   const isGroupNode = (n) => n.type === 'group';
   const ckOf = (n) => (isGroupNode(n) && n.group_by && n.group_by === (opts.colorBy || 'zone') ? n.label : colorKey(n));
@@ -96,7 +96,7 @@ export function buildElements(graph, opts = {}) {
     els.push({ group: 'nodes', data: { id: `grp:${g}`, label: opts.groupLabel ? opts.groupLabel(g) : g, isGroup: true }, classes: 'group' });
   }
   for (const n of nodes) {
-    const ic = intra.get(n.id) || n.internal_connections || 0;
+    const ic = intra.get(n.id) || n.internal_flows || 0;
     const label = n.label || n.id;
     const grp = isGroupNode(n);
     const display = grp ? `${label} (${fmtNum(n.member_count || 0)})` : ic ? `${label}\n⟲ ${fmtCompact(ic)}` : label;
@@ -109,7 +109,7 @@ export function buildElements(graph, opts = {}) {
       data: {
         id: n.id, label, display, raw: n, intra: ic, type: n.type,
         color: n.type === 'external' ? externalColor : scale.colorOf(ck),
-        size: grp ? Math.min(120, 40 + 22 * Math.log10(1 + (n.member_count || 1))) : nodeSize(n.connections),
+        size: grp ? Math.min(120, 40 + 22 * Math.log10(1 + (n.member_count || 1))) : nodeSize(n.flows),
         parent: g ? `grp:${g}` : undefined,
       },
       classes: classes.join(' '),
@@ -130,25 +130,25 @@ export function buildElements(graph, opts = {}) {
     const cls = [edgeKind(e.actions)];
     if (list.length > 1) cls.push('bidir');
     if (opts.edgeClass) cls.push(opts.edgeClass(e));
-    els.push({ group: 'edges', data: { id: e.id || `${e.source}->${e.target}`, source: e.source, target: e.target, width: edgeWidth(e.connections), raw: e }, classes: cls.filter(Boolean).join(' ') });
+    els.push({ group: 'edges', data: { id: e.id || `${e.source}->${e.target}`, source: e.source, target: e.target, width: edgeWidth(e.flows), raw: e }, classes: cls.filter(Boolean).join(' ') });
   }
   return { elements: els, scale, groups };
 }
 
 /** Merge A->B and B->A into one edge (sums, union of actions/services, crossing flags OR-ed). */
 function mergeEdges(list) {
-  const [a] = list.slice().sort((x, y) => (y.connections || 0) - (x.connections || 0));
-  const m = { ...a, id: `${a.source}<->${a.target}`, connections: 0, bytes: 0, flow_count: 0, actions: [], services: [], parts: list, bidirectional: true };
+  const [a] = list.slice().sort((x, y) => (y.flows || 0) - (x.flows || 0));
+  const m = { ...a, id: `${a.source}<->${a.target}`, flows: 0, actions: [], services: [], parts: list, bidirectional: true };
   for (const e of list) {
-    m.connections += e.connections || 0; m.bytes += e.bytes || 0; m.flow_count += e.flow_count || 0;
+    m.flows += e.flows || 0;
     m.actions = Array.from(new Set([...m.actions, ...(e.actions || [])]));
     for (const k of ['crosses_zone', 'crosses_environment', 'border_unknown']) m[k] = !!(m[k] || e[k]);
     for (const sv of e.services || []) {
       const hit = m.services.find((x) => x.protocol === sv.protocol && x.port === sv.port);
-      if (hit) hit.connections += sv.connections || 0; else m.services.push({ ...sv });
+      if (hit) hit.flows += sv.flows || 0; else m.services.push({ ...sv });
     }
   }
-  m.services.sort((x, y) => (y.connections || 0) - (x.connections || 0));
+  m.services.sort((x, y) => (y.flows || 0) - (x.flows || 0));
   return m;
 }
 
@@ -255,11 +255,11 @@ export function runLayout(cy, opts = {}) {
  */
 export function groupedLayout(cy, { animate } = {}) {
   const CELL_W = 130, CELL_H = 100;
-  const conns = (n) => (n.data('raw') && n.data('raw').connections) || 0;
+  const flowsOf = (n) => (n.data('raw') && n.data('raw').flows) || 0;
   const local = new Map();
   const meta = [];
   cy.nodes(':parent').forEach((g) => {
-    const kids = g.children().sort((a, b) => conns(b) - conns(a));
+    const kids = g.children().sort((a, b) => flowsOf(b) - flowsOf(a));
     const n = kids.length;
     const cols = Math.max(1, Math.ceil(Math.sqrt(n * 1.6)));
     const rows = Math.ceil(n / cols);
@@ -278,7 +278,7 @@ export function groupedLayout(cy, { animate } = {}) {
     const a = topId(e.source()), b = topId(e.target());
     if (a === b) return;
     const k = a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`;
-    weights.set(k, (weights.get(k) || 0) + ((e.data('raw') && e.data('raw').connections) || 1));
+    weights.set(k, (weights.get(k) || 0) + ((e.data('raw') && e.data('raw').flows) || 1));
   });
   let ei = 0;
   weights.forEach((w, k) => {
@@ -351,24 +351,24 @@ function attachTooltip(cy, container) {
     }
     const r = d.raw || {};
     const lines = [`<b>${esc(d.label)}</b>`];
-    if (r.type === 'group') lines.push(`${esc(fmtNum(r.member_count))} members · ${esc(fmtNum(r.endpoint_count))} endpoints`, `internal: ${esc(fmtNum(r.internal_connections || 0))} conns`);
+    if (r.type === 'group') lines.push(`${esc(fmtNum(r.member_count))} members · ${esc(fmtNum(r.endpoint_count))} endpoints`, `internal: ${esc(fmtNum(r.internal_flows || 0))} flows`);
     else if (r.zone) lines.push(`zone: ${esc(r.zone)}`);
     if (r.environment) lines.push(`environment: ${esc(r.environment)}`);
     if (r.server_type) lines.push(`type: ${esc(r.server_type)}`);
     if (r.subnet) lines.push(`subnet: ${esc(r.subnet)}`);
-    if (r.connections !== undefined) lines.push(`connections: ${esc(fmtNum(r.connections))}`);
+    if (r.flows !== undefined) lines.push(`flows: ${esc(fmtNum(r.flows))}`);
     if (d.intra) lines.push(`intra-app: ${esc(fmtNum(d.intra))}`);
     show(evt, lines.join('<br>'));
   });
   cy.on('mouseover', 'edge', (evt) => {
     const d = evt.target.data();
     const r = d.raw || {};
-    const svc = (r.services || []).slice(0, 4).map((s) => `${esc(s.protocol)}/${esc(s.port ?? 'any')} · ${esc(fmtCompact(s.connections))}`).join('<br>');
+    const svc = (r.services || []).slice(0, 4).map((s) => `${esc(s.protocol)}/${esc(s.port ?? 'any')} · ${esc(fmtCompact(s.flows))}`).join('<br>');
     const src = evt.target.source().data('label'), dst = evt.target.target().data('label');
     const borders = [];
     if (r.crosses_zone) borders.push(`<span style="color:var(--edge-zone)">zone ${esc(r.src_zone)} → ${esc(r.dst_zone)}</span>`);
     if (r.crosses_environment) borders.push(`<span style="color:var(--edge-env)">env ${esc(r.src_environment)} → ${esc(r.dst_environment)}</span>`);
-    show(evt, `<b>${esc(src)} → ${esc(dst)}</b><br>${esc(fmtNum(r.connections))} conns · ${esc(fmtBytes(r.bytes))}${borders.length ? '<br>' + borders.join('<br>') : ''}${svc ? '<br><span style="color:var(--text-2)">' + svc + '</span>' : ''}`);
+    show(evt, `<b>${esc(src)} → ${esc(dst)}</b><br>${esc(fmtNum(r.flows))} flows${borders.length ? '<br>' + borders.join('<br>') : ''}${svc ? '<br><span style="color:var(--text-2)">' + svc + '</span>' : ''}`);
   });
   cy.on('mouseover', 'node', (evt) => {
     if (evt.target.data('isGroup') || cy.$('.faded').length) return; // search / selection highlight wins

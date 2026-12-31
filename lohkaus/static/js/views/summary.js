@@ -114,10 +114,9 @@ function sideCard(title, sub, s, base, d) {
         <div class="muted">requirements met</div>
         <div class="small ${s.findings ? '' : 'faint'}">${fmtNum(s.findings)} open finding${s.findings === 1 ? '' : 's'}${d.disabled_requirements ? html` <span class="faint">· ${d.disabled_requirements} disabled</span>` : ''}</div></div></div>
     <div class="sm-metrics">
-      ${metric('Risky-port connections across borders', sec.risky_connections, 'SMB, RDP, WinRM, SSH, Telnet… allowed between subnets, zones, environments or from the internet. Target: connections the target rules still allow on these ports.', b && b.risky_connections)}
-      ${metric('Risky paths', sec.risky_paths, base ? 'Allow rules on risky ports in the target rulebase' : 'Observed flows on risky ports that cross a border', b && b.risky_paths)}
+      ${metric('Risky paths', sec.risky_paths, base ? 'Allow rules on risky ports (SMB, RDP, WinRM, SSH, Telnet…) in the target rulebase' : 'Observed flows on risky ports (SMB, RDP, WinRM, SSH, Telnet…) between subnets, zones, environments or from the internet', b && b.risky_paths)}
       ${metric('Blast radius (avg. hosts reachable)', sec.mean_reach.lateral_hosts, 'Average number of hosts a compromised host can reach by lateral movement on risky ports', b && b.mean_reach.lateral_hosts, (v) => v.toFixed(1))}
-      ${metric('Traffic crossing subnets', sec.crossing_ratio, `${fmtNum(sec.crossing_connections)} of ${fmtNum(sec.total_connections)} connections pass a firewall boundary`, null, (v) => fmtPct(v))}
+      ${metric('Traffic crossing subnets', sec.crossing_ratio, `${fmtNum(sec.crossing_flows)} of ${fmtNum(sec.total_flows)} flows pass a firewall boundary`, null, (v) => fmtPct(v))}
       ${metric('Firewall rules needed', sec.firewall_rules, 'Subnet-to-subnet allow rules the layout needs for the observed traffic', null)}
       ${metric('Subnets', sec.subnets, 'Subnets with endpoints', null)}
       ${base ? metric('Endpoints re-addressed', sec.endpoints_moved, 'Servers that get a new IP address in the target', null) : ''}
@@ -146,7 +145,7 @@ function changeStrip(d) {
 
 function cell(x, kind) {
   if (!x) return html`<td class="faint">–</td>`;
-  const extra = kind === 'target' && x.blocked_connections ? html`<div class="faint small">${fmtNum(x.blocked_connections)} forbidden connection(s) denied by the target rules</div>` : '';
+  const extra = kind === 'target' && x.blocked_flows ? html`<div class="faint small">${fmtNum(x.blocked_flows)} forbidden flow(s) denied by the target rules</div>` : '';
   const detail = x.details && x.details.length ? html`<div class="faint small sm-detail" title="${x.details.join('\n')}">${x.details[0]}${x.findings > 1 ? ` (+${x.findings - 1} more)` : ''}</div>` : '';
   return html`<td>${x.met ? html`<span class="badge good">✓ Met</span>` : html`<span class="badge bad">✕ Not met · ${fmtNum(x.findings)}</span>`}${detail}${extra}</td>`;
 }

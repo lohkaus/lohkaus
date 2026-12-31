@@ -2,7 +2,7 @@
 // cloud regions, traffic between regions, and region migrations that refactor subnets on the way.
 // API: /api/v1/regions (see analysis/regions.py).
 import { api, getApplications } from '../api.js';
-import { debounce, html, setHTML, fmtNum, fmtBytes, loading, emptyState, toast, toastError, openModal, confirmDialog, formData, download } from '../util.js';
+import { debounce, html, setHTML, fmtNum, loading, emptyState, toast, toastError, openModal, confirmDialog, formData, download } from '../util.js';
 
 const TABS = [['overview', 'Regions'], ['migration', 'Migration']];
 const KINDS = [['on-prem', 'On-premises data centre'], ['private-cloud', 'Private cloud'], ['public-cloud', 'Public cloud']];
@@ -76,7 +76,7 @@ function renderOverview(body) {
       ${tile('Regions', fmtNum(s.regions), 'Data centres and cloud regions defined by an admin')}
       ${tile('Endpoints', fmtNum(s.endpoints), 'Internal servers in the inventory, with or without flows')}
       ${tile('Outside every range', fmtNum(s.unmapped_endpoints), 'Internal endpoints whose address is in no region range', s.unmapped_endpoints ? 'warn' : '', s.unmapped_endpoints ? html`<button class="btn small" type="button" data-outside>Show servers</button>` : '')}
-      ${tile('Cross-region', fmtNum(s.cross_region_connections), `${fmtBytes(s.cross_region_bytes)} between regions (internet counts as no region)`, '', s.connections ? `${Math.round(100 * s.cross_region_connections / s.connections)}% of connections` : '')}
+      ${tile('Cross-region', fmtNum(s.cross_region_flows), 'Flows between regions (internet counts as no region)', '', s.flows ? `${Math.round(100 * s.cross_region_flows / s.flows)}% of flows` : '')}
     </div>
     ${o.warnings.map((w) => html`<div class="callout warn small" style="margin-bottom:12px">${w}</div>`)}
     <div class="card" style="margin-bottom:16px">
@@ -92,9 +92,9 @@ function renderOverview(body) {
     ${s.unmapped_endpoints ? html`<div class="card flush" id="rg-outside" style="margin-bottom:16px;scroll-margin-top:12px"></div>` : ''}
     <div class="card flush" style="margin-bottom:16px">
       <div class="card-head" style="padding:12px 14px 0"><h2>Traffic between regions</h2></div>
-      ${o.matrix.length ? html`<div class="table-wrap"><table class="tbl" id="rg-matrix"><thead><tr><th>From</th><th>To</th><th class="right">Connections</th><th class="right">Bytes</th><th class="right">Server pairs</th><th>Top services</th></tr></thead>
-        <tbody>${o.matrix.map((p) => html`<tr><td><b>${p.source}</b></td><td><b>${p.target}</b></td><td class="right">${fmtNum(p.connections)}</td><td class="right">${fmtBytes(p.bytes)}</td><td class="right">${fmtNum(p.edges)}</td><td class="small muted">${svc(p.services)}</td></tr>`)}</tbody></table></div>`
-        : html`<div style="padding:0 14px 14px">${s.connections ? emptyState('No traffic between regions', 'Every connection stays inside one region.') : emptyState('No allowed traffic yet', 'Import flows to see the traffic between regions.')}</div>`}
+      ${o.matrix.length ? html`<div class="table-wrap"><table class="tbl" id="rg-matrix"><thead><tr><th>From</th><th>To</th><th class="right">Flows</th><th class="right">Server pairs</th><th>Top services</th></tr></thead>
+        <tbody>${o.matrix.map((p) => html`<tr><td><b>${p.source}</b></td><td><b>${p.target}</b></td><td class="right">${fmtNum(p.flows)}</td><td class="right">${fmtNum(p.edges)}</td><td class="small muted">${svc(p.services)}</td></tr>`)}</tbody></table></div>`
+        : html`<div style="padding:0 14px 14px">${s.flows ? emptyState('No traffic between regions', 'Every flow stays inside one region.') : emptyState('No allowed traffic yet', 'Import flows to see the traffic between regions.')}</div>`}
     </div>
     ${o.spanning_applications.length ? html`<div class="card flush"><div class="card-head" style="padding:12px 14px 0"><h2>Applications in more than one region</h2></div>
       <div class="table-wrap"><table class="tbl"><thead><tr><th>Application</th><th>Endpoints per region</th></tr></thead>
@@ -222,7 +222,7 @@ function regionCard(r) {
       <div><span class="num">${fmtNum(r.applications)}</span><span class="faint small">apps</span></div>
       <div><span class="num">${fmtNum(r.subnets)}</span><span class="faint small">subnets</span></div>
     </div>
-    <div class="small"><span title="Connections that stay inside the region">⟲ ${fmtNum(r.connections_within)}</span> · <span title="Connections to other regions">→ ${fmtNum(r.connections_out)}</span> · <span title="Connections from other regions">← ${fmtNum(r.connections_in)}</span></div>
+    <div class="small"><span title="Flows that stay inside the region">⟲ ${fmtNum(r.flows_within)}</span> · <span title="Flows to other regions">→ ${fmtNum(r.flows_out)}</span> · <span title="Flows from other regions">← ${fmtNum(r.flows_in)}</span></div>
     ${envChips(r.kind ? r.name : null)}
     ${r.ranges ? html`<div class="rg-ranges">${r.ranges.map((x) => html`<div class="small"><code>${x.cidr}</code> <span class="faint">${x.description || ''}${x.endpoints ? ` · ${x.endpoints}` : ''}</span></div>`)}</div>`
       : html`<div class="rg-ranges small faint">Addresses outside every range (including the internet)${r.top_subnets && r.top_subnets.length ? html`: ${r.top_subnets.slice(0, 4).map((t) => t.subnet).join(', ')}` : ''}</div>`}
@@ -343,8 +343,8 @@ function renderResult(out) {
       ${tile('Endpoints moving', fmtNum(s.endpoints), 'Servers that get a new address', '', `${fmtNum(s.applications)} applications`)}
       ${tile('Subnets', `${fmtNum(s.old_subnets)} → ${fmtNum(s.new_subnets)}`, 'Current subnets of what moves → new subnets in the target region')}
       ${tile('Address space', fmtNum(s.addresses_allocated), `Addresses allocated from ${m.target.ranges.join(', ')}`)}
-      ${tile('Cross-region', fmtNum(s.cross_region_after), 'Connections between regions after the move', diff > 0 ? 'warn' : '', html`<span class="${diff > 0 ? 'bad' : diff < 0 ? 'good' : ''}">${diff > 0 ? '+' : ''}${fmtNum(diff)} vs today</span>`)}
-      ${tile('Left behind', fmtNum(s.left_behind_connections), 'Connections that were inside one region and cross regions after the move', s.left_behind_connections ? 'warn' : '')}
+      ${tile('Cross-region', fmtNum(s.cross_region_after), 'Flows between regions after the move', diff > 0 ? 'warn' : '', html`<span class="${diff > 0 ? 'bad' : diff < 0 ? 'good' : ''}">${diff > 0 ? '+' : ''}${fmtNum(diff)} vs today</span>`)}
+      ${tile('Left behind', fmtNum(s.left_behind_flows), 'Flows that were inside one region and cross regions after the move', s.left_behind_flows ? 'warn' : '')}
     </div>
     ${m.warnings.map((w) => html`<div class="callout warn small" style="margin-bottom:12px">${w}</div>`)}
     <div class="card" style="margin-bottom:16px">
@@ -360,14 +360,14 @@ function renderResult(out) {
     <div class="grid cols-2" style="margin-bottom:16px">
       <div class="card flush"><div class="card-head" style="padding:12px 14px 0"><h2>Dependencies left behind</h2></div>
         <p class="muted small" style="padding:0 14px;margin:0 0 8px">Traffic that stays inside one region today and crosses regions after the move: latency, bandwidth and firewall rules to check.</p>
-        ${m.left_behind.length ? html`<div class="table-wrap"><table class="tbl" id="mig-left"><thead><tr><th>Moving</th><th>Peer (stays)</th><th class="right">Connections</th><th>Services</th></tr></thead>
-          <tbody>${m.left_behind.slice(0, 50).map((r) => html`<tr><td class="nowrap"><b>${r.moved}</b></td><td>${r.peer} <span class="faint small">${r.peer_region}</span></td><td class="right">${fmtNum(r.connections)}</td><td class="small muted">${svc(r.services)}</td></tr>`)}</tbody></table></div>`
+        ${m.left_behind.length ? html`<div class="table-wrap"><table class="tbl" id="mig-left"><thead><tr><th>Moving</th><th>Peer (stays)</th><th class="right">Flows</th><th>Services</th></tr></thead>
+          <tbody>${m.left_behind.slice(0, 50).map((r) => html`<tr><td class="nowrap"><b>${r.moved}</b></td><td>${r.peer} <span class="faint small">${r.peer_region}</span></td><td class="right">${fmtNum(r.flows)}</td><td class="small muted">${svc(r.services)}</td></tr>`)}</tbody></table></div>`
           : html`<div style="padding:0 14px 14px">${emptyState('Nothing left behind', 'No traffic that is local today becomes cross-region.')}</div>`}
       </div>
       <div class="card flush"><div class="card-head" style="padding:12px 14px 0"><h2>Consider moving along</h2></div>
         <p class="muted small" style="padding:0 14px;margin:0 0 8px">Applications that stay where they are but talk most to what moves.</p>
-        ${m.suggestions.length ? html`<div class="table-wrap"><table class="tbl" id="mig-sugg"><thead><tr><th>Application</th><th>Region</th><th class="right">Connections</th><th></th></tr></thead>
-          <tbody>${m.suggestions.slice(0, 15).map((r) => html`<tr><td><b>${r.label}</b> <span class="faint small">${r.endpoints} endpoint(s)</span></td><td class="small">${r.region}</td><td class="right">${fmtNum(r.connections)}</td>
+        ${m.suggestions.length ? html`<div class="table-wrap"><table class="tbl" id="mig-sugg"><thead><tr><th>Application</th><th>Region</th><th class="right">Flows</th><th></th></tr></thead>
+          <tbody>${m.suggestions.slice(0, 15).map((r) => html`<tr><td><b>${r.label}</b> <span class="faint small">${r.endpoints} endpoint(s)</span></td><td class="small">${r.region}</td><td class="right">${fmtNum(r.flows)}</td>
             <td class="right">${r.application ? html`<button class="btn small" type="button" data-add="${r.application}">+ Add</button>` : ''}</td></tr>`)}</tbody></table></div>`
           : html`<div style="padding:0 14px 14px">${emptyState('No other dependencies', '')}</div>`}
       </div>

@@ -367,7 +367,7 @@ function Import-NfvFlow {
         server sniffs the content.
         Objects (Import-Csv rows, hashtables, Export-NfvFlow output, objects you build) are sent in batches
         to POST /api/v1/flows/import. Property names are the canonical field names (src_ip, dst_ip,
-        dst_port, protocol, action, connections, bytes, ...); empty values are left out. For the internet
+        dst_port, protocol, action, first_seen, last_seen, ...); empty values are left out. For the internet
         egress view, dst_fqdn / url name the destination (dst_ip may then be empty) and fqdn_only = $true
         marks proxy / URL log records that must not be counted as flows.
         Invalid records are skipped and reported in Errors; valid ones are imported.
@@ -461,7 +461,7 @@ function Export-NfvFlow {
     .SYNOPSIS
         Exports flow records, to a file or as objects.
     .DESCRIPTION
-        GET /api/v1/flows/export: aggregated canonical records (connections = count). The output
+        GET /api/v1/flows/export: canonical records, one per flow. The output
         round-trips through Import-NfvFlow.
         With -Path the file is written in -Format, else the format of the extension (.csv, .json,
         .ndjson / .jsonl), else CSV. Without -Path the records are returned as objects.
@@ -470,7 +470,7 @@ function Export-NfvFlow {
     .EXAMPLE
         Export-NfvFlow -Path .\flows.csv
     .EXAMPLE
-        Export-NfvFlow -Source fw-dc1 | Where-Object action -eq deny | Sort-Object connections -Descending
+        Export-NfvFlow -Source fw-dc1 | Where-Object action -eq deny | Sort-Object last_seen -Descending
     #>
     [CmdletBinding()]
     param(
@@ -904,7 +904,7 @@ function Export-NfvRuleAnalysis {
     .SYNOPSIS
         Exports the latest rule analysis findings of a ruleset.
     .DESCRIPTION
-        CSV findings (type, severity, rule_position, rule, detail, connections, suggestion) to -Path or as
+        CSV findings (type, severity, rule_position, rule, detail, flows, suggestion) to -Path or as
         objects. With -Format json the full stored analysis is returned instead.
     .EXAMPLE
         Export-NfvRuleAnalysis -RulesetId 1 -Path .\findings.csv
@@ -942,7 +942,7 @@ function Get-NfvEgressDestination {
     .PARAMETER Summary
         Return the summary (totals, by_status, by_scope, by_category, applications, domains) instead of the items.
     .EXAMPLE
-        Get-NfvEgressDestination -Status unapproved | Format-Table application, destination, category, port, connections
+        Get-NfvEgressDestination -Status unapproved | Format-Table application, destination, category, port, flows
     .EXAMPLE
         Get-NfvEgressDestination -Application web-shop -Status unapproved | Add-NfvEgressRule
     .EXAMPLE

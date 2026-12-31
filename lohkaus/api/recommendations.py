@@ -32,7 +32,7 @@ class RecommendationRequest(BaseModel):
     headroom: float = Field(0.5, ge=0, le=10)
     use_ai: bool = True
     include_deny: bool = False
-    min_connections: int = Field(0, ge=0)
+    min_flows: int = Field(0, ge=0)
     source: str | None = None
     resolution: float = Field(1.0, gt=0, le=10, description="Higher = more, smaller subnets")
     core_services: Literal["auto", "confirmed", "off"] = Field(

@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { html, setHTML, fmtNum, fmtBytes, fmtCompact, fmtDate, loading, emptyState, toastError } from '../util.js';
+import { html, setHTML, fmtNum, fmtCompact, fmtDate, loading, emptyState, toastError } from '../util.js';
 
 export async function render(el) {
   setHTML(el, html`
@@ -18,13 +18,11 @@ export async function render(el) {
     const s = stats.value || {};
     const t = (label, value, title, extra = '') => html`<div class="tile ${extra}" title="${title || ''}"><div class="label">${label}</div><div class="value">${value}</div></div>`;
     setHTML(tiles, html`
-      ${t('Flows (aggregated)', fmtNum(s.flows))}
-      ${t('Connections', fmtCompact(s.total_connections), fmtNum(s.total_connections))}
-      ${t('Traffic', fmtBytes(s.total_bytes))}
+      ${t('Flows', fmtNum(s.flows))}
       ${t('Endpoints', fmtNum(s.endpoints))}
       ${t('Unmapped endpoints', fmtNum(s.unmapped_endpoints), 'Endpoints not assigned to an application', s.unmapped_endpoints ? 'warn' : '')}
-      ${t('Zone crossings', fmtCompact(s.zone_crossing_connections || 0), `${fmtNum(s.zone_crossing_connections || 0)} connections in ${fmtNum(s.zone_crossing_pairs || 0)} zone pairs cross a security zone border`)}
-      ${t('Environment crossings', fmtCompact(s.environment_crossing_connections || 0), `${fmtNum(s.environment_crossing_connections || 0)} connections in ${fmtNum(s.environment_crossing_pairs || 0)} environment pairs (e.g. test → prod)`, s.environment_crossing_connections ? 'warn' : '')}
+      ${t('Zone crossings', fmtCompact(s.zone_crossing_flows || 0), `${fmtNum(s.zone_crossing_flows || 0)} flows in ${fmtNum(s.zone_crossing_pairs || 0)} zone pairs cross a security zone border`)}
+      ${t('Environment crossings', fmtCompact(s.environment_crossing_flows || 0), `${fmtNum(s.environment_crossing_flows || 0)} flows in ${fmtNum(s.environment_crossing_pairs || 0)} environment pairs (e.g. test → prod)`, s.environment_crossing_flows ? 'warn' : '')}
       ${t('Applications', fmtNum(s.applications))}
       ${t('Sources', fmtNum(s.sources))}
       ${t('Policies', fmtNum(s.policies))}

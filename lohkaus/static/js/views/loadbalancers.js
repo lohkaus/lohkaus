@@ -172,8 +172,8 @@ function renderDetail() {
     <div class="tiles ra-tiles">
       ${tile('Frontends', html`${fmtNum(s.frontends)}<span class="ra-of"> · ${fmtNum(s.vips)} VIPs</span>`, `${s.virtual_servers} virtual servers in the config, ${s.frontends} reachable by clients`, '', 'frontends')}
       ${tile('DNS names', fmtNum(s.names), 'host names from content switching / routing rules, listeners and DNS records', '', 'dns')}
-      ${tile('Front leg', fmtCompact(s.front_connections), 'connections from clients to VIPs', '', 'e2e')}
-      ${tile('Back leg', fmtCompact(s.back_connections), 'connections from the load balancer (SNAT) to pool members', '', 'frontends')}
+      ${tile('Front leg', fmtCompact(s.front_flows), 'flows from clients to VIPs', '', 'e2e')}
+      ${tile('Back leg', fmtCompact(s.back_flows), 'flows from the load balancer (SNAT) to pool members', '', 'frontends')}
       ${tile('Unused', fmtNum(s.unused + s.no_backend_traffic), `${s.unused} without client traffic, ${s.no_backend_traffic} without backend traffic, ${s.disabled} disabled`, s.unused + s.no_backend_traffic ? 'warn' : '', 'frontends')}
       ${tile('VIP → app', fmtNum(s.suggestions), 'VIPs that serve a single application and can be mapped to it', s.suggestions ? 'warn' : '', 'mapping')}
     </div>
@@ -261,7 +261,7 @@ function renderTab(a) {
 function frontendsTab(a) {
   const m = limited(a.frontends);
   if (!m.total) return noRows('No addressable virtual servers in this configuration.');
-  return html`<div class="table-wrap"><table class="tbl ra-tbl" id="lb-frontends"><thead><tr><th>Virtual server</th><th>Type</th><th>VIP</th><th>Names</th><th>Status</th><th>Clients</th><th class="num" title="connections client → VIP">Front</th><th class="num" title="connections SNAT → pool members">Back</th><th>Backend apps</th><th style="width:28px"></th></tr></thead>
+  return html`<div class="table-wrap"><table class="tbl ra-tbl" id="lb-frontends"><thead><tr><th>Virtual server</th><th>Type</th><th>VIP</th><th>Names</th><th>Status</th><th>Clients</th><th class="num" title="flows client → VIP">Front</th><th class="num" title="flows SNAT → pool members">Back</th><th>Backend apps</th><th style="width:28px"></th></tr></thead>
     <tbody>${m.rows.map((fe) => {
       const key = fe.name;
       const open = st.expanded.has(key);
@@ -272,7 +272,7 @@ function frontendsTab(a) {
         <td class="mono nowrap">${vipText(fe)}</td><td>${list(fe.names, 2, '–')}</td>
         <td><span class="badge ${stCls}">${stLabel}</span></td>
         <td>${fe.clients.length ? list(fe.clients.map((c) => c.client), 2) : html`<span class="faint">–</span>`}</td>
-        <td class="num">${fmtNum(fe.front.connections)}</td><td class="num">${fmtNum(fe.back.connections)}</td>
+        <td class="num">${fmtNum(fe.front.flows)}</td><td class="num">${fmtNum(fe.back.flows)}</td>
         <td>${apps(fe.backend_apps)}</td><td class="faint">${open ? '▾' : '▸'}</td></tr>
       ${open ? html`<tr class="ra-expand"><td colspan="10">${entriesTable(fe)}</td></tr>` : ''}`;
     })}</tbody></table></div>${more(m)}`;
@@ -286,7 +286,7 @@ function entriesTable(fe) {
       <td class="nowrap">${e.pool || html`<span class="badge bad">missing</span>`}</td>
       <td>${e.members.length ? html`<div class="lb-members">${e.members.map((mb) => html`<span class="mono small ${mb.enabled === false ? 'faint' : ''}" title="${mb.name || ''}${mb.enabled === false ? ' (disabled)' : ''}">${mb.ip || mb.fqdn}${mb.port ? `:${mb.port}` : ''}${mb.app ? html` <span class="faint">${mb.app}</span>` : ''}${e.members_idle.includes(mb.ip) ? html` <span class="badge warn" title="no traffic from the load balancer seen">idle</span>` : ''}</span>`)}</div>` : html`<span class="faint">none</span>`}</td>
       <td><span class="small">${SNAT_LABEL[e.snat_mode] || e.snat_mode}</span>${e.snat && e.snat.length ? html`<div>${list(e.snat, 3)}</div>` : ''}</td>
-      <td class="num">${fmtNum(e.back.connections)}${e.back.exact ? '' : html`<div class="faint small" title="SNAT addresses unknown: every flow to the members counts">approx.</div>`}</td></tr>`)}</tbody></table>`;
+      <td class="num">${fmtNum(e.back.flows)}${e.back.exact ? '' : html`<div class="faint small" title="SNAT addresses unknown: every flow to the members counts">approx.</div>`}</td></tr>`)}</tbody></table>`;
 }
 
 function dnsTab(a) {
@@ -308,12 +308,12 @@ function dnsTab(a) {
 function e2eTab(a) {
   const m = limited(a.e2e);
   if (!m.total) return noRows('No client traffic to the VIPs of this configuration in the observed flows.');
-  return html`<div class="table-wrap"><table class="tbl ra-tbl" id="lb-e2e"><thead><tr><th>Client</th><th></th><th>Load balancer</th><th>Names</th><th></th><th>Backend applications</th><th class="num">Connections</th><th class="num" title="back-leg connections of the virtual server (all clients; SNAT hides who)">Back leg</th></tr></thead>
+  return html`<div class="table-wrap"><table class="tbl ra-tbl" id="lb-e2e"><thead><tr><th>Client</th><th></th><th>Load balancer</th><th>Names</th><th></th><th>Backend applications</th><th class="num">Flows</th><th class="num" title="back-leg flows of the virtual server (all clients; SNAT hides who)">Back leg</th></tr></thead>
     <tbody>${m.rows.map((r) => html`<tr>
       <td class="nowrap"><b>${r.client}</b>${r.client_ips > 1 ? html` <span class="faint small">${fmtNum(r.client_ips)} hosts</span>` : ''}</td><td class="faint">→</td>
       <td class="nowrap"><span class="mono">${r.vip ? `${r.vip}:${ports(r.ports)}` : 'anycast'}</span><div class="faint small">${r.frontend}</div></td>
       <td>${list(r.names, 2, '–')}</td><td class="faint">→</td><td>${apps(r.backend_apps)}</td>
-      <td class="num">${fmtNum(r.connections)}</td><td class="num">${fmtNum(r.back_connections)}</td></tr>`)}</tbody></table></div>${more(m)}`;
+      <td class="num">${fmtNum(r.flows)}</td><td class="num">${fmtNum(r.back_flows)}</td></tr>`)}</tbody></table></div>${more(m)}`;
 }
 
 function rulesTab(a) {
@@ -326,15 +326,15 @@ function rulesTab(a) {
       <td>${list(r.sources, 3)}${r.source_apps && r.source_apps.length ? html`<div class="faint small">${r.source_apps.slice(0, 3).join(', ')}</div>` : ''}${r.snat_mode === 'none' ? html`<div class="faint small">client IP kept</div>` : ''}</td>
       <td>${list(r.destinations, 3)}${r.destination_apps && r.destination_apps.length ? html`<div class="faint small">${r.destination_apps.join(', ')}</div>` : ''}</td>
       <td class="mono nowrap">${r.protocol}/${ports(r.ports)}</td>
-      <td class="num">${r.observed ? fmtNum(r.connections) : html`<span class="badge warn" title="no matching traffic in the observed flows">not seen</span>`}</td></tr>`)}</tbody></table></div>${more(m)}`;
+      <td class="num">${r.observed ? fmtNum(r.flows) : html`<span class="badge warn" title="no matching traffic in the observed flows">not seen</span>`}</td></tr>`)}</tbody></table></div>${more(m)}`;
 }
 
 function unmatchedTab(a) {
   const m = limited(a.unmatched);
   if (!m.total) return noRows('All traffic to the VIPs uses ports a virtual server listens on.');
-  return html`<div class="table-wrap"><table class="tbl ra-tbl" id="lb-unmatched"><thead><tr><th>VIP</th><th>Service</th><th>Action</th><th class="num">Sources</th><th class="num">Connections</th></tr></thead>
+  return html`<div class="table-wrap"><table class="tbl ra-tbl" id="lb-unmatched"><thead><tr><th>VIP</th><th>Service</th><th>Action</th><th class="num">Sources</th><th class="num">Flows</th></tr></thead>
     <tbody>${m.rows.map((r) => html`<tr><td class="mono">${r.vip}</td><td class="mono">${r.protocol}/${r.port < 0 ? '–' : r.port}</td>
-      <td><span class="badge ${r.action === 'deny' ? 'bad' : ''}">${r.action}</span></td><td class="num">${fmtNum(r.sources)}</td><td class="num">${fmtNum(r.connections)}</td></tr>`)}</tbody></table></div>${more(m)}`;
+      <td><span class="badge ${r.action === 'deny' ? 'bad' : ''}">${r.action}</span></td><td class="num">${fmtNum(r.sources)}</td><td class="num">${fmtNum(r.flows)}</td></tr>`)}</tbody></table></div>${more(m)}`;
 }
 
 function mappingTab(a) {

@@ -8,8 +8,7 @@ Check Point CEF labels):
 
 Keys used: action, src, dst, s_port, service (port number, or a name such as
 ``https``), service_id, proto, origin / originsicname (device), rule_name / rule,
-inzone / outzone, ifname, time (epoch), client_inbound/outbound_bytes,
-client_inbound/outbound_packets, bytes, packets, src_machine_name, dst_machine_name,
+inzone / outzone, ifname, time (epoch), src_machine_name, dst_machine_name,
 appi_name. Actions Accept/Allow -> allow, Drop/Reject/Block/Prevent -> deny.
 Logs without src/dst (e.g. "Key Install", audit) are skipped.
 """
@@ -19,7 +18,7 @@ from __future__ import annotations
 from typing import List
 
 from ..common import parse_colon_kv, parse_epoch, parse_kv, parse_timestamp, port_value
-from .base import Parser, make_record, register, sum_ints
+from .base import Parser, make_record, register
 
 
 @register
@@ -52,9 +51,6 @@ class CheckPointParser(Parser):
         rec = make_record(
             env, kv.get("src"), kv.get("dst"), kv.get("s_port"), dport, kv.get("proto") or "tcp",
             kv.get("action"),
-            bytes_=kv.get("bytes") or sum_ints(kv.get("client_inbound_bytes"), kv.get("client_outbound_bytes")),
-            packets=kv.get("packets") or sum_ints(kv.get("client_inbound_packets"),
-                                                  kv.get("client_outbound_packets")),
             timestamp=ts or env.timestamp,
             src_zone=kv.get("inzone"), dst_zone=kv.get("outzone"),
             rule=kv.get("rule_name") or kv.get("rule"), application_hint=app_hint,

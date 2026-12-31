@@ -38,19 +38,13 @@ export function fmtNum(n) {
   return x.toLocaleString('en-US');
 }
 export function fmtCompact(n) {
+  if (n === undefined) return '–';  // e.g. results saved before the field existed
   const x = Number(n || 0);
   if (Math.abs(x) < 1000) return String(Math.round(x));
   const units = ['k', 'M', 'G', 'T'];
   let v = x, i = -1;
   while (Math.abs(v) >= 1000 && i < units.length - 1) { v /= 1000; i++; }
   return (v >= 100 ? v.toFixed(0) : v.toFixed(1)).replace(/\.0$/, '') + units[i];
-}
-export function fmtBytes(n) {
-  let x = Number(n || 0);
-  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
-  let i = 0;
-  while (x >= 1024 && i < units.length - 1) { x /= 1024; i++; }
-  return (i === 0 ? String(x) : x.toFixed(x >= 100 ? 0 : 1)) + ' ' + units[i];
 }
 export function fmtPct(r, digits = 1) {
   if (r === null || r === undefined || !isFinite(Number(r))) return '–';

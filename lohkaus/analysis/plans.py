@@ -15,7 +15,7 @@ without a CIDR get one from ``base_cidr`` that overlaps neither another plan sub
 current subnet.
 
 Every layout (current, a recommendation, a plan) is evaluated the same way on the
-*endpoint-level* flow graph, so the numbers are directly comparable: connections inside vs
+*endpoint-level* flow graph, so the numbers are directly comparable: flows inside vs
 across subnets, the allow rules the layout needs (``firewall.build_rules``), subnet-to-subnet
 links for drawing, and the segmentation requirements the layout breaks.
 """
@@ -414,7 +414,7 @@ def evaluate(
         si, ti = ip_of.get(s), ip_of.get(t)
         if si is None and ti is None:
             continue
-        c = float(e.get("connections") or 0)
+        c = float(e.get("flows") or 0)
         actions = e.get("actions")
         allowed = (not actions) or ("allow" in actions)
         sep, tep = index.get(si) if si else None, index.get(ti) if ti else None
@@ -432,8 +432,8 @@ def evaluate(
                 if x != firewall.EXTERNAL:
                     sub_boundary[x] += c
             la, lb = _app_label(sep, nodes.get(s), s), _app_label(tep, nodes.get(t), t)
-            link = links.setdefault((sa, sb), {"connections": 0.0, "services": Counter(), "pairs": Counter()})
-            link["connections"] += c
+            link = links.setdefault((sa, sb), {"flows": 0.0, "services": Counter(), "pairs": Counter()})
+            link["flows"] += c
             link["pairs"][f"{la}->{lb}"] += c
             denied = any(a == _zone(sep) and b == _zone(tep) for _n, a, b in prob.deny)
             blocked: set = set()
@@ -468,18 +468,18 @@ def evaluate(
                         rec["ext"].add(str(n.get("ip") or n.get("label") or nid))
             for sv in e.get("services") or []:
                 key = (_proto(sv.get("protocol")), _port(sv.get("port")))
-                link["services"][key] += float(sv.get("connections") or 0)
+                link["services"][key] += float(sv.get("flows") or 0)
                 if allowed and not denied and key not in blocked:
-                    fw[(sa, sb)]["services"][key] += float(sv.get("connections") or 0)
+                    fw[(sa, sb)]["services"][key] += float(sv.get("flows") or 0)
             if not e.get("services") and allowed and not denied:
                 fw[(sa, sb)]["services"][("any", None)] += c
         if pair_acc is not None and si and ti:
             ka, kb = sep["key"], tep["key"]
-            p = pair_acc.setdefault((ka, kb), {"connections": 0.0, "services": Counter(), "layouts": {}})
+            p = pair_acc.setdefault((ka, kb), {"flows": 0.0, "services": Counter(), "layouts": {}})
             if lay.label == "current":
-                p["connections"] += c
+                p["flows"] += c
                 for sv in e.get("services") or []:
-                    p["services"][(_proto(sv.get("protocol")), _port(sv.get("port")))] += float(sv.get("connections") or 0)
+                    p["services"][(_proto(sv.get("protocol")), _port(sv.get("port")))] += float(sv.get("flows") or 0)
             pl = p["layouts"].setdefault(lay.label, {"crossing": 0.0, "subnets": Counter()})
             if sa != sb:
                 pl["crossing"] += c
@@ -488,7 +488,7 @@ def evaluate(
     flows = [
         {
             "src_subnet": sa, "dst_subnet": sb,
-            "services": [{"protocol": p, "port": port, "connections": cc} for (p, port), cc in sorted(
+            "services": [{"protocol": p, "port": port, "flows": cc} for (p, port), cc in sorted(
                 rec["services"].items(), key=lambda kv: (kv[0][0], -1 if kv[0][1] is None else kv[0][1]))],
             "applications": sorted(rec["pairs"]),
             "external_addresses": sorted(rec["ext"]),
@@ -517,17 +517,17 @@ def evaluate(
             "environments": sorted(envs),
             "applications": apps,
             "endpoint_count": len(ips),
-            "intra_connections": int(round(sub_intra.get(name, 0.0))),
-            "boundary_connections": int(round(sub_boundary.get(name, 0.0))),
+            "intra_flows": int(round(sub_intra.get(name, 0.0))),
+            "boundary_flows": int(round(sub_boundary.get(name, 0.0))),
             **({"auto_cidr": True} if meta.get("auto_cidr") else {}),
         })
 
     out_links = []
-    for (sa, sb), link in sorted(links.items(), key=lambda kv: -kv[1]["connections"]):
+    for (sa, sb), link in sorted(links.items(), key=lambda kv: -kv[1]["flows"]):
         out_links.append({
             "source": sa, "target": sb,
-            "connections": int(round(link["connections"])),
-            "services": [{"protocol": p, "port": port, "connections": int(round(cc))}
+            "flows": int(round(link["flows"])),
+            "services": [{"protocol": p, "port": port, "flows": int(round(cc))}
                          for (p, port), cc in link["services"].most_common(MAX_LINK_SERVICES)],
             "applications": [k for k, _ in link["pairs"].most_common(10)],
         })
@@ -538,11 +538,11 @@ def evaluate(
     return {
         "label": lay.label,
         "metrics": {
-            "total_connections": int(round(total)),
-            "intra_subnet_connections": int(round(intra)),
-            "inter_subnet_connections": int(round(inter)),
+            "total_flows": int(round(total)),
+            "intra_subnet_flows": int(round(intra)),
+            "inter_subnet_flows": int(round(inter)),
             "crossing_ratio": round(inter / total, 4) if total else 0.0,
-            "external_connections": int(round(external)),
+            "external_flows": int(round(external)),
             "subnet_count": sum(1 for s in used if s["kind"] != "host"),
             "host_subnets": sum(1 for s in used if s["kind"] == "host"),
             "firewall_rule_count": sum(1 for r in rules if r["action"] == "allow"),
@@ -608,9 +608,9 @@ def compare(
     # movable items
     traffic: Counter = Counter()
     for (ka, kb), p in pair_acc.items():
-        traffic[ka] += p["connections"]
+        traffic[ka] += p["flows"]
         if kb != ka:
-            traffic[kb] += p["connections"]
+            traffic[kb] += p["flows"]
     items: dict[str, dict[str, Any]] = {}
     assignments = (plan or {}).get("assignments") or {}
     for ip in sorted(index):
@@ -618,7 +618,7 @@ def compare(
         it = items.setdefault(ep["key"], {
             "key": ep["key"], "label": ep["application"] or ep["label"], "application": ep["application"],
             "zones": Counter(), "environments": Counter(), "endpoint_count": 0, "ips": [],
-            "connections": int(round(traffic.get(ep["key"], 0.0))),
+            "flows": int(round(traffic.get(ep["key"], 0.0))),
             "assigned": assignments.get(ep["key"]), "overrides": {}, "endpoints": [],
             **{label: Counter() for label in layouts},
         })
@@ -640,7 +640,7 @@ def compare(
                 **{label: lay.subnet_of[ip] for label, lay in layouts.items()},
             })
     nodes = []
-    for it in sorted(items.values(), key=lambda x: (-x["connections"], x["label"])):
+    for it in sorted(items.values(), key=lambda x: (-x["flows"], x["label"])):
         row = {k: v for k, v in it.items() if k not in ("zones", "environments", *layouts)}
         row["zone"] = it["zones"].most_common(1)[0][0] if it["zones"] else None
         row["environment"] = it["environments"].most_common(1)[0][0] if it["environments"] else None
@@ -665,11 +665,11 @@ def compare(
             continue
         pairs.append({
             "source": labels.get(ka, ka), "target": labels.get(kb, kb), "source_key": ka, "target_key": kb,
-            "connections": int(round(p["connections"])),
+            "flows": int(round(p["flows"])),
             "services": [firewall_service_label(pr, port) for (pr, port), _ in p["services"].most_common(3)],
             **lay_out,
         })
-    pairs.sort(key=lambda x: (-x["connections"], x["source"], x["target"]))
+    pairs.sort(key=lambda x: (-x["flows"], x["source"], x["target"]))
     return {"layouts": evals, "nodes": nodes, "pairs": pairs[:MAX_PAIRS], "pair_count": len(pairs),
             "endpoint_count": len(index), "notes": list(prob.notes)}
 

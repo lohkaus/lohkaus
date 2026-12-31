@@ -10,21 +10,19 @@ const COLUMNS = [
   ['dst_port', 'int', 'Destination port; empty or -1 if not applicable'],
   ['protocol', 'str/int', 'tcp, udp, icmp… or IANA number'],
   ['action', 'str', 'allow / deny (accept, permit, drop, reject… are normalised)'],
-  ['connections', 'int', 'Sessions this row represents (default 1)'],
-  ['bytes, packets', 'int', 'Traffic volume (default 0)'],
-  ['first_seen, last_seen, timestamp', 'ISO-8601', 'timestamp fills first/last_seen when missing'],
+  ['first_seen, last_seen, timestamp', 'ISO-8601', 'timestamp fills first/last_seen when missing; without any of them the import time is used'],
   ['src_hostname, dst_hostname', 'str', 'Stored on the endpoint'],
   ['src_app, dst_app', 'str', 'Application name — auto-created, endpoint mapped to it'],
   ['src_zone, dst_zone', 'str', 'Firewall zone names'],
   ['device, rule, application_hint', 'str', 'Informational'],
   ['source', 'str', 'Per-row source override'],
 ];
-const TEMPLATE_HEADER = ['src_ip', 'dst_ip', 'src_port', 'dst_port', 'protocol', 'action', 'connections', 'bytes', 'packets', 'first_seen', 'last_seen',
+const TEMPLATE_HEADER = ['src_ip', 'dst_ip', 'src_port', 'dst_port', 'protocol', 'action', 'first_seen', 'last_seen',
   'src_hostname', 'dst_hostname', 'src_app', 'dst_app', 'src_zone', 'dst_zone', 'device', 'rule', 'application_hint'];
 const TEMPLATE_ROWS = [
-  ['10.10.1.15', '10.20.3.40', '51544', '5432', 'tcp', 'allow', '120', '845000', '2100', '2026-12-01T08:00:00Z', '2026-12-01T09:00:00Z', 'web-01', 'db-01', 'webshop', 'orders-db', 'dmz', 'data', 'fw-edge-1', 'web-to-db', 'postgres'],
-  ['10.10.1.16', '10.30.0.10', '40122', '443', 'tcp', 'allow', '42', '120300', '600', '2026-12-01T08:00:00Z', '2026-12-01T09:00:00Z', 'web-02', 'pay-01', 'webshop', 'payments', 'dmz', 'pci', 'fw-edge-1', 'web-to-pci', 'ssl'],
-  ['192.0.2.77', '10.10.1.15', '61000', '22', 'tcp', 'deny', '9', '540', '9', '2026-12-01T08:12:00Z', '', '', 'web-01', '', 'webshop', 'outside', 'dmz', 'fw-edge-1', 'default-deny', 'ssh'],
+  ['10.10.1.15', '10.20.3.40', '51544', '5432', 'tcp', 'allow', '2026-12-01T08:00:00Z', '2026-12-01T09:00:00Z', 'web-01', 'db-01', 'webshop', 'orders-db', 'dmz', 'data', 'fw-edge-1', 'web-to-db', 'postgres'],
+  ['10.10.1.16', '10.30.0.10', '40122', '443', 'tcp', 'allow', '2026-12-01T08:00:00Z', '2026-12-01T09:00:00Z', 'web-02', 'pay-01', 'webshop', 'payments', 'dmz', 'pci', 'fw-edge-1', 'web-to-pci', 'ssl'],
+  ['192.0.2.77', '10.10.1.15', '61000', '22', 'tcp', 'deny', '2026-12-01T08:12:00Z', '', '', 'web-01', '', 'webshop', 'outside', 'dmz', 'fw-edge-1', 'default-deny', 'ssh'],
 ];
 const csvCell = (v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 export const templateCsv = () => [TEMPLATE_HEADER, ...TEMPLATE_ROWS].map((r) => r.map(csvCell).join(',')).join('\n') + '\n';
@@ -81,7 +79,7 @@ export async function render(el) {
         <div class="card hidden" id="akv-card">
           <h2>Import from Akvorado</h2>
           <p class="muted small">Reads NetFlow / IPFIX / sFlow that Akvorado collected
-            from routers and switches (<span id="akv-host"></span>). Replies are folded into their requests and volumes are scaled by the sampling rate.
+            from routers and switches (<span id="akv-host"></span>). Replies are folded into their requests.
             The data is <b>sampled</b>: rare flows can be missing, so keep firewall logs as a source before generating rules.
             Without a start time the import continues from the newest flow already imported for the source.</p>
           <form id="akv-form">

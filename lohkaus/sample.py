@@ -171,10 +171,6 @@ SERVER_OVERRIDES: dict[tuple[str, int], dict[str, str]] = {
 }
 SERVER_FIELDS = ["name", "ip", "server_type", "environment", "zone", "application", "owner", "description"]
 
-AVG_BYTES = {443: 60_000, 80: 20_000, 8080: 40_000, 5432: 25_000, 1433: 30_000, 3306: 20_000, 6379: 2_000,
-             9092: 80_000, 389: 3_000, 636: 4_000, 53: 200, 123: 90, 22: 50_000, 3389: 400_000, 161: 600,
-             162: 300, 514: 1_500, -1: 128}
-
 
 @dataclass
 class Host:
@@ -281,7 +277,7 @@ def generate_records(
     include_apps: bool = True,
     end: datetime | None = None,
 ) -> list[dict[str, Any]]:
-    """Generate ``count`` canonical flow records (one session each), deterministic for a seed."""
+    """Generate ``count`` canonical flow records, deterministic for a seed."""
     env = build_environment(seed)
     rng = random.Random(seed + 1)
     end = end or datetime(2026, 12, 1, tzinfo=timezone.utc)
@@ -294,9 +290,6 @@ def generate_records(
         src = rng.choice(env.by_group[src_g])
         candidates = [h for h in env.by_group[dst_g] if h.ip != src.ip] or env.by_group[dst_g]
         dst = rng.choice(candidates)
-        avg = AVG_BYTES.get(port, 10_000)
-        nbytes = 0 if action == "deny" else int(rng.lognormvariate(0, 0.8) * avg)
-        packets = max(1, nbytes // 900) if nbytes else rng.randint(1, 3)
         ts = start + timedelta(seconds=rng.randrange(span))
         edge = "internet" in (src.group, dst.group) or "partner" in (src.group, dst.group)
         rec: dict[str, Any] = {
@@ -306,9 +299,6 @@ def generate_records(
             "dst_port": port if port >= 0 else None,
             "protocol": proto,
             "action": action,
-            "connections": 1,
-            "bytes": nbytes,
-            "packets": packets,
             "timestamp": ts.isoformat(),
             "src_hostname": src.hostname,
             "dst_hostname": dst.hostname,
@@ -417,8 +407,7 @@ def generate_egress_records(count: int = 1500, seed: int = 42, days: int = 7,
         ts = end - timedelta(seconds=rng.randrange(int(window.total_seconds())))
         out.append({
             "src_ip": src.ip, "dst_ip": rng.choice(ips[fqdn]), "dst_fqdn": fqdn, "dst_port": port,
-            "protocol": "udp" if port == 123 else "tcp", "action": action, "connections": 1,
-            "bytes": 0 if action == "deny" else int(rng.lognormvariate(0, 0.8) * AVG_BYTES.get(port, 20_000)),
+            "protocol": "udp" if port == 123 else "tcp", "action": action,
             "timestamp": ts.isoformat(), "device": "proxy-01", "fqdn_only": True,
         })
     return out

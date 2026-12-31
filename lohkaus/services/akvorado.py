@@ -11,9 +11,6 @@ One query per time window does the heavy lifting inside ClickHouse:
   TCP / UDP / SCTP a record whose source port is lower than its destination port is
   treated as the reply and flipped, so the server side (the lower port) ends up as
   ``dst_ip`` / ``dst_port`` and every conversation is one edge.
-* **Sampling.** ``Bytes`` and ``Packets`` are multiplied by ``SamplingRate`` (as
-  Akvorado's console does). ``connections`` is the number of request-direction flow
-  records, an estimate only: NetFlow has no session count.
 * **Action.** IPFIX ``forwardingStatus`` 128-191 (dropped) -> ``deny``, 192-255
   (consumed by the device) -> ``unknown``, everything else (forwarded, or not
   reported = 0) -> ``allow``.
@@ -22,7 +19,8 @@ One query per time window does the heavy lifting inside ClickHouse:
 
 Only the raw table has addresses and ports; Akvorado keeps it 15 days by default.
 Imports are incremental: without ``since`` the window starts at the newest
-``last_seen`` already stored for the source, so repeated runs do not double counters.
+``last_seen`` already stored for the source, so repeated runs read only what is new. Rows come
+oldest first: after a run that hit the row cap, the next one continues where it stopped.
 """
 
 from __future__ import annotations
@@ -37,7 +35,7 @@ import httpx
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import Flow, Source
+from ..models import FlowSource, Source
 from ..schemas import ImportResult
 from .ingest import as_utc, ingest_records
 
@@ -90,13 +88,10 @@ SELECT
     ExporterName AS device,
     any(if(rev, DstNetName, SrcNetName)) AS src_net,
     any(if(rev, SrcNetName, DstNetName)) AS dst_net,
-    greatest(countIf(NOT rev), 1) AS connections,
-    sum(Bytes * SamplingRate) AS bytes,
-    sum(Packets * SamplingRate) AS packets,
     formatDateTime(min(TimeReceived), '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS first_seen,
     formatDateTime(max(TimeReceived), '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS last_seen
 FROM (
-    SELECT TimeReceived, SrcAddr, DstAddr, SrcPort, DstPort, Proto, Bytes, Packets, SamplingRate,
+    SELECT TimeReceived, SrcAddr, DstAddr, SrcPort, DstPort, Proto,
            ForwardingStatus, ExporterName, SrcNetName, DstNetName,
            Proto IN (6, 17, 132) AS ported,
            ported AND SrcPort != 0 AND SrcPort < DstPort AS rev
@@ -104,7 +99,7 @@ FROM (
     WHERE TimeReceived > {{since:DateTime}} AND TimeReceived <= {{until:DateTime}}
 )
 GROUP BY src_ip, dst_ip, protocol, dst_port, action, device
-ORDER BY bytes DESC
+ORDER BY last_seen
 LIMIT {int(max_rows)}
 FORMAT JSONEachRow
 """.strip()
@@ -158,9 +153,6 @@ def rows_to_records(rows: list[dict], netname_as: str = "none") -> Iterator[dict
             "protocol": row.get("protocol"),
             "dst_port": int(row.get("dst_port") if row.get("dst_port") is not None else -1),
             "action": row.get("action") or "allow",
-            "connections": int(row.get("connections") or 1),
-            "bytes": int(row.get("bytes") or 0),
-            "packets": int(row.get("packets") or 0),
             "first_seen": row.get("first_seen"),
             "last_seen": row.get("last_seen"),
         }
@@ -178,7 +170,7 @@ def last_imported(db: Session, source: str) -> datetime | None:
     sid = db.scalar(select(Source.id).where(Source.name == source))
     if sid is None:
         return None
-    return as_utc(db.scalar(select(func.max(Flow.last_seen)).where(Flow.source_id == sid)))
+    return as_utc(db.scalar(select(func.max(FlowSource.last_seen)).where(FlowSource.source_id == sid)))
 
 
 def resolve_window(

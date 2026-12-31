@@ -17,8 +17,8 @@ def ep(ip, app=None, zone=None, subnet=None, env=None, ext=False):
 
 
 def edge(a, b, c, port=443, actions=("allow",)):
-    return {"source": f"ip:{a}", "target": f"ip:{b}", "connections": c, "actions": list(actions),
-            "services": [{"protocol": "tcp", "port": port, "connections": c}]}
+    return {"source": f"ip:{a}", "target": f"ip:{b}", "flows": c, "actions": list(actions),
+            "services": [{"protocol": "tcp", "port": port, "flows": c}]}
 
 
 def graph():
@@ -38,8 +38,8 @@ def test_current_layout_metrics():
     res = plans.compare(graph(), [], None)
     cur = res["layouts"]["current"]
     m = cur["metrics"]
-    assert m["total_connections"] == 910 and m["inter_subnet_connections"] == 910
-    assert m["external_connections"] == 900
+    assert m["total_flows"] == 910 and m["inter_subnet_flows"] == 910
+    assert m["external_flows"] == 900
     assert m["subnet_count"] == 3 and m["host_subnets"] == 1
     assert res["layouts"]["plan"] is None and res["layouts"]["recommendation"] is None
     assert any("no current subnet" in w for w in cur["warnings"])
@@ -50,7 +50,7 @@ def test_plan_moves_reduce_crossing_and_rules():
             "assignments": {"app:web": "frontend", "app:api": "frontend"}}
     res = plans.compare(graph(), [], plan)
     p, cur = res["layouts"]["plan"], res["layouts"]["current"]
-    assert p["metrics"]["intra_subnet_connections"] == 600
+    assert p["metrics"]["intra_subnet_flows"] == 600
     assert p["metrics"]["crossing_ratio"] < cur["metrics"]["crossing_ratio"]
     assert p["metrics"]["firewall_rule_count"] < cur["metrics"]["firewall_rule_count"]
     assert p["metrics"]["endpoints_moved"] == 3
@@ -92,7 +92,7 @@ def test_move_single_server_without_its_application():
     res = plans.compare(graph(), [], plan)
     m = res["layouts"]["plan"]["metrics"]
     assert m["endpoints_moved"] == 1
-    assert m["intra_subnet_connections"] == 500  # web-1 -> api now stays inside 10.2.0.0/24 ("api-side")
+    assert m["intra_subnet_flows"] == 500  # web-1 -> api now stays inside 10.2.0.0/24 ("api-side")
     pair = next(x for x in res["pairs"] if x["source"] == "web" and x["target"] == "api")
     assert pair["current"]["crossing"] == 600 and pair["plan"]["crossing"] == 100
 
@@ -132,7 +132,7 @@ def test_recommendation_layout_and_seed():
            "assignments": {"web": "front", "api": "front", "db": "data"}}
     res = plans.compare(graph(), [], None, rec)
     r = res["layouts"]["recommendation"]
-    assert r["metrics"]["intra_subnet_connections"] == 600
+    assert r["metrics"]["intra_subnet_flows"] == 600
     assert any("not in the recommendation" in w for w in r["warnings"])  # the unmapped endpoint
     seeded = plans.seed_plan(graph(), "recommendation", rec)
     assert seeded["assignments"] == {"app:api": "front", "app:db": "data", "app:web": "front"}
@@ -243,8 +243,8 @@ def test_summary_requirements_today_vs_target():
     assert req["PCI isolation"]["change"] == "fixed"
     # web (dmz) -> api (app) traffic is allowed today: forbidden; the target rules deny it
     dmz = req["No DMZ to data"]
-    assert not dmz["current"]["met"] and dmz["current"]["forbidden_connections"] == 600
-    assert dmz["target"]["met"] and dmz["target"]["blocked_connections"] == 600
+    assert not dmz["current"]["met"] and dmz["current"]["forbidden_flows"] == 600
+    assert dmz["target"]["met"] and dmz["target"]["blocked_flows"] == 600
     assert s["current"]["requirements_met"] == 0 and s["current"]["status"] == "bad"
     assert s["target"]["score"] == 1.0 and s["target"]["status"] == "good"
     assert s["changes"] == {"fixed": 2, "broken": 0, "still_open": 0}

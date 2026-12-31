@@ -16,9 +16,7 @@ Defined in `lohkaus/schemas.py` (`FlowRecord`). Field list (`CANONICAL_FIELDS`):
 | dst_port | int | null / -1 if not applicable |
 | protocol | string or int | `tcp`, `udp`, `icmp` ... or IANA number; normalised to lowercase name |
 | action | string | normalised to `allow` / `deny` / `unknown` (accept, permit, pass, built, close -> allow; drop, reject, block, deny -> deny) |
-| connections | int | sessions represented by this record (default 1) |
-| bytes, packets | int | default 0 |
-| first_seen, last_seen, timestamp | ISO-8601 datetime | `timestamp` fills first/last_seen if those are missing |
+| first_seen, last_seen, timestamp | ISO-8601 datetime | `timestamp` fills first/last_seen if those are missing. Without any of the three, the import time is used |
 | src_hostname, dst_hostname | string | stored on endpoint |
 | src_app, dst_app | string | application name; app auto-created, endpoint mapped to it |
 | src_zone, dst_zone | string | source firewall's zone names (informational) |
@@ -26,37 +24,39 @@ Defined in `lohkaus/schemas.py` (`FlowRecord`). Field list (`CANONICAL_FIELDS`):
 | source | string | per-record source override |
 | dst_fqdn | string | destination host name as requested (TLS SNI, HTTP Host, proxy CONNECT host, application rule FQDN); feeds the [internet egress view](#internet-egress-fqdn) |
 | url | string | requested URL; its host is used when `dst_fqdn` is empty, its scheme gives the port (443 / 80) when `dst_port` is empty |
-| fqdn_only | bool | `true` = the record only names traffic another source already counts (proxy / URL logs next to firewall logs): stored for the egress view, **not** added to flows. Records without `dst_ip` are always FQDN-only |
+| fqdn_only | bool | `true` = the record only names traffic another source already logs (proxy / URL logs next to firewall logs): stored for the egress view, **not** added to flows. Records without `dst_ip` are always FQDN-only |
 
-Formats accepted for import and produced by export: `json` (array of records or `{"flows": [...]}`), `ndjson`, `csv` (header row = field names; unknown columns ignored).
+Formats accepted for import and produced by export: `json` (array of records or `{"flows": [...]}`), `ndjson`, `csv` (header row = field names). Unknown fields are ignored, e.g. byte and connection counters.
+
+Each flow is stored once, per `(src_ip, dst_ip, protocol, dst_port, action)`, whichever and however many sources saw it. Importing a known flow again keeps `first_seen` and moves `last_seen`. The server keeps which sources saw a flow, with the `device`, `rule`, zones and `application_hint` each of them last logged. It stores no traffic volumes and no connection counts: every `flows` number in the API is a number of different flows.
 
 ## Endpoints
 
 ### Health / stats
 - `GET /api/v1/health` -> `{"status": "ok", "version": "0.1.0"}`
-- `GET /api/v1/stats` -> `{"flows", "endpoints", "applications", "sources", "policies", "recommendations", "total_connections", "total_bytes", "unmapped_endpoints", "zone_crossing_connections", "environment_crossing_connections", "zone_crossing_pairs", "environment_crossing_pairs"}`
+- `GET /api/v1/stats` -> `{"flows", "endpoints", "applications", "sources", "policies", "recommendations", "unmapped_endpoints", "zone_crossing_flows", "environment_crossing_flows", "zone_crossing_pairs", "environment_crossing_pairs"}`
   Crossing counts cover all actions and use the endpoints' effective zone / environment (see `/crossings`).
 
 ### Management summary
 The UI front page ("Summary"): how well today's production network and a planned target meet the segmentation requirements (`analysis/summary.py`, `api/summary.py`).
 - `GET /api/v1/summary?target=auto|plan|recommendation|none&target_id=` -> `{endpoints, current, target, requirements, changes, notes, disabled_requirements, target_info, targets, hygiene}`.
   `target=auto` (default) picks the most recently saved re-subnet plan, else the approved (or newest) completed recommendation; `plan` / `recommendation` need `target_id` (404 when it doesn't exist); `none` evaluates today only. `targets` lists every plan and completed recommendation that can be picked.
-  `requirements`: one row per enabled segmentation policy, each checked on its own on the endpoint-level graph of allowed flows: `{name, kind, kind_label, description, current: {met, findings, details, forbidden_connections}, target: {met, findings, details, blocked_connections} | null, change: fixed|broken|still_open|kept|null}`. Subnet findings are the plan evaluator's violations (mixed zones / environments, apps apart or together, isolated apps, [dedicated zones](#applications), subnet size, both sides of a boundary in one subnet). Today, observed allowed traffic that a `deny_flow` policy or a deny-first boundary forbids is a finding too; in the target that traffic is denied by the generated rules (`blocked_connections`).
-  `current` / `target`: `{requirements_total, requirements_met, score (met / total), status: good|warning|bad|unknown, findings, warnings, security: {total_connections, crossing_connections, crossing_ratio, subnets, firewall_rules, risky_connections, risky_paths, mean_reach: {direct_hosts, lateral_hosts}, endpoints_moved}}`. Today's risky numbers are observed flows on risky ports crossing a border (as `/risk`); the target's are its allow rules on risky ports. `mean_reach` is the mean blast radius (see `/risk/blast-radius`).
+  `requirements`: one row per enabled segmentation policy, each checked on its own on the endpoint-level graph of allowed flows: `{name, kind, kind_label, description, current: {met, findings, details, forbidden_flows}, target: {met, findings, details, blocked_flows} | null, change: fixed|broken|still_open|kept|null}`. Subnet findings are the plan evaluator's violations (mixed zones / environments, apps apart or together, isolated apps, [dedicated zones](#applications), subnet size, both sides of a boundary in one subnet). Today, observed allowed traffic that a `deny_flow` policy or a deny-first boundary forbids is a finding too; in the target that traffic is denied by the generated rules (`blocked_flows`).
+  `current` / `target`: `{requirements_total, requirements_met, score (met / total), status: good|warning|bad|unknown, findings, warnings, security: {total_flows, crossing_flows, crossing_ratio, subnets, firewall_rules, risky_paths, mean_reach: {direct_hosts, lateral_hosts}, endpoints_moved}}`. Today's risky numbers are observed flows on risky ports crossing a border (as `/risk`); the target's are its allow rules on risky ports. `mean_reach` is the mean blast radius (see `/risk/blast-radius`).
   `hygiene`: production numbers from the other views, each `null` without data: `inventory {endpoints, unmapped, mapped_ratio}`, `risk {hosts_scored, hosts_high_risk, vulnerable_hosts}`, `exposure {public_ips, services, open_vulns, findings_high, findings, risky_services}`, `egress {destinations, unapproved, denied, allowed}`, `rules {rulesets, rules, unused, broad_high, shadowed}` (latest analysis of each ruleset).
 
 ### Sources
 - `GET /api/v1/sources` -> `[Source]` where Source = `{id, name, kind, description, created_at, flow_count}`
 - `POST /api/v1/sources` `{name, kind?, description?}` -> Source (201)
-- `DELETE /api/v1/sources/{id}` -> 204 (deletes its flows)
+- `DELETE /api/v1/sources/{id}` -> 204 (deletes the flows that no other source saw)
 
 ### Import / export
 - `POST /api/v1/flows/import` body `ImportRequest` `{source, source_kind?, flows: [FlowRecord]}` -> `ImportResult` `{batch_id, source, received, imported, failed, errors[]}`
   Invalid records are skipped and reported; valid ones are imported (no all-or-nothing).
 - `POST /api/v1/flows/import/file?source=<name>&source_kind=<kind>&format=csv|ndjson|json` multipart field `file` **or** raw request body. `format` defaults from file extension, then content sniffing. -> `ImportResult`
 - `GET /api/v1/imports` -> recent ImportBatch list `[{id, source, format, received, imported, failed, errors, created_at}]`
-- `GET /api/v1/flows/export?format=csv|ndjson|json&source=<name>` -> canonical records (aggregated rows, `connections` = count). Round-trips through import.
-- `DELETE /api/v1/flows?confirm=true[&source=<name>]` -> `{"deleted": n}`
+- `GET /api/v1/flows/export?format=csv|ndjson|json&source=<name>` -> canonical records, one per flow, with what the source that saw it last (or `source`) logged about it. Round-trips through import.
+- `DELETE /api/v1/flows?confirm=true[&source=<name>]` -> `{"deleted": n}`. With `source` only the flows that no other source saw are deleted.
 
 ### Akvorado
 Flows from [Akvorado](INTEGRATIONS.md#akvorado-as-a-flow-source)'s ClickHouse (server settings `LOHKAUS_AKVORADO_CLICKHOUSE_*`).
@@ -66,8 +66,9 @@ Flows from [Akvorado](INTEGRATIONS.md#akvorado-as-a-flow-source)'s ClickHouse (s
 - `GET /api/v1/akvorado/networks` -> `{"networks": [{prefix, name?, role?, tenant?, site?}]}`: CIDR mappings to applications and internal endpoints as Akvorado `network-sources` attributes (name = application or host name, role = zone, tenant = environment, site = current subnet). Use `transform: .networks[]`.
 
 ### Flows
-- `GET /api/v1/flows?src=&dst=&ip=&port=&protocol=&action=&application=&source=&limit=100&offset=0&sort=connections|bytes|last_seen`
-  -> `{"total": n, "items": [Flow]}`, Flow = `{id, source, src_ip, dst_ip, protocol, dst_port, action, connections, bytes, packets, first_seen, last_seen, device, rule, src_zone, dst_zone, application_hint, src_hostname, dst_hostname, src_app, dst_app}`
+- `GET /api/v1/flows?src=&dst=&ip=&port=&protocol=&action=&application=&source=&limit=100&offset=0&sort=last_seen|first_seen`
+  -> `{"total": n, "items": [Flow]}`, Flow = `{id, sources, src_ip, dst_ip, protocol, dst_port, action, first_seen, last_seen, device, rule, src_zone, dst_zone, application_hint, src_hostname, dst_hostname, src_app, dst_app}`
+  Newest first. `sources` = the sources that saw the flow, latest first; `device`, `rule`, zones and `application_hint` are from the first of them.
   `ip` matches either side; `application` matches app name on either side.
 
 ### Server inventory
@@ -148,7 +149,7 @@ Graph nodes carry `labels` (endpoint: its labels; application: the labels all it
 {"format": "lohkaus-label-policy/v1", "address_fallbacks": 0,
  "rules": [{"id": 1, "action": "allow", "consumers": {"subnet": "dmz-web", "labels": [{"app": "web"}]},
             "providers": {"subnet": "data-db", "labels": [{"app": "db"}]},
-            "services": [{"protocol": "tcp", "port": 5432}], "connections": 10, "rules": ["dmz-web_to_data-db_tcp_5432"]}]}
+            "services": [{"protocol": "tcp", "port": 5432}], "flows": 10, "rules": ["dmz-web_to_data-db_tcp_5432"]}]}
 ```
 `consumers` / `providers` can also be `{"scope": "any" | "external" | "internal"}`. Rules of re-subnet plans have no selectors and fall back to the subnet CIDR.
 
@@ -157,17 +158,17 @@ Graph nodes carry `labels` (endpoint: its labels; application: the labels all it
 - `POST /api/v1/mappings/apply?overwrite=false` -> `{"updated": n}`
 
 ### Graph (for visualization)
-- `GET /api/v1/graph?level=application|endpoint&action=allow|deny|all&min_connections=0&source=&include_external=true&crossing=&environment=&env_mode=either&zone=&zone_mode=either&applications=&app_mode=either&neighbors=true&group_by=&infra=`
+- `GET /api/v1/graph?level=application|endpoint&action=allow|deny|all&min_flows=0&source=&include_external=true&crossing=&environment=&env_mode=either&zone=&zone_mode=either&applications=&app_mode=either&neighbors=true&group_by=&infra=`
   ```json
   {
     "level": "application",
     "nodes": [{"id": "app:web", "label": "web", "type": "application|endpoint|unmapped|external",
                "application": "web", "zone": "dmz", "environment": "prod", "server_type": "web",
                "subnet": "10.0.1.0/24", "endpoint_count": 3,
-               "ip": null, "ips": ["10.0.1.5"], "connections": 1234, "bytes": 5678}],
+               "ip": null, "ips": ["10.0.1.5"], "flows": 1234}],
     "edges": [{"id": "app:web->app:db", "source": "app:web", "target": "app:db",
-               "connections": 100, "bytes": 2000, "flow_count": 2, "actions": ["allow"],
-               "services": [{"protocol": "tcp", "port": 5432, "connections": 100}],
+               "flows": 2, "actions": ["allow"],
+               "services": [{"protocol": "tcp", "port": 5432, "flows": 2}],
                "src_zone": "dmz", "dst_zone": "data", "src_environment": "prod", "dst_environment": "prod",
                "crosses_zone": true, "crosses_environment": false, "border_unknown": false}]
   }
@@ -182,40 +183,40 @@ Graph nodes carry `labels` (endpoint: its labels; application: the labels all it
   - `zone=dmz,app` with `zone_mode=either|both` — same semantics.
   - `applications=web,api` with `app_mode=either|both` and `neighbors=true|false`. Default (`either`, `neighbors=true`): the selected applications plus their direct peers (flows with a selected app on either side). `neighbors=false` (or `app_mode=both`): only traffic among the selected applications.
 
-  **Infrastructure servers** `infra=hide|show` (empty, the default, = no detection; the UI sends `hide`). Infra servers are the applied [core services](#core-services) (detected or confirmed) and endpoints with server type `infra`, except those marked `core_service=none`. `hide` leaves out every flow to or from them, unless their application is named in `applications`; `show` keeps them. Both set `infra` (the role) on infra nodes (an application when at least half of its endpoints are infra) and add `"infra": {"mode": "hide", "servers": 10, "hidden_servers": 10, "hidden_connections": 884}`.
+  **Infrastructure servers** `infra=hide|show` (empty, the default, = no detection; the UI sends `hide`). Infra servers are the applied [core services](#core-services) (detected or confirmed) and endpoints with server type `infra`, except those marked `core_service=none`. `hide` leaves out every flow to or from them, unless their application is named in `applications`; `show` keeps them. Both set `infra` (the role) on infra nodes (an application when at least half of its endpoints are infra) and add `"infra": {"mode": "hide", "servers": 10, "hidden_servers": 10, "hidden_flows": 884}`.
 
   **Aggregation** `group_by=zone|environment|subnet|application` (empty / `none` = off; `application` is the same as `level=application`, no group nodes). The member granularity is `level` (applications or endpoints). Members with a value for the key are collapsed into group nodes; members without a value (unmapped / external / unknown) stay individual nodes with their own edges to the groups:
   ```json
   {"id": "grp:zone:web", "label": "web", "type": "group", "group_by": "zone",
    "zone": "web", "environment": "prod", "subnet": "10.10.0.0/23", "server_type": "web",
-   "member_count": 4, "endpoint_count": 15, "internal_connections": 470, "internal_bytes": 123456,
-   "connections": 812, "bytes": 99999, "application": null, "ip": null,
+   "member_count": 4, "endpoint_count": 15, "internal_flows": 470, 
+   "flows": 812, "application": null, "ip": null,
    "ips": ["10.10.0.5"], "ips_truncated": false,
    "members": [{"id": "app:web-shop", "label": "web-shop", "type": "application", "application": "web-shop",
-                "zone": "web", "environment": "prod", "subnet": "10.10.0.0/23", "endpoint_count": 4, "connections": 400}],
+                "zone": "web", "environment": "prod", "subnet": "10.10.0.0/23", "endpoint_count": 4, "flows": 400}],
    "members_truncated": false}
   ```
-  The grouping attribute equals the group value; the other attributes are the most common member value (plus `zones` / `environments` / `subnets` lists when members differ). `members` (sorted by traffic) and `ips` are capped at 200 entries. Traffic inside a group is reported as `internal_connections` / `internal_bytes`, never as a self-loop edge. Group edges sum `connections`, `bytes`, `flow_count` of their member edges, union `actions`, merge `services` (top 20), carry `member_edges` (count), `crosses_zone` / `crosses_environment` = true if any member edge crosses, `border_unknown` = some member edge has an unknown side and none crosses, and `src_zone` / `dst_zone` / `src_environment` / `dst_environment` when all member edges agree (else null). `min_connections` applies to the aggregated edges; groups without a remaining edge are kept when their `internal_connections` reach `min_connections` (min 1).
+  The grouping attribute equals the group value; the other attributes are the most common member value (plus `zones` / `environments` / `subnets` lists when members differ). `members` (sorted by traffic) and `ips` are capped at 200 entries. Traffic inside a group is reported as `internal_flows`, never as a self-loop edge. Group edges sum `flows` of their member edges, union `actions`, merge `services` (top 20), carry `member_edges` (count), `crosses_zone` / `crosses_environment` = true if any member edge crosses, `border_unknown` = some member edge has an unknown side and none crosses, and `src_zone` / `dst_zone` / `src_environment` / `dst_environment` when all member edges agree (else null). `min_flows` applies to the aggregated edges; groups without a remaining edge are kept when their `internal_flows` reach `min_flows` (min 1).
 
   **Response extras**: `group_by` (echo or null), `filters` (`{"environment": [...], "env_mode": "either", "zone": [...], "zone_mode": ..., "applications": [...], "app_mode": ..., "neighbors": true}`) and `available` — facets for pickers, computed from the flows in the `action` / `source` / `include_external` scope *before* the environment / zone / application filters, plus the inventory:
   ```json
-  {"available": {"environments": [{"name": "prod", "endpoints": 91, "connections": 4959}],
-                 "zones": [{"name": "dmz", "endpoints": 3, "connections": 1672}],
-                 "applications": [{"name": "web-shop", "endpoints": 4, "connections": 812}]}}
+  {"available": {"environments": [{"name": "prod", "endpoints": 91, "flows": 4959}],
+                 "zones": [{"name": "dmz", "endpoints": 3, "flows": 1672}],
+                 "applications": [{"name": "web-shop", "endpoints": 4, "flows": 812}]}}
   ```
-  (`endpoints` = endpoints with that effective value; `connections` = connections of flows touching it, sorted by name.) Invalid `group_by` / modes return 422.
+  (`endpoints` = endpoints with that effective value; `flows` = flows touching it, sorted by name.) Invalid `group_by` / modes return 422.
 
 ### Border crossings
 - `GET /api/v1/crossings?type=zone|environment|any&action=allow|deny|unknown|all&source=&limit=200&infra=` (defaults `any`, `allow`; `infra=hide` leaves out infrastructure servers, also from the totals)
-  Traffic between different zones / environments, aggregated per (src, dst) pair, computed per flow on the endpoints' **effective** values (flows with an unknown side are counted in `unknown_connections`, never as crossings):
+  Traffic between different zones / environments, aggregated per (src, dst) pair, computed per flow on the endpoints' **effective** values (flows with an unknown side are counted in `unknown_flows`, never as crossings):
   ```json
-  {"type": "any", "action": "allow", "total_connections": 24,
-   "crossing_connections": {"zone": 10, "environment": 3}, "unknown_connections": {"zone": 2, "environment": 2},
-   "rows": [{"kind": "zone", "src": "dmz", "dst": "app", "connections": 10, "bytes": 0, "flow_count": 1,
-             "services": [{"protocol": "tcp", "port": 8080, "connections": 10}],
+  {"type": "any", "action": "allow", "total_flows": 24,
+   "crossing_flows": {"zone": 10, "environment": 3}, "unknown_flows": {"zone": 2, "environment": 2},
+   "rows": [{"kind": "zone", "src": "dmz", "dst": "app", "flows": 10,
+             "services": [{"protocol": "tcp", "port": 8080, "flows": 10}],
              "applications": ["web->api"], "application_pairs": 1}]}
   ```
-  `rows` sorted by connections; `services` / `applications` = top 5 (`applications` are `src->dst` app names, hostname or IP for unmapped endpoints).
+  `rows` sorted by flows; `services` / `applications` = top 5 (`applications` are `src->dst` app names, hostname or IP for unmapped endpoints).
 
 ### Core services
 Shared infrastructure that most systems talk to: DNS, Active Directory / LDAP / Kerberos, NTP, DHCP, logging / SIEM, monitoring, backup, patching / configuration management, web proxy, mail relay, jump hosts, SQL servers, file servers, CI/CD agents, security scanners and VPN gateways (`analysis/core_services.py`).
@@ -248,9 +249,9 @@ A SQL server here is a server marked as `mssql`, one with a server type such as 
   ```json
   {"name": "proposal 1", "base_cidr": "10.0.0.0/16", "level": "application",
    "max_hosts_per_subnet": 250, "min_prefix": 28, "headroom": 0.5,
-   "use_ai": true, "include_deny": false, "min_connections": 0, "ai_model": null, "core_services": "auto"}
+   "use_ai": true, "include_deny": false, "min_flows": 0, "ai_model": null, "core_services": "auto"}
   ```
-  `core_services`: `auto` (default; detected and confirmed [core services](#core-services)), `confirmed` (only endpoints labelled `core_service=<role>`) or `off`. Core service units only share subnets with other core services (named `<zone>-core-<role>` or `<zone>-core-services`), their traffic is not used for grouping, and their well-known ports get one broad-but-explicit rule from (fan-in) or to (fan-out) the pseudo subnet `internal` (CIDR = `base_cidr`) instead of one rule per subnet. A `deny_flow` policy that names the core service's zone keeps per-subnet rules. Subnets get `core_services: [roles]`; the result lists every candidate in `core_services` and `metrics` adds `core_service_count` and `core_service_connections`.
+  `core_services`: `auto` (default; detected and confirmed [core services](#core-services)), `confirmed` (only endpoints labelled `core_service=<role>`) or `off`. Core service units only share subnets with other core services (named `<zone>-core-<role>` or `<zone>-core-services`), their traffic is not used for grouping, and their well-known ports get one broad-but-explicit rule from (fan-in) or to (fan-out) the pseudo subnet `internal` (CIDR = `base_cidr`) instead of one rule per subnet. A `deny_flow` policy that names the core service's zone keeps per-subnet rules. Subnets get `core_services: [roles]`; the result lists every candidate in `core_services` and `metrics` adds `core_service_count` and `core_service_flows`.
   `ai_model` (optional) overrides `LOHKAUS_AI_MODEL` for this run. The AI provider, base URL and API key are server-side configuration only.
   -> Recommendation (201) `{id, name, status, params, result, error, created_at, approved_by, approved_at}` (approval: see [Recommendation approval](#recommendation-approval)). Result:
   ```json
@@ -258,13 +259,13 @@ A SQL server here is a server marked as `mssql`, one with a server type such as 
     "subnets": [{"name": "dmz-web", "cidr": "10.0.0.0/26", "zone": "dmz", "environment": "prod", "applications": ["web"],
                  "endpoints": ["10.1.2.3"], "endpoint_count": 3, "rationale": "..."}],
     "assignments": {"web": "dmz-web"},
-    "metrics": {"total_connections": 0, "intra_subnet_connections": 0, "inter_subnet_connections": 0,
+    "metrics": {"total_flows": 0, "intra_subnet_flows": 0, "inter_subnet_flows": 0,
                 "crossing_ratio": 0.0, "baseline": {"crossing_ratio": 0.0, "subnet_count": 0} ,
                 "subnet_count": 0, "firewall_rule_count": 0},
     "violations": [{"policy": "name", "kind": "deny_flow", "detail": "..."}],
     "firewall_rules": [{"id": 1, "name": "dmz-web_to_app-db_tcp_5432", "src_subnet": "dmz-web", "src_cidr": "10.0.0.0/26",
                         "dst_subnet": "app-db", "dst_cidr": "10.0.1.0/27", "protocol": "tcp", "port": 5432,
-                        "action": "allow", "connections": 100, "applications": ["web->db"], "comment": "..."}],
+                        "action": "allow", "flows": 100, "applications": ["web->db"], "comment": "..."}],
     "ai": {"used": true, "provider": "anthropic", "model": "<model>", "summary": "...", "changes": ["..."], "error": null}
   }
   ```
@@ -291,11 +292,11 @@ Phased plan from the current addresses to a recommendation's subnets. It is stor
               "moves": [{"unit": "reporting", "application": "reporting", "ip": "10.20.0.5", "hostname": "rep-01",
                          "old_subnet": "10.20.0.0/24", "new_subnet": "prod-app", "new_cidr": "10.0.1.0/27", "suggested_ip": "10.0.1.4"}],
               "subnets_opened": ["prod-app"], "target_rules_effective": [7], "temp_rules_added": ["T1"], "temp_rules_removed": [],
-              "pre_checks": ["..."], "rollback": ["..."], "blast_radius": {"peers": 3, "connections": 120}, "risk": 30.5,
+              "pre_checks": ["..."], "rollback": ["..."], "blast_radius": {"peers": 3, "flows": 120}, "risk": 30.5,
               "validation": {"ok": true, "flows_checked": 211, "violations": 0, "active_temp_rules": 4}},
              {"index": 7, "kind": "cleanup", "legacy_rules": "...", "decommission": ["10.20.0.0/24"], "temp_rules_removed": []}],
    "temp_rules": [{"id": "T1", "kind": "temporary", "src_name": "prod-app", "src": ["10.0.1.0/27"], "dst_name": "orders-db (old)",
-                   "dst": ["10.10.4.12", "10.10.4.13"], "protocol": "tcp", "port": 5432, "port_end": null, "connections": 32,
+                   "dst": ["10.10.4.12", "10.10.4.13"], "protocol": "tcp", "port": 5432, "port_end": null, "flows": 32,
                    "applications": ["reporting->orders-db"], "added_in_wave": 1, "removed_in_wave": 4, "reason": "..."}],
    "target_rules": [{"id": 1, "src_subnet": "...", "src_cidr": "...", "activated_in_wave": 0}],
    "excluded": [], "unplaced": [], "decommission": ["10.20.0.0/24"], "blocked_flows": [], "warnings": ["..."],
@@ -307,7 +308,7 @@ Phased plan from the current addresses to a recommendation's subnets. It is stor
   ```
   Semantics:
   * **Units of movement.** Applications move as units, and the apps of a `together` policy move as one unit. Unmapped endpoints move individually. At `level=endpoint`, all endpoints of an application form one unit.
-  * **Risk.** Higher risk moves later. Risk adds up criticality (from the inventory), zone (pci > data > dmz > mgmt), endpoint count, traffic volume, distinct peers, a shared-infrastructure role and external exposure.
+  * **Risk.** Higher risk moves later. Risk adds up criticality (from the inventory), zone (pci > data > dmz > mgmt), endpoint count, number of flows, distinct peers, a shared-infrastructure role and external exposure.
   * **Packing.** Each wave starts with the lowest-risk remaining unit. Units coupled to the wave by traffic or a shared target subnet are pulled in if their risk is within `risk_window`. Then the wave is filled in risk order, up to the per-wave limits. A single unit that is bigger than a limit gets a wave of its own. Units listed in `order` start the first waves.
   * **Shared infrastructure** (DNS, NTP, LDAP, syslog, monitoring and similar) is detected by name, by inbound traffic on infrastructure ports, or by many internal inbound peers. With `infrastructure_last`, it moves in dedicated final waves.
   * **Rule states.** State *k* is the network after wave *k*. Flows between two unmoved nodes (old ↔ old, old ↔ external) are permitted by the existing legacy rules, which are assumed to stay until the cleanup wave. All other flows need one of:
@@ -348,15 +349,15 @@ Compare result:
 ```json
 {"layouts": {"current": L, "recommendation": L | null, "plan": L},
  "recommendation": {"id", "name"} | null, "endpoint_count": 60,
- "nodes": [{"key": "app:orders", "label", "application", "zone", "environment", "endpoint_count", "connections", "ips",
+ "nodes": [{"key": "app:orders", "label", "application", "zone", "environment", "endpoint_count", "flows", "ips",
             "assigned": "subnet" | null, "overrides": {"10.2.0.5": "subnet"},
             "endpoints": [{"ip", "key": "ip:10.2.0.5", "label", "server_type", "zone", "environment", "assigned", "current", "recommendation", "plan"}],
             "current": [{"subnet", "endpoints"}], "recommendation": [...] | null, "plan": [...]}],
- "pairs": [{"source", "target", "source_key", "target_key", "connections", "services": ["tcp/5432"],
+ "pairs": [{"source", "target", "source_key", "target_key", "flows", "services": ["tcp/5432"],
             "current": {"crossing": 1200, "subnets": ["10.2.0.0/24 → 10.2.1.0/24"]}, "recommendation": {...} | null, "plan": {...}}],
  "pair_count": 36, "notes": []}
 ```
-Each layout `L`: `metrics` (`total_connections`, `intra_subnet_connections`, `inter_subnet_connections`, `crossing_ratio`, `external_connections`, `subnet_count`, `host_subnets` (endpoints without a subnet, counted as /32), `firewall_rule_count`, `subnet_pairs`, `violation_count`, `endpoints_moved` vs current), `subnets` (`name`, `cidr`, `kind`: current | proposed | planned | host, `zone`, `environment`, `applications`, `endpoint_count`, `intra_connections`, `boundary_connections`, `auto_cidr`), `links` (subnet-to-subnet traffic incl. `external`: `source`, `target`, `connections`, `services`, `applications`), `violations` (mixed isolated segments, `separate`, `isolate_application`, `dedicated_zone`, `together`, `max_hosts` policies) and `warnings` (CIDR overlaps of planned subnets, too-small CIDRs, endpoints the recommendation doesn't cover). `firewall_rules` is included for `plan` only. `pairs` (application pairs that cross a subnet in at least one layout) is capped at 500, busiest first.
+Each layout `L`: `metrics` (`total_flows`, `intra_subnet_flows`, `inter_subnet_flows`, `crossing_ratio`, `external_flows`, `subnet_count`, `host_subnets` (endpoints without a subnet, counted as /32), `firewall_rule_count`, `subnet_pairs`, `violation_count`, `endpoints_moved` vs current), `subnets` (`name`, `cidr`, `kind`: current | proposed | planned | host, `zone`, `environment`, `applications`, `endpoint_count`, `intra_flows`, `boundary_flows`, `auto_cidr`), `links` (subnet-to-subnet traffic incl. `external`: `source`, `target`, `flows`, `services`, `applications`), `violations` (mixed isolated segments, `separate`, `isolate_application`, `dedicated_zone`, `together`, `max_hosts` policies) and `warnings` (CIDR overlaps of planned subnets, too-small CIDRs, endpoints the recommendation doesn't cover). `firewall_rules` is included for `plan` only. `pairs` (application pairs that cross a subnet in at least one layout) is capped at 500, busiest first.
 
 ### Regions (data centres, private and public cloud)
 Admins map address ranges, **private (RFC 1918, CGNAT, ULA...) or public**, to the places workloads run: on-premises data centres, private clouds (VMware, OpenStack, Nutanix...) and public cloud regions (Azure, AWS, GCP...). An address belongs to the region of the **most specific** range that contains it, so a /24 carved out of a data centre's /16 can belong to another region; addresses outside every range have no region (`"(no region)"`, which also covers the internet). UI: "Regions".
@@ -366,7 +367,7 @@ Region fields: `{"id", "name", "kind": "on-prem" | "private-cloud" | "public-clo
 - `GET /api/v1/regions` -> `[region]`; `GET /api/v1/regions/{id}`
 - `POST /api/v1/regions` (admin) `{"name", "kind", "provider", "location", "description", "ranges": [{"cidr": "10.120.0.0/16", "description": "spokes"}]}` -> 201. 409 when the name exists (case-insensitive) or a range already belongs to another region; 422 for invalid CIDRs or a range listed twice.
 - `PATCH /api/v1/regions/{id}` (admin) - any subset; `ranges` replaces the whole list. `DELETE /api/v1/regions/{id}` (admin).
-- `GET /api/v1/regions/overview` -> `{"regions": [{"name", "kind", "provider", "location", "endpoints", "external_endpoints", "applications", "subnets", "connections_within", "connections_out", "connections_in", "bytes_within", "bytes_out", "bytes_in", "ranges": [{"cidr", "description", "endpoints"}]}], "unmapped": {...same counters, "top_subnets", "networks": [{"cidr", "endpoints"}], "servers": [{"ip", "label", "application", "environment", "subnet", "network"}]} | null, "matrix": [{"source", "target", "connections", "bytes", "edges", "services"}], "subnets": [{"cidr", "region", "mapped", "environment", "description", "server_environments": [{"environment", "endpoints"}], "endpoints"}], "spanning_subnets": [{"subnet", "regions": [{"region", "endpoints"}]}], "spanning_applications": [{"application", "regions"}], "summary": {"regions", "endpoints", "unmapped_endpoints", "connections", "cross_region_connections", "cross_region_bytes"}, "warnings"}` (allowed flows, endpoint level). Counts every server in the inventory, also without flows; only bare addresses seen solely in traffic that was not allowed (no name, type, environment, zone or tags, e.g. targets of a blocked scan) are left out. The migration planner uses the same servers. `unmapped.servers` lists the servers outside every range (by address, at most 10000) and `unmapped.networks` the /24 (IPv6: /64) networks they are in, most servers first.
+- `GET /api/v1/regions/overview` -> `{"regions": [{"name", "kind", "provider", "location", "endpoints", "external_endpoints", "applications", "subnets", "flows_within", "flows_out", "flows_in", "ranges": [{"cidr", "description", "endpoints"}]}], "unmapped": {...same counters, "top_subnets", "networks": [{"cidr", "endpoints"}], "servers": [{"ip", "label", "application", "environment", "subnet", "network"}]} | null, "matrix": [{"source", "target", "flows", "edges", "services"}], "subnets": [{"cidr", "region", "mapped", "environment", "description", "server_environments": [{"environment", "endpoints"}], "endpoints"}], "spanning_subnets": [{"subnet", "regions": [{"region", "endpoints"}]}], "spanning_applications": [{"application", "regions"}], "summary": {"regions", "endpoints", "unmapped_endpoints", "flows", "cross_region_flows"}, "warnings"}` (allowed flows, endpoint level). Counts every server in the inventory, also without flows; only bare addresses seen solely in traffic that was not allowed (no name, type, environment, zone or tags, e.g. targets of a blocked scan) are left out. The migration planner uses the same servers. `unmapped.servers` lists the servers outside every range (by address, at most 10000) and `unmapped.networks` the /24 (IPv6: /64) networks they are in, most servers first.
 
 #### Subnet import
 - `POST /api/v1/regions/subnets/import[?format=csv|json|ndjson][&overwrite=true]` (admin; multipart `file` or raw body): subnets with their environment and region. UI: "Regions → Import subnets".
@@ -471,7 +472,7 @@ Request (`POST /api/v1/regions/migration`, viewer: a read-only preview):
 * Sizing: `ceil(endpoints * (1 + headroom)) + 5` addresses, never smaller than `/min_prefix`, biggest subnets first, from `target_ranges` (must be inside the region's ranges; default: all of them).
 * Proposed host addresses start at offset 4 in public cloud regions (Azure and AWS reserve .0-.3) and 2 elsewhere (network, gateway).
 
-Response: `{"target": {"name", "kind", "provider", "location", "ranges"}, "source_region", "options", "recommendation", "summary": {"endpoints", "applications", "old_subnets", "new_subnets", "unallocated_subnets", "addresses_allocated", "cross_region_before", "cross_region_after", "cross_region_bytes_before", "cross_region_bytes_after", "now_local_connections", "left_behind_connections", "connections_touching_moved", "first_host_offset"}, "subnets": [{"name", "cidr" | null, "zone", "environment", "endpoints", "capacity", "range", "from_subnets": [{"subnet", "endpoints"}], "applications"}], "moves": [{"ip", "label", "application", "zone", "environment", "current_region", "current_subnet", "target_region", "target_subnet", "target_cidr", "new_ip"}], "left_behind": [{"moved", "peer", "peer_region", "peer_external", "direction", "connections", "bytes", "services"}], "now_local": {"connections", "bytes", "edges"}, "matrix_after": [...], "suggestions": [{"key", "label", "application", "region", "connections", "bytes", "endpoints"}], "plan": {...re-subnet plan fields}, "warnings"}`. `left_behind` is traffic that stays inside one region today and crosses regions after the move (latency, bandwidth and firewall rules to check); `suggestions` are the applications that stay behind but talk most to what moves. 422 for unknown regions, an empty selection or a target region without ranges; a subnet that doesn't fit gets `cidr: null` and a warning.
+Response: `{"target": {"name", "kind", "provider", "location", "ranges"}, "source_region", "options", "recommendation", "summary": {"endpoints", "applications", "old_subnets", "new_subnets", "unallocated_subnets", "addresses_allocated", "cross_region_before", "cross_region_after", "now_local_flows", "left_behind_flows", "flows_touching_moved", "first_host_offset"}, "subnets": [{"name", "cidr" | null, "zone", "environment", "endpoints", "capacity", "range", "from_subnets": [{"subnet", "endpoints"}], "applications"}], "moves": [{"ip", "label", "application", "zone", "environment", "current_region", "current_subnet", "target_region", "target_subnet", "target_cidr", "new_ip"}], "left_behind": [{"moved", "peer", "peer_region", "peer_external", "direction", "flows", "services"}], "now_local": {"flows", "edges"}, "matrix_after": [...], "suggestions": [{"key", "label", "application", "region", "flows", "endpoints"}], "plan": {...re-subnet plan fields}, "warnings"}`. `left_behind` is traffic that stays inside one region today and crosses regions after the move (latency and firewall rules to check); `suggestions` are the applications that stay behind but talk most to what moves. 422 for unknown regions, an empty selection or a target region without ranges; a subnet that doesn't fit gets `cidr: null` and a warning.
 
 - `POST /api/v1/regions/migration.csv` (viewer) - same body, the address plan (`moves`) as CSV.
 - `POST /api/v1/regions/migration/plan` (analyst) - same body; saves the target layout as a [re-subnet plan](#subnet-plans-user-driven-re-subnetting) (`seed: "region-migration"`, whole applications as `app:` assignments, partial ones per `ip:`) so it can be refined, compared with today and turned into firewall rules -> 201 `{"id", "name", "subnets", "assignments"}`. 409 when a subnet didn't fit.
@@ -490,14 +491,14 @@ Import the firewall policy that runs today and compare it with the observed flow
   * Window: `since`/`until` (ISO-8601) or `window_days` ending at the newest observed flow; default all data. Flows count when their first/last-seen interval overlaps the window.
   * Flows: `source` (default: the ruleset's source) and `device` (default: the ruleset's device if flows carry that `Flow.device`; `*` = all devices).
   * Evaluation: first match per rule group in group order, disabled rules skipped. Zones are compared only when both the flow and the rule have them and the rule's zone/interface name occurs in the flow data (otherwise listed in `zones_ignored`); PAN-OS applications are compared with `application_hint` the same way. A flow whose `rule` field names a rule of the ruleset is attributed to that rule; disagreements with first-match are `mismatches`.
-  * Result: `summary` (`rules, enabled, disabled, not_evaluated, evaluated, used, unused, broad, broad_high, shadowed, redundant, conflicting, overlaps, deny_groups, possible_breakage, allowed_not_permitted, mismatches, flows, connections, allowed_connections, denied_connections, covered_connections, coverage` = covered / allowed connections, `first_seen, last_seen`), `window`, `params`, `ruleset`, and
-    * `rules[]`: rule + `hits {connections, flows, bytes, allowed_connections, denied_connections, unique_sources, unique_destinations, unique_services, by_logged_name, by_first_match, evaluated_connections, evaluated_flows, first_seen, last_seen, last_seen_any}` + `flags` (unused, broad, shadowed, conflicting, disabled, unresolved, zones-ignored);
+  * Result: `summary` (`rules, enabled, disabled, not_evaluated, evaluated, used, unused, broad, broad_high, shadowed, redundant, conflicting, overlaps, deny_groups, possible_breakage, allowed_not_permitted, mismatches, flows, allowed_flows, denied_flows, covered_flows, coverage` = covered / allowed flows, `first_seen, last_seen`), `window`, `params`, `ruleset`, and
+    * `rules[]`: rule + `hits {flows, allowed_flows, denied_flows, unique_sources, unique_destinations, unique_services, by_logged_name, by_first_match, evaluated_flows, first_seen, last_seen, last_seen_any}` + `flags` (unused, broad, shadowed, conflicting, disabled, unresolved, zones-ignored);
     * `unused[]`: enabled rules without hits in the window (neither attributed nor first-match), with `last_seen` from older traffic;
-    * `broad[]`: allow rules with `reasons` (any source / any destination / any service / large port range > threshold / all ports / wide destination /16+), `severity` (high: any service, large range or any-to-any; medium: unzoned any or wide destination; low: any address inside a zone pair), `observed {services, sources, destinations}` (top 25 with app names and connections) and `suggestion {src, dst, services, text, note}` — observed sources aggregated to /`aggregate_prefix`, destination hosts, observed services; many public peers keep `any`;
+    * `broad[]`: allow rules with `reasons` (any source / any destination / any service / large port range > threshold / all ports / wide destination /16+), `severity` (high: any service, large range or any-to-any; medium: unzoned any or wide destination; low: any address inside a zone pair), `observed {services, sources, destinations}` (top 25 with app names and flows) and `suggestion {src, dst, services, text, note}` — observed sources aggregated to /`aggregate_prefix`, destination hosts, observed services; many public peers keep `any`;
     * `shadowed[]`: rules fully covered by one earlier rule of the same group (`kind` redundant = same action, conflicting = different action, `shadowed_by`); `overlaps[]`: partial overlaps with a different action (info);
     * `deny_flows[]`: denied flows grouped by source / destination label (application, else zone or external) + service, `category` (`explicit_deny`, `implicit_deny` = no rule, `permitted_by_rule` = the ruleset would allow it), `likelihood` of breakage (high: internal app-to-app hitting no rule or a cleanup rule; medium: a specific deny rule or mismatch; low: from outside), sample IPs; `allowed_not_permitted[]`: allowed flows the ruleset would not permit (`denied_by_rule` / `no_matching_rule`);
     * `mismatches[]` (`logged_rule`, `evaluated_rule`, counts, examples), `unknown_logged_rules[]` (rule names in flows that are not in the ruleset), `zones_ignored[]`, `group_policies` (iptables / nftables chain policies).
-- `GET /api/v1/rulesets/{id}/analysis` -> latest stored result (404 before the first run). `GET /api/v1/rulesets/{id}/analysis.csv` -> findings, columns `type,severity,rule_position,rule,detail,connections,suggestion` (types `unused`, `broad`, `shadowed-redundant|conflicting`, `overlap`, `deny-<category>`, `allowed-<category>`, `logged-rule-mismatch`).
+- `GET /api/v1/rulesets/{id}/analysis` -> latest stored result (404 before the first run). `GET /api/v1/rulesets/{id}/analysis.csv` -> findings, columns `type,severity,rule_position,rule,detail,flows,suggestion` (types `unused`, `broad`, `shadowed-redundant|conflicting`, `overlap`, `deny-<category>`, `allowed-<category>`, `logged-rule-mismatch`).
 
 #### NSX without access to the whole tree
 An account that can't read `/policy/api/v1/infra` can often still read `/policy/api/v1/infra/domains/default/security-policies`. That list names the policies but leaves out their rules, so read each policy as well. Every response can be its own file. Groups and services are optional: without them, groups (and services that aren't built in) are unresolved and match anything.
@@ -569,25 +570,25 @@ Import load balancer configurations to see through them: clients talk to a VIP a
   * Normalised model: `virtual_servers[]` `{"name", "vip" (null = non-addressable / anycast), "ports" ([] = any), "protocol", "service_type", "kind" (lb|cs|gateway|frontdoor), "hostnames", "routes": [{"name", "hosts", "paths", "pool" | "vserver", "priority", "expression"}], "default_pool", "default_vserver", "snat", "snat_mode" (auto = device SNAT addresses | pool | none = client IP kept | unknown), "enabled", "group"}`, `pools` `{name: {"name", "members": [{"ip", "port" (null = frontend port), "name", "fqdn", "enabled"}], "monitor"}}`, `snat` (device-wide), `dns` `[{"fqdn", "ip", "origin"}]`. Host patterns: `name`, `*.domain`, `prefix*`, `*part*`; paths `"/api*"`.
 - `GET /api/v1/loadbalancers` -> list (without `config`); `GET /api/v1/loadbalancers/{id}`; `DELETE /api/v1/loadbalancers/{id}` -> 204.
 - `GET /api/v1/loadbalancers/{id}/analysis?action=allow|deny|unknown|all` -> computed on request:
-  * `frontends[]`: the virtual servers clients reach (VIP, or host names for Front Door) with `entries[]` - host / path conditions -> `chain` of virtual servers -> `pool` -> `members` (with application) and the source towards the pool (`snat_mode`, `snat`) - plus `front` (client -> VIP:port connections), `back` (SNAT -> member:port; with SNAT unknown every flow to the members counts, `exact: false`), `clients`, `backend_apps`, `vip_app`, `status` (ok | unused = no client traffic | no-backend-traffic | no-backend | disabled), `members_idle` per entry;
+  * `frontends[]`: the virtual servers clients reach (VIP, or host names for Front Door) with `entries[]` - host / path conditions -> `chain` of virtual servers -> `pool` -> `members` (with application) and the source towards the pool (`snat_mode`, `snat`) - plus `front` (client -> VIP:port flows), `back` (SNAT -> member:port; with SNAT unknown every flow to the members counts, `exact: false`), `clients`, `backend_apps`, `vip_app`, `status` (ok | unused = no client traffic | no-backend-traffic | no-backend | disabled), `members_idle` per entry;
   * `dns[]`: DNS name -> address table, one row per name and entry: `fqdn`, `origin` (`route` = host condition, `listener` = listener / SNI / Front Door host name, `dns` = a DNS record in the config pointing at the VIP, `any` = no name known), `vip`, `ports`, `paths`, `frontend`, `chain`, `pool`, `members` (`ip:port`), `member_ips`, `member_fqdns`, `snat`, `enabled`. Names without a host condition on their VIP go to the frontend's default target; DNS records for addresses that are no VIP of the config are listed with `frontend: null`. `GET /api/v1/loadbalancers/dns` returns the rows of every config;
-  * `e2e[]`: both legs joined - client (application, `external` or IP) -> frontend -> backend applications, with front and back connections;
-  * `rules[]`: firewall rules for both legs - `front` (observed client addresses, or `any` when internet clients use it -> VIP:ports) and `back` (SNAT addresses, the client addresses when the client IP is kept, else `any` -> members:ports), `observed` and `connections`;
+  * `e2e[]`: both legs joined - client (application, `external` or IP) -> frontend -> backend applications, with front and back flows;
+  * `rules[]`: firewall rules for both legs - `front` (observed client addresses, or `any` when internet clients use it -> VIP:ports) and `back` (SNAT addresses, the client addresses when the client IP is kept, else `any` -> members:ports), `observed` and `flows`;
   * `unmatched[]`: traffic to VIP addresses on ports no virtual server listens on; `suggestions[]`: VIPs that serve one application (`suggested_app`), shared VIPs and SNAT addresses; `summary`.
-- `GET /api/v1/loadbalancers/{id}/dns.csv` (`fqdn,origin,vip,ports,protocol,paths,frontend,chain,pool,members,snat,enabled`), `GET /api/v1/loadbalancers/{id}/rules.csv` (`leg,frontends,pool,sources,source_apps,destinations,destination_apps,protocol,ports,connections,observed`).
+- `GET /api/v1/loadbalancers/{id}/dns.csv` (`fqdn,origin,vip,ports,protocol,paths,frontend,chain,pool,members,snat,enabled`), `GET /api/v1/loadbalancers/{id}/rules.csv` (`leg,frontends,pool,sources,source_apps,destinations,destination_apps,protocol,ports,flows,observed`).
 - `POST /api/v1/loadbalancers/{id}/apply` `{"dns_records": true, "tag_endpoints": true, "assign_vips": false, "overwrite": false}` -> `{"dns_records", "endpoints_tagged", "vips_assigned", "hostnames_set"}`. Idempotent. `dns_records`: concrete names -> VIP (and FQDN pool members -> IP) as DNS evidence with origin `loadbalancer`, so the egress view and DNS lookups know them; `tag_endpoints`: `tags.lb` = `{"role": "vip"|"snat"|"member", ...}` on existing endpoints and the first name as hostname of VIPs without one; `assign_vips`: VIPs that serve exactly one application are assigned to it (only unassigned ones unless `overwrite`), so the subnet recommendation keeps them with their application.
 
 ### Risk scoring
 Ransomware-risky ports crossing borders, host risk scores, imported vulnerability scans and blast radius (`analysis/risk.py`, `analysis/vuln_import.py`). Risky ports: SMB `tcp/445`, RDP `tcp|udp/3389`, WinRM `tcp/5985-5986`, Telnet `tcp/23`, MS RPC `tcp/135`, NetBIOS `tcp/139`, `udp/137-138`, VNC `tcp/5900`, SSH `tcp/22`, FTP `tcp/21` (each with a weight).
 - `GET /api/v1/risk?source=&limit=500&infra=&crosses=` -> `{summary, infra, msdtc_crossings, crosses, crossings, hosts, ports}` from the endpoint-level graph of allowed flows. `infra=hide` leaves out crossings to or from infrastructure servers (the same servers as [`/graph`](#graph-for-visualization)), also from the crossing counts in `summary`; `hosts` always counts all traffic. `infra`: `{hidden_servers, hidden_crossings}`.
-  `crosses` (comma-separated, empty = all) keeps crossings of at least one of these types: `external` (from outside), `environment`, `zone`, `subnet` (only a subnet border, inside one zone) and `subnet_unzoned` (only a subnet border, but the zone of the source or destination is not set). It also applies to `risky_crossings`, `risky_connections` and `by_service` in `summary`, not to the counts per border or to `hosts`. In the response, `crosses` is `{types: {type: crossings before this filter}, hidden_crossings}`. The UI leaves out `subnet` by default.
-  `crossings`: observed allowed flows on risky ports that cross an `environment`, `zone` or (current) `subnet` border, or come from outside (`external`), `{score, service, protocol, port, src, src_label, src_application, src_zone, src_environment, dst, ..., crossings, connections, dst_max_cvss}`, highest score first. Score = port weight × border factor (external 2, environment 1.6, zone 1.3, subnet 1) × (1 + log10(1 + connections) / 3) × (1 + destination max CVSS / 10).
+  `crosses` (comma-separated, empty = all) keeps crossings of at least one of these types: `external` (from outside), `environment`, `zone`, `subnet` (only a subnet border, inside one zone) and `subnet_unzoned` (only a subnet border, but the zone of the source or destination is not set). It also applies to `risky_crossings` and `by_service` in `summary`, not to the counts per border or to `hosts`. In the response, `crosses` is `{types: {type: crossings before this filter}, hidden_crossings}`. The UI leaves out `subnet` by default.
+  `crossings`: observed allowed flows on risky ports that cross an `environment`, `zone` or (current) `subnet` border, or come from outside (`external`), `{score, service, protocol, port, src, src_label, src_application, src_zone, src_environment, dst, ..., crossings, dst_max_cvss}`, highest score first. Score = port weight × border factor (external 2, environment 1.6, zone 1.3, subnet 1) × (1 + destination max CVSS / 10).
   `hosts`: `{ip, label, application, zone, environment, score (0-100), parts: {vulnerabilities, lateral_exposure, internet_exposure}, max_cvss, critical, high, cves, risky_sources, internet_sources, risky_services}`. Vulnerabilities = 40 × max CVSS / 10 (+5 with a critical finding), lateral exposure = 30 × min(1, distinct hosts reaching it on risky ports across a border / 10), internet exposure = 20 when a risky port is reached from outside, +5 when an exposed host has CVSS ≥ 7.
-  `summary`: `{risky_crossings, risky_connections, from_internet, across_environments, across_zones, hosts_scored, hosts_high_risk (score >= 60), vulnerable_hosts, by_service}`.
+  `summary`: `{risky_crossings, from_internet, across_environments, across_zones, hosts_scored, hosts_high_risk (score >= 60), vulnerable_hosts, by_service}`.
 - `GET /api/v1/risk/crossings.csv?source=&infra=&crosses=` - the crossings as CSV.
 - `POST /api/v1/risk/vulns/import?format=auto|tenable|qualys|generic&name=` (multipart `file` or raw body) -> 201 scan `{id, name, format, filename, finding_count, host_count, warnings, created_by, created_at}`. Tenable / Nessus CSV (`Plugin ID, CVE, CVSS v3.0 Base Score, Risk, Host / IP Address, Protocol, Port, Name`), Qualys CSV reports (preamble skipped; `IP, DNS, QID, Title, Severity 1-5, Port, Protocol, CVE ID, CVSS3.1 Base`) or a generic CSV / JSON / NDJSON (`ip, hostname, cve, cvss, severity, port, protocol, title`). Informational findings are dropped. `GET /api/v1/risk/vulns` lists scans, `GET /api/v1/risk/vulns/hosts` summarises all of them per host (`{ip, max_cvss, critical, high, medium, low, count, cves, cve_urls}`), `DELETE /api/v1/risk/vulns/{id}` (admin).
 - `GET /api/v1/risk/blast-radius?ip=&recommendation_id=` -> `{ip, current, target, lateral_reduction, recommendation}`; `current` / `target` = `{subnet, direct_hosts, direct_subnets, risky_hosts, lateral_hosts, lateral_subnets}`. Today's reach: the host's current subnet (not filtered inside) plus every destination observed from any host of that subnet; target: its target subnet plus what the recommendation's rules let that subnet reach (deny rules first, internet rules ignored). `lateral_*` follows risky ports (or any-port rules) from subnet to subnet. 404 when the IP is not an internal endpoint seen in flows.
-- Recommendation results include `risk`: `{current_risky_crossings, current_risky_connections, target_risky_rules, target_risky_connections, current_mean_reach: {direct_hosts, lateral_hosts}, target_mean_reach}`.
+- Recommendation results include `risk`: `{current_risky_crossings, target_risky_rules, current_mean_reach: {direct_hosts, lateral_hosts}, target_mean_reach}`.
 
 ### Internet exposure
 What the internet sees on the public addresses, and which load balancer rule answers (code: `lohkaus/analysis/exposure_import.py`, `lohkaus/analysis/exposure.py`). Three kinds of data are combined with the imported load balancer configurations and NAT entries.
@@ -601,7 +602,7 @@ What the internet sees on the public addresses, and which load balancer rule ans
 - NAT: `GET /api/v1/exposure/nat`; `POST /api/v1/exposure/nat` `{"public_ip", "public_port" (null = every port), "private_ip", "private_port" (null = same), "description"}` -> 201 (replaces the entry of the same public ip / port); `POST /api/v1/exposure/nat/import` CSV `public_ip,public_port,private_ip,private_port,description` -> `{"written", "errors", "messages"}`; `DELETE /api/v1/exposure/nat/{id}` -> 204.
 - `GET /api/v1/exposure` -> computed on request:
   * **Mapping** of a public `ip:port` to a load balancer frontend: an explicit NAT entry (port specific first) -> the address is itself a VIP (Azure public IPs, internet-facing VIPs) -> an *inferred* NAT: the names that point at the address (DNS, InternetDB host names, certificate names and redirects from the scan) are served by host rules / listeners / DNS records of one VIP, so the address is translated to that VIP (a tie between VIPs is reported as `ambiguous` and not used) -> the address is an endpoint of an application in the inventory.
-  * `services[]`: every `ip:port` from InternetDB or the scan: `sources`, `target` `{"ip", "port", "via" (nat|direct|inferred|inventory|null)}`, `frontends[]` (virtual servers on the target with `host_rules`, `defaults` = the entries without a host condition with pool and backend applications, `ip_only`), `lb_ip_only` (`default-pool` = a request without a known host name reaches a pool | `l4` = a layer 4 virtual server forwards every connection | `rejected` = host rules only | `no-backend`), `probes[]` with `verdict` (serves | redirect | auth | forbidden | rejected | no-response) and the worst `verdict`, `names`, `leaked_names` (certificate / redirect names that are not in public DNS), `risky` (SSH, RDP, databases... ports), `observed` (connections from public sources in the flows, to the public address or its target, by action), `flags`.
+  * `services[]`: every `ip:port` from InternetDB or the scan: `sources`, `target` `{"ip", "port", "via" (nat|direct|inferred|inventory|null)}`, `frontends[]` (virtual servers on the target with `host_rules`, `defaults` = the entries without a host condition with pool and backend applications, `ip_only`), `lb_ip_only` (`default-pool` = a request without a known host name reaches a pool | `l4` = a layer 4 virtual server forwards every connection | `rejected` = host rules only | `no-backend`), `probes[]` with `verdict` (serves | redirect | auth | forbidden | rejected | no-response) and the worst `verdict`, `names`, `leaked_names` (certificate / redirect names that are not in public DNS), `risky` (SSH, RDP, databases... ports), `observed` (flows from public sources in the flows, to the public address or its target, by action), `flags`.
   * `names[]`: public names with `sources`, `routes[]` (for each address, ports 443 / 80: the frontend and `match` = host-rule | listener | default | none with the entries reached) and `status` (host-rule | default | rejected | no-lb | lb-elsewhere = a load balancer answers for the name but its public address doesn't map to that VIP).
   * `lb_names[]`: names in load balancer rules with `publicly_known`, `public_names` (for wildcards), `public_ips` and `exposed_via` (public addresses that map to the VIP).
   * `vulns[]`: one row per public IP and known vulnerability (InternetDB): `{"ip", "cve", "url" (NVD description page, `https://nvd.nist.gov/vuln/detail/<CVE>`; null for non-CVE ids), "status" (open | solved | risk_accepted), "note", "marked_by", "marked_at", "hostnames", "cpes"}`, open ones first. `summary.vulns` counts the open ones; `summary.vulns_solved`, `summary.vulns_risk_accepted` the marked ones.
@@ -620,7 +621,7 @@ Mounted only when `LOHKAUS_EGRESS_ENABLED` is not `0` (default on; `GET /api/v1/
 
 - `GET /api/v1/egress/ranges` -> `[{"id", "name", "cidr", "kind", "description", "created_by", "created_at"}]`
 - `POST /api/v1/egress/ranges` `{"name": "partner-x", "cidr": "145.40.12.0/24", "kind": "internal|managed", "description"}` -> 201 (**admin**). `PATCH` / `DELETE /api/v1/egress/ranges/{id}` (admin). The name `internet` is reserved.
-- `GET /api/v1/egress/destinations?source=&application=&scope=&status=allowed|denied|unapproved&flag=new|ip_only|nonstandard_port|blocked&category=&q=&days_new=1&limit=2000` -> `{"summary", "total", "items"}`. One item per (source application, scope, destination, protocol, port): `application` (null = no application), `scope`, `destination` (FQDN or IP), `fqdn`, `domain`, `protocol`, `port`, `connections`, `bytes`, `allowed_connections`, `denied_connections`, `first_seen`, `last_seen`, `source_ips` / `source_ip_count`, `dst_ips` / `dst_ip_count`, `dns_names`, `resolved_by`, `category`, `category_source`, `sources`, `status`, `rule_id`, `flags`, `suggested_pattern`. `application=-` selects sources without an application. `new` = first seen within `days_new` days of the newest egress traffic (only when the data goes back further). `summary`: `destinations`, `connections`, `bytes`, `by_status`, `by_scope`, `new`, `ip_only`, `named`, `applications[]`, `domains[]` (top 50), `by_category[]` (`category`, `destinations`, `connections`, `unapproved`), `categories` (all names), `scopes`, `reference_time`.
+- `GET /api/v1/egress/destinations?source=&application=&scope=&status=allowed|denied|unapproved&flag=new|ip_only|nonstandard_port|blocked&category=&q=&days_new=1&limit=2000` -> `{"summary", "total", "items"}`. One item per (source application, scope, destination, protocol, port): `application` (null = no application), `scope`, `destination` (FQDN or IP), `fqdn`, `domain`, `protocol`, `port`, `flows`, `allowed_flows`, `denied_flows`, `first_seen`, `last_seen`, `source_ips` / `source_ip_count`, `dst_ips` / `dst_ip_count`, `dns_names`, `resolved_by`, `category`, `category_source`, `sources`, `status`, `rule_id`, `flags`, `suggested_pattern`. `application=-` selects sources without an application. `new` = first seen within `days_new` days of the newest egress traffic (only when the data goes back further). `summary`: `destinations`, `flows`, `by_status`, `by_scope`, `new`, `ip_only`, `named`, `applications[]`, `domains[]` (top 50), `by_category[]` (`category`, `destinations`, `flows`, `unapproved`), `categories` (all names), `scopes`, `reference_time`.
 **Categories.** Every destination gets `category` / `category_source`: from custom entries first (`custom`), then the built-in catalogue in `lohkaus/analysis/egress_categories.py` (`builtin`), else `uncategorized`. The most specific matching pattern wins. Patterns: `example.com` (domain and subdomains), `*.example.com` (subdomains only), IP / CIDR (custom only, for unnamed destinations).
 - `GET /api/v1/egress/categories` -> `{"custom": [{"id", "name", "pattern", "description", "created_by", "created_at"}], "builtin": {"<name>": ["domain", ...]}, "names": [...], "uncategorized": "uncategorized"}`
 - `POST /api/v1/egress/categories` `{"name": "business-partners", "pattern": "partner.example", "description"}` -> 201 (409 if the entry exists); `POST /api/v1/egress/categories/bulk` `{"categories": [...]}` -> `{"created", "skipped"}`; `PATCH` / `DELETE /api/v1/egress/categories/{id}`.

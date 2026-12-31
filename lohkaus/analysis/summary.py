@@ -63,11 +63,11 @@ def _forbidden_traffic(graph: dict, index: dict[str, dict[str, Any]], policy: di
     """Observed allowed traffic that a ``deny_flow`` policy or a boundary forbids."""
     prob = _policy_problem([policy])
     if not prob.deny and not prob.boundaries:
-        return {"flows": 0, "connections": 0, "examples": []}
+        return {"flows": 0, "examples": []}
     ep_of_node = {ep["node"]: ep for ep in index.values()}
     nodes = {str(n["id"]): n for n in graph.get("nodes", [])}
     msdtc = Msdtc(graph)
-    flows = conns = 0
+    flows = 0
     examples: dict[str, int] = {}
     for e in graph.get("edges", []):
         actions = e.get("actions")
@@ -79,23 +79,22 @@ def _forbidden_traffic(graph: dict, index: dict[str, dict[str, Any]], policy: di
             continue
         hit = 0.0
         if any(a == _zone(sep) and b == _zone(tep) for _n, a, b in prob.deny):
-            hit = float(e.get("connections") or 0)
+            hit = float(e.get("flows") or 0)
         elif sep is not None and tep is not None:
             for bd in prob.boundaries:
                 if not bd.blocks_pair(sep.get("labels") or {}, tep.get("labels") or {}):
                     continue
                 svcs = e.get("services") or []
                 if bd.callbacks and (s, t) in msdtc.callbacks:  # MSDTC, SQL server to application server, is allowed
-                    hit = sum(float(sv.get("connections") or 0) for sv in msdtc.split(s, t, svcs)[1])
+                    hit = sum(float(sv.get("flows") or 0) for sv in msdtc.split(s, t, svcs)[1])
                 elif not bd.services or not svcs:
-                    hit = float(e.get("connections") or 0)
+                    hit = float(e.get("flows") or 0)
                 else:
-                    hit = sum(float(sv.get("connections") or 0) for sv in svcs
+                    hit = sum(float(sv.get("flows") or 0) for sv in svcs
                               if bd.blocks_service(sv.get("protocol"), sv.get("port")))
         if hit <= 0:
             continue
-        flows += 1
-        conns += hit
+        flows += int(round(hit))
 
         def name(ep: dict | None, nid: str) -> str:
             if ep is not None:
@@ -106,8 +105,8 @@ def _forbidden_traffic(graph: dict, index: dict[str, dict[str, Any]], policy: di
         key = f"{name(sep, s)} → {name(tep, t)}"
         examples[key] = examples.get(key, 0) + int(round(hit))
     top = sorted(examples.items(), key=lambda kv: -kv[1])[:MAX_FINDINGS]
-    return {"flows": flows, "connections": int(round(conns)),
-            "examples": [f"{k} ({v} connections)" for k, v in top]}
+    return {"flows": flows,
+            "examples": [f"{k} ({v} flow(s))" for k, v in top]}
 
 
 def _target_result(lay: Layout, ev: dict[str, Any]) -> dict[str, Any]:
@@ -119,16 +118,15 @@ def _target_result(lay: Layout, ev: dict[str, Any]) -> dict[str, Any]:
             "firewall_rules": ev.get("firewall_rules") or []}
 
 
-def _security(graph: dict, ev: dict[str, Any], reach: risk.Reach, risky_conns: int, risky_flows: int) -> dict[str, Any]:
+def _security(graph: dict, ev: dict[str, Any], reach: risk.Reach, risky_paths: int) -> dict[str, Any]:
     m = ev["metrics"]
     return {
-        "total_connections": m["total_connections"],
-        "crossing_connections": m["inter_subnet_connections"],
+        "total_flows": m["total_flows"],
+        "crossing_flows": m["inter_subnet_flows"],
         "crossing_ratio": m["crossing_ratio"],
         "subnets": m["subnet_count"],
         "firewall_rules": m["firewall_rule_count"],
-        "risky_connections": risky_conns,
-        "risky_paths": risky_flows,
+        "risky_paths": risky_paths,
         "mean_reach": risk.mean_reach(reach),
         "endpoints_moved": m.get("endpoints_moved"),
     }
@@ -174,15 +172,15 @@ def summarize(
         traffic = _forbidden_traffic(graph, index, p)
         findings = [v["detail"] for v in cur_v]
         if traffic["flows"]:
-            findings.insert(0, f"{traffic['connections']} allowed connection(s) in {traffic['flows']} flow(s) that "
+            findings.insert(0, f"{traffic['flows']} allowed flow(s) that "
                                f"must be denied: " + "; ".join(traffic["examples"][:3]))
         count = len(cur_v) + (1 if traffic["flows"] else 0)
         row["current"] = {"met": count == 0, "findings": count, "details": findings[:MAX_FINDINGS],
-                          "forbidden_connections": traffic["connections"]}
+                          "forbidden_flows": traffic["flows"]}
         if tgt is not None:
             tgt_v = _violations(tgt, index, prob)
             row["target"] = {"met": not tgt_v, "findings": len(tgt_v), "details": [v["detail"] for v in tgt_v][:MAX_FINDINGS],
-                             "blocked_connections": traffic["connections"]}
+                             "blocked_flows": traffic["flows"]}
             row["change"] = ("fixed" if not row["current"]["met"] and row["target"]["met"] else
                              "broken" if row["current"]["met"] and not row["target"]["met"] else
                              "still_open" if not row["target"]["met"] else "kept")
@@ -191,24 +189,22 @@ def summarize(
             row["change"] = None
         requirements.append(row)
 
-    def side(key: str, ev: dict[str, Any], reach: risk.Reach, risky_conns: int, risky_flows: int,
+    def side(key: str, ev: dict[str, Any], reach: risk.Reach, risky_paths: int,
              warnings: list[str]) -> dict[str, Any]:
         rows = [r[key] for r in requirements if r[key] is not None]
         met = sum(1 for r in rows if r["met"])
         score = round(met / len(rows), 4) if rows else None
         return {"requirements_total": len(rows), "requirements_met": met, "score": score,
                 "status": _status(score, len(rows) - met), "findings": sum(r["findings"] for r in rows),
-                "security": _security(graph, ev, reach, risky_conns, risky_flows), "warnings": warnings[:10]}
+                "security": _security(graph, ev, reach, risky_paths), "warnings": warnings[:10]}
 
     crossings = risk.risky_crossings(graph)
-    current = side("current", cur_ev, risk.current_reach(graph), sum(c["connections"] for c in crossings),
-                   len(crossings), cur_ev["warnings"])
+    current = side("current", cur_ev, risk.current_reach(graph), len(crossings), cur_ev["warnings"])
     target = None
     if tgt is not None and tgt_ev is not None:
         result = _target_result(tgt, tgt_ev)
         rules = risk.risky_rules(tgt_ev["firewall_rules"])
-        target = side("target", tgt_ev, risk.target_reach(result), sum(int(r.get("connections") or 0) for r in rules),
-                      len(rules), tgt_ev["warnings"])
+        target = side("target", tgt_ev, risk.target_reach(result), len(rules), tgt_ev["warnings"])
 
     return {
         "endpoints": len(index),

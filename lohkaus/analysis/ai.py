@@ -14,7 +14,7 @@ acceptance tolerance below are shared.
 
 Flow:
 1. Send the model a compact summary: units (zone, size, current subnet), the top
-   edges by connections, enabled policies, the algorithmic proposal and its
+   edges by number of flows, enabled policies, the algorithmic proposal and its
    metrics.
 2. The model answers with structured JSON (Anthropic: ``output_config.format`` json_schema):
    unit moves (a move to an unknown subnet name creates a new subnet, so merges
@@ -22,7 +22,7 @@ Flow:
    subnet and an overall summary.
 3. Validation: every move goes through the optimizer's constraint checker
    (``Layout.check_place``) and is rejected if it would break a hard
-   constraint. The AI layout is accepted only if inter-subnet connections do not
+   constraint. The AI layout is accepted only if inter-subnet flows do not
    grow by more than ``tolerance`` (relative, default 2%); otherwise the
    algorithmic layout is kept, but names/rationales are still used.
 
@@ -190,15 +190,15 @@ def build_summary(problem: Problem, layout: Layout, names: dict[int, str]) -> di
         if a == b:
             continue
         key = (min(a, b), max(a, b))
-        agg = pairs.setdefault(key, {"connections": 0.0, "services": set()})
-        agg["connections"] += rec["connections"]
+        agg = pairs.setdefault(key, {"flows": 0.0, "services": set()})
+        agg["flows"] += rec["flows"]
         agg["services"].update(f"{p}/{port}" if port is not None else p for p, port in rec["services"])
-    for (a, b), agg in sorted(pairs.items(), key=lambda kv: (-kv[1]["connections"], kv[0]))[:MAX_EDGES]:
+    for (a, b), agg in sorted(pairs.items(), key=lambda kv: (-kv[1]["flows"], kv[0]))[:MAX_EDGES]:
         edges.append(
             {
                 "a": a,
                 "b": b,
-                "connections": int(round(agg["connections"])),
+                "flows": int(round(agg["flows"])),
                 "services": sorted(agg["services"])[:6],
             }
         )
@@ -229,8 +229,8 @@ def build_summary(problem: Problem, layout: Layout, names: dict[int, str]) -> di
     return {
         "constraints": constraints,
         "metrics": {
-            "total_connections": int(round(cr["total_connections"])),
-            "inter_subnet_connections": int(round(cr["inter_subnet_connections"])),
+            "total_flows": int(round(cr["total_flows"])),
+            "inter_subnet_flows": int(round(cr["inter_subnet_flows"])),
             "crossing_ratio": round(cr["crossing_ratio"], 4),
         },
         "subnets": subnets,
@@ -610,8 +610,8 @@ def apply_proposal(
     if applied:
         before = problem.crossing(layout)
         after = problem.crossing(new)
-        limit = before["inter_subnet_connections"] * (1 + tolerance) + 1e-9
-        if after["inter_subnet_connections"] > limit:
+        limit = before["inter_subnet_flows"] * (1 + tolerance) + 1e-9
+        if after["inter_subnet_flows"] > limit:
             accepted = False
             changes = [c for c in changes if not c.startswith("moved ")]
             changes.append(

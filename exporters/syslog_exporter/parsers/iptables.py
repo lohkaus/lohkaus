@@ -9,7 +9,7 @@ user rules from ``--iptables-action REGEX=ACTION`` (repeatable, or the
 ``iptables_actions`` section of ``--mapping``) are tried first, then the defaults
 (``block|drop|deny|reject|refuse`` -> deny, ``accept|allow|pass|permit`` -> allow),
 else ``--iptables-default-action`` (default ``unknown``).
-Each line is one packet: connections=1, packets=1, bytes=LEN. Zones are IN / OUT interfaces.
+Zones are IN / OUT interfaces.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from typing import List
 
 from .base import Parser, make_record, register
 
-_FIELD_RE = re.compile(r"\b(IN|OUT|SRC|DST|LEN|PROTO|SPT|DPT)=(\S*)")
+_FIELD_RE = re.compile(r"\b(IN|OUT|SRC|DST|PROTO|SPT|DPT)=(\S*)")
 _KTIME_RE = re.compile(r"^\s*\[\s*\d+\.\d+\]\s*")
 
 
@@ -49,7 +49,6 @@ class IptablesParser(Parser):
         for k, v in _FIELD_RE.findall(msg[idx:]):
             fields.setdefault(k, v)
         rec = make_record(env, fields.get("SRC"), fields.get("DST"), fields.get("SPT"), fields.get("DPT"),
-                          fields.get("PROTO"), self.action_for(prefix), bytes_=fields.get("LEN"), packets=1,
-                          src_zone=fields.get("IN"), dst_zone=fields.get("OUT"),
+                          fields.get("PROTO"), self.action_for(prefix), src_zone=fields.get("IN"), dst_zone=fields.get("OUT"),
                           rule=prefix.strip("[]: ") or None)
         return [rec] if rec else []

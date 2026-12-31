@@ -33,7 +33,7 @@ export async function render(el, args) {
             <label class="field">Max hosts / subnet<input type="number" name="max_hosts_per_subnet" min="1" value="250"></label>
             <label class="field">Smallest subnet (min prefix)<input type="number" name="min_prefix" min="8" max="30" value="28"></label>
             <label class="field">Headroom<input type="number" name="headroom" min="0" max="5" step="0.05" value="0.5"><span class="hint">0.5 = 50% spare addresses for growth</span></label>
-            <label class="field">Min connections<input type="number" name="min_connections" min="0" value="0"><span class="hint">ignore smaller flows</span></label>
+            <label class="field">Min flows<input type="number" name="min_flows" min="0" value="0"><span class="hint">ignore smaller flows</span></label>
             <label class="field span-2">Core services<select name="core_services"><option value="auto">auto: detected + confirmed</option><option value="confirmed">only confirmed (labelled)</option><option value="off">off</option></select><span class="hint">DNS, AD, NTP, monitoring, jump hosts… get shared-services subnets and broad rules (<a href="#/inventory/core">review</a>)</span></label>
             <label class="check span-2"><input type="checkbox" name="use_ai" checked> Refine with AI when configured</label>
             <label class="check span-2"><input type="checkbox" name="include_deny"> Include denied flows in the analysis</label>
@@ -85,7 +85,7 @@ async function loadRuns() {
       const m = r.metrics || {};
       return html`<a class="run-item ${r.id === currentId ? 'active' : ''}" data-id="${r.id}" href="#/recommendations/${r.id}">
         <div class="grow"><div class="name">${r.name || `#${r.id}`}</div><div class="meta">${fmtDate(r.created_at)}${m.subnet_count !== undefined ? ` · ${m.subnet_count} subnets` : ''}</div></div>
-        ${r.status === 'failed' ? html`<span class="badge bad">failed</span>` : m.crossing_ratio !== undefined ? html`<span class="badge accent ratio-pill" title="Share of connections crossing subnets">${fmtPct(m.crossing_ratio)}</span>` : ''}</a>`;
+        ${r.status === 'failed' ? html`<span class="badge bad">failed</span>` : m.crossing_ratio !== undefined ? html`<span class="badge accent ratio-pill" title="Share of flows crossing subnets">${fmtPct(m.crossing_ratio)}</span>` : ''}</a>`;
     })}</div>` : emptyState('No runs yet', 'Fill in the form above and run the optimizer.'));
     return list;
   } catch (e) {
@@ -151,20 +151,20 @@ function renderDetail(box, rec) {
     </div>
     ${failed ? '' : html`
     <div class="tiles rec-tiles" style="margin:0">
-      ${tile('Crossing ratio', fmtPct(m.crossing_ratio), ratioDelta !== null ? `${ratioDelta <= 0 ? '▼' : '▲'} ${fmtPct(Math.abs(ratioDelta))} vs ${fmtPct(base.crossing_ratio)} today` : '', ratioDelta !== null ? (ratioDelta <= 0 ? 'good' : 'bad') : '', 'Share of connections that cross a subnet boundary (proposed vs current layout)')}
-      ${tile('Inter-subnet connections', fmtCompact(m.inter_subnet_connections), `${fmtCompact(m.intra_subnet_connections)} stay inside a subnet`, '', `${fmtNum(m.inter_subnet_connections)} of ${fmtNum(m.total_connections)}`)}
+      ${tile('Crossing ratio', fmtPct(m.crossing_ratio), ratioDelta !== null ? `${ratioDelta <= 0 ? '▼' : '▲'} ${fmtPct(Math.abs(ratioDelta))} vs ${fmtPct(base.crossing_ratio)} today` : '', ratioDelta !== null ? (ratioDelta <= 0 ? 'good' : 'bad') : '', 'Share of flows that cross a subnet boundary (proposed vs current layout)')}
+      ${tile('Inter-subnet flows', fmtCompact(m.inter_subnet_flows), `${fmtCompact(m.intra_subnet_flows)} stay inside a subnet`, '', `${fmtNum(m.inter_subnet_flows)} of ${fmtNum(m.total_flows)}`)}
       ${tile('Subnets', fmtNum(m.subnet_count ?? subnets.length), base.subnet_count !== undefined ? `${fmtNum(base.subnet_count)} today` : '')}
       ${tile('Firewall rules', fmtNum(m.firewall_rule_count ?? rules.length), 'allow rules needed')}
       ${tile('Violations', fmtNum(violations.length), (violations.length ? 'see below' : 'all requirements met') + (base.violation_count !== undefined ? ` · ${fmtNum(base.violation_count)} in current layout` : ''), violations.length ? 'bad' : 'good', 'Segmentation requirements broken by the proposed layout, compared with the current subnets')}
     </div>
     <div class="grid cols-2">
       <div class="card"><h2>Before vs after</h2><div class="compare">
-        ${barGroup('Connections crossing subnets (lower is better)', [{ label: 'Current', value: base.crossing_ratio || 0, cls: 'base' }, { label: 'Proposed', value: m.crossing_ratio || 0, cls: 'prop' }], (v) => fmtPct(v))}
+        ${barGroup('Flows crossing subnets (lower is better)', [{ label: 'Current', value: base.crossing_ratio || 0, cls: 'base' }, { label: 'Proposed', value: m.crossing_ratio || 0, cls: 'prop' }], (v) => fmtPct(v))}
         ${base.violation_count !== undefined ? barGroup('Segmentation violations (lower is better)', [{ label: 'Current', value: base.violation_count || 0, cls: 'base' }, { label: 'Proposed', value: violations.length, cls: 'prop' }], (v) => fmtNum(v)) : ''}
         ${base.subnet_count !== undefined ? barGroup('Subnet count', [{ label: 'Current', value: base.subnet_count || 0, cls: 'base' }, { label: 'Proposed', value: m.subnet_count ?? subnets.length, cls: 'prop' }], (v) => fmtNum(v)) : ''}
         ${res.risk ? barGroup('Mean lateral-movement reach, hosts (lower is better)', [{ label: 'Current', value: res.risk.current_mean_reach.lateral_hosts || 0, cls: 'base' }, { label: 'Proposed', value: res.risk.target_mean_reach.lateral_hosts || 0, cls: 'prop' }], (v) => fmtNum(v)) : ''}
         ${res.risk ? html`<p class="small muted">Risky ports (SMB, RDP, WinRM, SSH…): ${fmtNum(res.risk.current_risky_crossings)} border-crossing flows today; the proposal opens them in ${fmtNum(res.risk.target_risky_rules)} explicit rule(s). <a href="#/risk/blast?recommendation_id=${rec.id}">Blast radius</a></p>` : ''}
-        ${barGroup('Proposed: connections by locality', [{ label: 'Intra', value: m.intra_subnet_connections || 0, cls: 'prop' }, { label: 'Inter', value: m.inter_subnet_connections || 0, cls: 'base' }], (v) => fmtCompact(v))}
+        ${barGroup('Proposed: flows by locality', [{ label: 'Intra', value: m.intra_subnet_flows || 0, cls: 'prop' }, { label: 'Inter', value: m.inter_subnet_flows || 0, cls: 'base' }], (v) => fmtCompact(v))}
       </div></div>
       <div class="card ai-card ${ai && ai.used ? '' : 'off'}">
         <div class="card-head"><h2>AI review</h2><span class="spacer"></span>${ai && ai.used ? html`<span class="badge accent">${ai.model || 'AI'}</span>` : html`<span class="badge">not used</span>`}</div>
@@ -183,7 +183,7 @@ function renderDetail(box, rec) {
         <label class="check small" title="Draw each application inside its subnet instead of one node per subnet"><input type="checkbox" id="topo-detail"> show applications</label>
         <button class="btn small" id="topo-fit">⤢ Fit</button><button class="btn small" id="topo-png">⇩ PNG</button></div>
       <div class="topo-legend small muted" style="padding:0 16px 10px;margin:0"><span class="dot" style="border-radius:3px;background:var(--accent)"></span>proposed subnet (members), colour = zone
-        <span class="sw-line" style="border-color:var(--edge-hi)"></span>traffic between subnets → needs firewall rules · width ~ log(connections)</div>
+        <span class="sw-line" style="border-color:var(--edge-hi)"></span>traffic between subnets → needs firewall rules · width ~ log(flows)</div>
       <div class="topo"><div class="cy" id="topo-cy"></div><div class="graph-overlay" id="topo-overlay">${loading('Building topology…')}</div>
 </div>
     </div>
@@ -196,11 +196,11 @@ function renderDetail(box, rec) {
     </div>
     <div class="card flush">
       <div class="card-head" style="padding:14px 16px 6px"><h2>Firewall rules</h2><span class="muted small">${fmtNum(rules.length)} allow rules for the target design</span></div>
-      ${rules.length ? html`<div class="table-wrap" style="max-height:420px"><table class="tbl" id="rules-table"><thead><tr><th>#</th><th>Source</th><th>Destination</th><th>Service</th><th>Action</th><th class="num">Conns</th><th>Applications</th></tr></thead>
+      ${rules.length ? html`<div class="table-wrap" style="max-height:420px"><table class="tbl" id="rules-table"><thead><tr><th>#</th><th>Source</th><th>Destination</th><th>Service</th><th>Action</th><th class="num">Flows</th><th>Applications</th></tr></thead>
         <tbody>${rules.map((r, i) => html`<tr title="${r.comment || ''}"><td class="faint">${r.id ?? i + 1}</td>
           <td><b>${r.src_subnet}</b><div class="mono small muted">${r.src_cidr}</div></td><td><b>${r.dst_subnet}</b><div class="mono small muted">${r.dst_cidr}</div></td>
           <td class="mono nowrap">${fmtPort(r.port, r.protocol, r.port_end)}</td><td><span class="badge ${r.action === 'deny' ? 'deny' : 'allow'}">${r.action || 'allow'}</span></td>
-          <td class="num">${fmtCompact(r.connections)}</td><td class="small" title="${(r.applications || []).join(', ')}">${(r.applications || []).slice(0, 3).join(', ')}${(r.applications || []).length > 3 ? html` <span class="faint">+${r.applications.length - 3} more</span>` : ''}</td></tr>`)}</tbody></table></div>`
+          <td class="num">${fmtCompact(r.flows)}</td><td class="small" title="${(r.applications || []).join(', ')}">${(r.applications || []).slice(0, 3).join(', ')}${(r.applications || []).length > 3 ? html` <span class="faint">+${r.applications.length - 3} more</span>` : ''}</td></tr>`)}</tbody></table></div>`
         : emptyState('No firewall rules', 'No traffic crosses the proposed subnets.')}
       <div style="padding:14px 16px;border-top:1px solid var(--border)">
         <div class="toolbar" style="margin-bottom:10px">
@@ -293,7 +293,7 @@ async function renderTopology(box, rec) {
 
   let graph;
   try {
-    graph = await api.get('/graph', { level: p.level || 'application', action: p.include_deny ? 'all' : 'allow', min_connections: p.min_connections || 0, include_external: true });
+    graph = await api.get('/graph', { level: p.level || 'application', action: p.include_deny ? 'all' : 'allow', min_flows: p.min_flows || 0, include_external: true });
   } catch (e) {
     graph = null;
   }
@@ -328,28 +328,28 @@ async function renderTopology(box, rec) {
       if (!grp) {
         const meta = byName.get(sn) || {};
         grp = { id: `subnet:${sn}`, label: sn, type: 'group', group_by: 'subnet', zone: meta.zone || n.zone, environment: meta.environment || n.environment,
-          subnet: meta.cidr, member_count: 0, endpoint_count: meta.endpoint_count || 0, connections: 0, internal_connections: 0, members: [] };
+          subnet: meta.cidr, member_count: 0, endpoint_count: meta.endpoint_count || 0, flows: 0, internal_flows: 0, members: [] };
         groups.set(sn, grp); nodes.push(grp);
       }
-      grp.member_count += 1; grp.members.push({ label: n.label, connections: n.connections });
+      grp.member_count += 1; grp.members.push({ label: n.label, flows: n.flows });
     }
     const agg = new Map();
     for (const e of g.edges) {
       const a = gid(nodeById.get(e.source) || g.nodes.find((x) => x.id === e.source) || { id: e.source });
       const b = gid(nodeById.get(e.target) || g.nodes.find((x) => x.id === e.target) || { id: e.target });
-      if (a === b) { const grp = groups.get(a.slice(7)); if (grp) grp.internal_connections += e.connections || 0; continue; }
+      if (a === b) { const grp = groups.get(a.slice(7)); if (grp) grp.internal_flows += e.flows || 0; continue; }
       const id = `${a}->${b}`;
       let m = agg.get(id);
-      if (!m) { m = { id, source: a, target: b, connections: 0, bytes: 0, flow_count: 0, actions: [], services: [] }; agg.set(id, m); }
-      m.connections += e.connections || 0; m.bytes += e.bytes || 0; m.flow_count += e.flow_count || 0;
+      if (!m) { m = { id, source: a, target: b, flows: 0, actions: [], services: [] }; agg.set(id, m); }
+      m.flows += e.flows || 0;
       m.actions = Array.from(new Set([...m.actions, ...(e.actions || [])]));
       for (const sv of e.services || []) {
         const hit = m.services.find((x) => x.protocol === sv.protocol && x.port === sv.port);
-        if (hit) hit.connections += sv.connections || 0; else m.services.push({ ...sv });
+        if (hit) hit.flows += sv.flows || 0; else m.services.push({ ...sv });
       }
     }
     for (const m of agg.values()) {
-      for (const id of [m.source, m.target]) { const grp = groups.get(id.slice(7)); if (grp && id.startsWith('subnet:')) grp.connections += m.connections; }
+      for (const id of [m.source, m.target]) { const grp = groups.get(id.slice(7)); if (grp && id.startsWith('subnet:')) grp.flows += m.flows; }
     }
     return buildElements({ nodes, edges: Array.from(agg.values()) }, { colorBy: 'zone', edgeClass: () => 'inter-subnet' });
   };
@@ -372,20 +372,20 @@ async function renderTopology(box, rec) {
 function graphFromRules(res) {
   const nodes = new Map();
   const zoneOfApp = new Map();
-  for (const s of res.subnets || []) for (const a of s.applications || []) { zoneOfApp.set(a, s.zone); nodes.set(`app:${a}`, { id: `app:${a}`, label: a, type: 'application', application: a, zone: s.zone, connections: 0 }); }
+  for (const s of res.subnets || []) for (const a of s.applications || []) { zoneOfApp.set(a, s.zone); nodes.set(`app:${a}`, { id: `app:${a}`, label: a, type: 'application', application: a, zone: s.zone, flows: 0 }); }
   const edges = new Map();
   for (const r of res.firewall_rules || []) {
     for (const pair of r.applications || []) {
       const [a, b] = String(pair).split('->');
       if (!a || !b) continue;
-      for (const x of [a, b]) if (!nodes.has(`app:${x}`)) nodes.set(`app:${x}`, { id: `app:${x}`, label: x, type: 'application', application: x, zone: zoneOfApp.get(x), connections: 0 });
+      for (const x of [a, b]) if (!nodes.has(`app:${x}`)) nodes.set(`app:${x}`, { id: `app:${x}`, label: x, type: 'application', application: x, zone: zoneOfApp.get(x), flows: 0 });
       const id = `app:${a}->app:${b}`;
-      const e = edges.get(id) || { id, source: `app:${a}`, target: `app:${b}`, connections: 0, bytes: 0, actions: [r.action || 'allow'], services: [] };
-      e.connections += r.connections || 0;
-      e.services.push({ protocol: r.protocol, port: r.port, connections: r.connections || 0 });
+      const e = edges.get(id) || { id, source: `app:${a}`, target: `app:${b}`, flows: 0, actions: [r.action || 'allow'], services: [] };
+      e.flows += r.flows || 0;
+      e.services.push({ protocol: r.protocol, port: r.port, flows: r.flows || 0 });
       edges.set(id, e);
-      nodes.get(`app:${a}`).connections += r.connections || 0;
-      nodes.get(`app:${b}`).connections += r.connections || 0;
+      nodes.get(`app:${a}`).flows += r.flows || 0;
+      nodes.get(`app:${b}`).flows += r.flows || 0;
     }
   }
   return { nodes: Array.from(nodes.values()), edges: Array.from(edges.values()) };

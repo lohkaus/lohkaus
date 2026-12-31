@@ -396,8 +396,7 @@ def parse_dns(data: bytes, filename: str | None = None) -> tuple[dict[tuple[str,
                 ip = normalise_ip(part)
             except ValueError:
                 continue  # CNAME targets, NXDOMAIN, ...
-            d = items.setdefault((fqdn, ip), {"hits": 0, "first": when, "last": when})
-            d["hits"] += 1
+            d = items.setdefault((fqdn, ip), {"first": when, "last": when})
             if when:
                 d["first"] = min(d["first"] or when, when)
                 d["last"] = max(d["last"] or when, when)
@@ -440,7 +439,7 @@ def list_dns(ip: str | None = None, fqdn: str | None = None, limit: int = Query(
         q = q.where(DnsRecord.fqdn.contains(fqdn.strip().lower()))
     total = db.scalar(select(func.count()).select_from(q.subquery())) or 0
     rows = db.scalars(q.order_by(DnsRecord.last_seen.desc(), DnsRecord.fqdn).limit(limit))
-    return {"total": total, "items": [{"fqdn": r.fqdn, "ip": r.ip, "hits": r.hits, "origin": r.origin,
+    return {"total": total, "items": [{"fqdn": r.fqdn, "ip": r.ip, "origin": r.origin,
                                        "first_seen": iso(r.first_seen), "last_seen": iso(r.last_seen)} for r in rows]}
 
 

@@ -51,10 +51,10 @@ def run_ps(script: str, cwd: Path) -> str:
     return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", proc.stdout)
 
 
-FLOWS_CSV = """src_ip,dst_ip,dst_port,protocol,action,connections,src_app,dst_app
-10.0.0.1,10.0.1.1,443,tcp,allow,5,web,api
-10.0.0.2,10.0.1.1,443,tcp,allow,3,web,api
-10.0.1.1,10.0.2.1,5432,tcp,allow,7,api,db
+FLOWS_CSV = """src_ip,dst_ip,dst_port,protocol,action,src_app,dst_app
+10.0.0.1,10.0.1.1,443,tcp,allow,web,api
+10.0.0.2,10.0.1.1,443,tcp,allow,web,api
+10.0.1.1,10.0.2.1,5432,tcp,allow,api,db
 """
 
 SERVERS_CSV = """name,ip,server_type,environment,zone,application
@@ -103,7 +103,7 @@ Assert ($null -eq $w) 'WhatIf must not import'
 
 $flows = @(Export-NfvFlow -Source fw-a)
 Assert ($flows.Count -eq 3) "export objects: $($flows.Count)"
-Assert (($flows | Measure-Object connections -Sum).Sum -eq 15) 'connections sum'
+Assert ($flows[0].first_seen -and $flows[0].last_seen) 'import time as first and last seen'
 
 $file = Export-NfvFlow -Path out.ndjson
 Assert ($file.Length -gt 0) 'export file'

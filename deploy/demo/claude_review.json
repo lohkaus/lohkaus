@@ -1,25 +1,16 @@
 {
-  "_comment": "Claude's review of the demo's optimizer proposal, in the format of lohkaus.analysis.ai.Proposal. Written by Claude (claude-opus-5-5) from the summary the AI review receives for this data (sample seed 42, base 10.100.0.0/16, application level, core services auto, the environment boundary from seed.py). seed.py replays it through the normal validation (apply_proposal), so moves that would break a constraint or raise crossing beyond the tolerance are still rejected. Regenerate it if the sample data or the optimizer changes.",
+  "_comment": "Claude's review of the demo's optimizer proposal, in the format of lohkaus.analysis.ai.Proposal. Written by Claude (claude-opus-5-6) from the summary the AI review receives for this data (sample seed 42, base 10.100.0.0/16, application level, core services auto, the environment boundary from seed.py). seed.py replays it through the normal validation (apply_proposal), so moves that would break a constraint or raise crossing beyond the tolerance are still rejected. Regenerate it if the sample data or the optimizer changes.",
   "moves": [
     {
-      "unit": "app:web-portal",
-      "to_subnet": "prod-web-web-shop",
-      "reason": "web-portal is a front-end behind edge-lb and api-gateway (365 connections), not a user system; it belongs in the web tier, and workstations should not share a subnet with an internet-facing service"
-    },
-    {
       "unit": "app:reporting",
-      "to_subnet": "prod-app-order-service",
-      "reason": "reporting is an application server that reads the data warehouse and Kafka; a /28 of its own costs an extra subnet and rule set, while the order-processing tier already talks to the same systems"
+      "to_subnet": "prod-app-web-shop",
+      "reason": "reporting is an application server that talks to the databases and the shared services, exactly like the other applications here; a /28 of its own for two hosts costs a subnet and three extra rules and keeps no traffic local"
     }
   ],
   "subnet_names": [
     {
-      "subnet": "prod-web-web-shop",
-      "new_name": "prod-web-frontend"
-    },
-    {
-      "subnet": "prod-app-order-service",
-      "new_name": "prod-app-orders"
+      "subnet": "prod-app-web-shop",
+      "new_name": "prod-app-shop"
     },
     {
       "subnet": "prod-data-data-warehouse",
@@ -46,7 +37,7 @@
       "new_name": "test-data-orders"
     },
     {
-      "subnet": "general-10-10-0-49",
+      "subnet": "general-10-10-0-46",
       "new_name": "general-unmapped"
     },
     {
@@ -56,12 +47,8 @@
   ],
   "rationales": [
     {
-      "subnet": "prod-web-web-shop",
-      "rationale": "Customer-facing tier: web-shop, web-portal, api-gateway, customer-service and redis-cache. Most of their traffic stays inside; edge-lb reaches them on tcp/8080 and the API gateway calls the order and payment services."
-    },
-    {
-      "subnet": "prod-app-order-service",
-      "rationale": "Order processing: order-service, inventory-service, Kafka and reporting. Kafka is the hub of this group, so keeping its producers and consumers together avoids most east-west rules."
+      "subnet": "prod-app-web-shop",
+      "rationale": "The shop itself: web-shop, api-gateway, order, customer and inventory services, Kafka, redis-cache and reporting. The calls between them stay inside; edge-lb and web-portal come in through a few explicit rules and only this tier reaches the databases."
     },
     {
       "subnet": "prod-data-data-warehouse",
@@ -73,11 +60,11 @@
     },
     {
       "subnet": "prod-users-office-clients",
-      "rationale": "Office workstations only. With web-portal moved to the web tier, user traffic and server traffic no longer share a subnet, so the firewall can treat them differently."
+      "rationale": "Office workstations and web-portal, which is mostly used from here: 71 different client flows on tcp/443 stay inside the subnet. It is still a server next to workstations, so give it a host firewall, or its own subnet if you accept more traffic through the firewall."
     },
     {
       "subnet": "prod-dmz-edge-lb",
-      "rationale": "Internet-facing load balancers alone in the DMZ, so internet traffic terminates here and only tcp/8080 to the web tier passes inward."
+      "rationale": "Internet-facing load balancers alone in the DMZ, so internet traffic terminates here and only tcp/8080 to web-shop and web-portal passes inward."
     },
     {
       "subnet": "test-web-web-shop-test",
@@ -88,7 +75,7 @@
       "rationale": "Test orders database apart from production data, so test systems never need a path into the production data partition."
     },
     {
-      "subnet": "general-10-10-0-49",
+      "subnet": "general-10-10-0-46",
       "rationale": "Addresses that no application claims yet. Assign them in the inventory; until then they get no allow rules beyond what was observed."
     },
     {
@@ -96,5 +83,5 @@
       "rationale": "Shared services: AD / LDAP, DNS / NTP, syslog, monitoring and the jump hosts. Every subnet reaches them through one broad but explicit rule per service instead of pulling them into the busiest application group. The jump hosts are the most exposed hosts here (RDP and SSH into every zone), so they are the first candidates for MFA and session recording."
     }
   ],
-  "summary": "The optimizer's layout is sound. Of the seven segmentation violations in today's subnets (PCI systems in the flat network, a test database next to production ones, web-portal in the DMZ, test and production on one subnet), five are fixed. The two left are deliberate: the jump hosts reach web-shop-test and orders-db-test over SSH, which the new 'no RDP / SMB / WinRM / SSH between environments' boundary forbids, so no allow rule is generated and the rulebase starts with explicit deny rules. Give test its own jump host, or relax the boundary for that pair, before the cutover. Core services (AD, DNS / NTP, syslog, monitoring, jump hosts) get their own shared subnet with one broad rule per service. I made two moves: web-portal joins the web front-end and reporting joins the order-processing tier. Together they lower crossing from 67.2% to 65.8% (62.0% today, where the shared services still sit with the workstations) and cut the mean lateral-movement reach from 47.4 to 45.6 hosts. I also renamed the subnets after their role."
+  "summary": "The optimizer's layout is sound. All six segmentation violations in today's subnets (databases, a test database and PCI systems on shared subnets, test next to production, web-portal in the DMZ) are fixed. The one left is deliberate: a jump host reaches web-shop-test over SSH, which the new 'no RDP / SMB / WinRM / SSH between environments' boundary forbids, so no allow rule is generated and the rulebase starts with explicit deny rules. Give test its own jump host, or relax the boundary for that pair, before the cutover. Core services (AD, DNS / NTP, syslog, monitoring, jump hosts) get their own shared subnet with one broad rule per service. I made one move: reporting joins the application tier. That leaves the share of flows between subnets at 67.9% (80.3% today) with one subnet and three rules less. The price is a slightly wider lateral-movement reach, 53.1 hosts on average instead of 52.0, so keep host firewalls on in the application tier. The CMDB marks one reporting server as test: check that label, and keep that server out of this subnet if it is right. I left web-portal with the workstations, because moving it would raise the share of flows between subnets to 74.6%. I also renamed the subnets after their role."
 }

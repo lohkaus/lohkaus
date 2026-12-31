@@ -4,7 +4,25 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from sqlalchemy import JSON, Boolean, DateTime, Integer, String, create_engine, event, inspect, text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Column,
+    DateTime,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    and_,
+    create_engine,
+    event,
+    func,
+    insert,
+    inspect,
+    literal,
+    select,
+    text,
+)
 from sqlalchemy.engine import Connection, Dialect, Engine
 from sqlalchemy.types import TypeEngine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -40,8 +58,10 @@ def init_engine(url: str | None = None) -> Engine:
     _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False, future=True)
     from . import models  # noqa: F401  (register tables)
 
-    Base.metadata.create_all(_engine)
+    # SQL Server refuses the references of flow_sources while ``flows`` still has its old one to ``sources``
+    Base.metadata.create_all(_engine, tables=[t for t in Base.metadata.sorted_tables if t.name != "flow_sources"])
     migrate(_engine)
+    Base.metadata.create_all(_engine)
     return _engine
 
 
@@ -64,6 +84,13 @@ NAME_COLUMNS: list[tuple[str, str, str]] = [
     ("server_type", "server_type_id", "server_types"),
 ]
 
+# Traffic counters that are no longer stored: (table, columns). They were NOT NULL without a default, so they have
+# to go before new rows can be written. ``flows`` is rebuilt instead, see ``_rebuild_flows``.
+DROPPED_COLUMNS: list[tuple[str, tuple[str, ...]]] = [
+    ("fqdn_flows", ("connections", "bytes", "flow_connections", "flow_bytes")),
+    ("dns_records", ("hits",)),
+]
+
 
 def add_column_ddl(dialect: Dialect, table: str, column: str, type_: TypeEngine) -> str:
     """``ALTER TABLE .. ADD ..`` for one nullable column, valid on the given dialect.
@@ -78,7 +105,8 @@ def add_column_ddl(dialect: Dialect, table: str, column: str, type_: TypeEngine)
 
 
 def migrate(engine: Engine) -> list[str]:
-    """Add missing columns to existing tables and move endpoint names to their own tables.
+    """Add missing columns to existing tables, move endpoint names to their own tables, drop the traffic counters
+    and store each flow once.
 
     Returns the ``table.column`` names added."""
     insp = inspect(engine)
@@ -101,6 +129,13 @@ def migrate(engine: Engine) -> list[str]:
                 if new not in existing:
                     _move_names(conn, old if old in existing else None, new, table)
                     added.append(f"endpoints.{new}")
+        for table, columns in DROPPED_COLUMNS:
+            existing = {c["name"] for c in insp.get_columns(table)} if table in tables else set()
+            for column in columns:
+                if column in existing:
+                    conn.execute(text(f"ALTER TABLE {table} DROP COLUMN {conn.dialect.identifier_preparer.quote(column)}"))
+        if "flows" in tables and "source_id" in {c["name"] for c in insp.get_columns("flows")}:
+            _rebuild_flows(conn, [i["name"] for i in insp.get_indexes("flows") if i["name"] != "uq_flow_key"])
     return added
 
 
@@ -119,6 +154,42 @@ def _move_names(conn: Connection, old: str | None, new: str, table: str) -> None
     conn.execute(text(f"INSERT INTO {table} (name) SELECT DISTINCT {value} FROM endpoints WHERE {value} <> '' "
                       f"AND NOT EXISTS (SELECT 1 FROM {table} n WHERE n.name = {value})"))
     conn.execute(text(f"UPDATE endpoints SET {new} = (SELECT n.id FROM {table} n WHERE n.name = {value})"))
+
+
+def _rebuild_flows(conn: Connection, indexes: list[str]) -> None:
+    """Merge the flows that were stored once per source, with counters, into one row per flow plus ``flow_sources``.
+
+    Rows without timestamps get the time of the newest import of their source, else the current time."""
+    from .models import Flow, FlowSource, ImportBatch, utcnow
+
+    dialect = conn.dialect.name
+    for name in indexes:  # index names are unique per database on SQLite and per schema on PostgreSQL
+        conn.execute(text(f"DROP INDEX {name}" + (" ON flows" if dialect == "mssql" else "")))
+    if dialect != "sqlite":  # there it has no name of its own and goes with the table
+        conn.execute(text("ALTER TABLE flows DROP CONSTRAINT uq_flow_key"))
+    conn.execute(text("EXEC sp_rename 'flows', 'flows_old'" if dialect == "mssql" else "ALTER TABLE flows RENAME TO flows_old"))
+    Flow.__table__.create(conn)
+    FlowSource.__table__.create(conn)
+
+    details = ("device", "rule", "src_zone", "dst_zone", "application_hint")
+    key = ("src_ip", "dst_ip", "protocol", "dst_port", "action")
+    old = Table("flows_old", MetaData(), Column("source_id", Integer), Column("first_seen", DateTime(timezone=True)),
+                Column("last_seen", DateTime(timezone=True)), *(Column(c, String) for c in key if c != "dst_port"),
+                Column("dst_port", Integer), *(Column(c, String) for c in details))
+    imported = select(func.max(ImportBatch.created_at)).where(ImportBatch.source_id == old.c.source_id).scalar_subquery()
+    now = literal(utcnow(), DateTime(timezone=True))
+    seen = select(*(old.c[c] for c in ("source_id", *key, *details)),
+                  func.coalesce(old.c.first_seen, old.c.last_seen, imported, now).label("first_seen"),
+                  func.coalesce(old.c.last_seen, old.c.first_seen, imported, now).label("last_seen")).subquery()
+    columns = [seen.c[c] for c in key]
+    conn.execute(insert(Flow).from_select(
+        [*key, "first_seen", "last_seen"],
+        select(*columns, func.min(seen.c.first_seen), func.max(seen.c.last_seen)).group_by(*columns)))
+    conn.execute(insert(FlowSource).from_select(
+        ["flow_id", "source_id", "last_seen", *details],
+        select(Flow.id, seen.c.source_id, seen.c.last_seen, *(seen.c[c] for c in details))
+        .join(Flow, and_(*(getattr(Flow, c) == seen.c[c] for c in key))).where(seen.c.source_id.is_not(None))))
+    conn.execute(text("DROP TABLE flows_old"))
 
 
 def get_engine() -> Engine:

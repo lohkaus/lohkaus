@@ -13,7 +13,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Application, Endpoint, Flow, RpcRange, Source, SqlPort
+from ..models import Application, Endpoint, Flow, RpcRange, SqlPort
+from .flows import seen_by
 from ..analysis import core_services, labels as label_model
 
 LEVELS = ("application", "endpoint")
@@ -27,7 +28,7 @@ def build_graph(
     db: Session,
     level: str = "application",
     action: str = "allow",
-    min_connections: int = 0,
+    min_flows: int = 0,
     source: str | None = None,
     include_external: bool = True,
     crossing: str | None = None,
@@ -85,7 +86,7 @@ def build_graph(
     hidden_ips = {ip for ip in infra_roles
                   if infra == "hide" and endpoints.get(ip, {}).get("app") not in flt.applications}
     infra_seen: set[str] = set()
-    infra_connections = 0
+    infra_flows = 0
     app_members: dict[str, list[str]] = defaultdict(list)
     app_subnets: dict[str, Counter] = defaultdict(Counter)
     for ip, ep in endpoints.items():
@@ -106,39 +107,36 @@ def build_graph(
         return bool(ep and ep["external"] and not ep["app"])
 
     # --- flows -> edges -------------------------------------------------------------
-    stmt = select(Flow.src_ip, Flow.dst_ip, Flow.protocol, Flow.dst_port, Flow.action,
-                  Flow.connections, Flow.bytes)
+    stmt = select(Flow.src_ip, Flow.dst_ip, Flow.protocol, Flow.dst_port, Flow.action)
     if action != "all":
         stmt = stmt.where(Flow.action == action)
     if source:
-        stmt = stmt.join(Source, Source.id == Flow.source_id).where(Source.name == source)
+        stmt = stmt.where(seen_by(source))
 
     facet_acc = FacetCounter() if facets else None
     empty: dict[str, Any] = {}
     edges: dict[tuple[str, str], dict[str, Any]] = {}
-    for src_ip, dst_ip, proto, port, act, conns, nbytes in db.execute(stmt):
+    for src_ip, dst_ip, proto, port, act in db.execute(stmt):
         if not include_external and (is_external(src_ip) or is_external(dst_ip)):
             continue
         se, de = endpoints.get(src_ip, empty), endpoints.get(dst_ip, empty)
         if facet_acc is not None:
-            facet_acc.add(se, de, conns or 0)
+            facet_acc.add(se, de)
         if flt.active and not flt.matches(se, de):
             continue
         if infra_roles:
             infra_seen.update(ip for ip in (src_ip, dst_ip) if ip in infra_roles)
             if src_ip in hidden_ips or dst_ip in hidden_ips:
-                infra_connections += conns or 0
+                infra_flows += 1
                 continue
         s, t = node_key(src_ip), node_key(dst_ip)
         e = edges.get((s, t))
         if e is None:
-            e = edges[(s, t)] = {"connections": 0, "bytes": 0, "flow_count": 0, "actions": set(),
+            e = edges[(s, t)] = {"flows": 0, "actions": set(),
                                  "services": Counter()}
-        e["connections"] += conns or 0
-        e["bytes"] += nbytes or 0
-        e["flow_count"] += 1
+        e["flows"] += 1
         e["actions"].add(act)
-        e["services"][(proto, port)] += conns or 0
+        e["services"][(proto, port)] += 1
 
     # --- nodes ----------------------------------------------------------------------
     nodes: dict[str, dict[str, Any]] = {}
@@ -152,8 +150,7 @@ def build_graph(
             members = sorted(app_members.get(name, []))
             subnet = app_subnets[name].most_common(1)[0][0] if app_subnets.get(name) else None
             node = {"id": key, "label": name, "type": "application", "application": name,
-                    "subnet": subnet, "endpoint_count": len(members), "ip": None, "connections": 0, "bytes": 0,
-                    "ips": members}
+                    "subnet": subnet, "endpoint_count": len(members), "ip": None, "flows": 0, "ips": members}
             node.update(_app_attributes(app_info.get(name, {}), [endpoints[ip] for ip in members]))
             node["labels"] = label_model.common(endpoints[ip].get("labels") or {} for ip in members) or {"app": name}
         else:
@@ -168,8 +165,7 @@ def build_graph(
             label = ep.get("hostname") or ip
             node = {"id": key, "label": label, "type": ntype, "application": ep.get("app"), "zone": ep.get("zone"),
                     "environment": ep.get("environment"), "server_type": ep.get("server_type"),
-                    "subnet": ep.get("subnet"), "endpoint_count": 1, "ip": ip, "connections": 0, "bytes": 0,
-                    "ips": [ip]}
+                    "subnet": ep.get("subnet"), "endpoint_count": 1, "ip": ip, "flows": 0, "ips": [ip]}
             if ep.get("core_service"):
                 node["core_service"] = ep["core_service"]
             if ep.get("labels"):
@@ -185,14 +181,13 @@ def build_graph(
     for (s, t), e in edges.items():
         if group_by in GROUP_KINDS:
             pass  # threshold applies to the aggregated group edges
-        elif e["connections"] < min_connections:
+        elif e["flows"] < min_flows:
             continue
-        services = [{"protocol": p, "port": port, "connections": c}
+        services = [{"protocol": p, "port": port, "flows": c}
                     for (p, port), c in sorted(e["services"].items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1]))]
         sn, tn = ensure_node(s), ensure_node(t)
         edge = {
-            "id": f"{s}->{t}", "source": s, "target": t, "connections": e["connections"], "bytes": e["bytes"],
-            "flow_count": e["flow_count"], "actions": sorted(e["actions"]), "services": services[:MAX_SERVICES],
+            "id": f"{s}->{t}", "source": s, "target": t, "flows": e["flows"], "actions": sorted(e["actions"]), "services": services[:MAX_SERVICES],
             **border_flags(sn.get("zone"), tn.get("zone"), sn.get("environment"), tn.get("environment")),
         }
         if s == t:  # intra-node traffic never crosses a border
@@ -201,7 +196,7 @@ def build_graph(
             continue
         member_edges.append(edge)
 
-    out = finalize_graph(level, nodes, member_edges, min_connections=min_connections,
+    out = finalize_graph(level, nodes, member_edges, min_flows=min_flows,
                          group_by=group_by if group_by in GROUP_KINDS else None)
     if include_idle:
         present = {n["id"] for n in out["nodes"]}
@@ -214,7 +209,7 @@ def build_graph(
     out["filters"] = flt.describe()
     if infra:
         out["infra"] = {"mode": infra, "servers": len(infra_seen), "hidden_servers": len(infra_seen & hidden_ips),
-                        "hidden_connections": infra_connections}
+                        "hidden_flows": infra_flows}
     sql_ports = sorted(db.scalars(select(SqlPort.port)))
     if sql_ports:
         out["sql_ports"] = sql_ports  # for the core service detection
@@ -295,32 +290,32 @@ class FlowFilter:
 
 
 class FacetCounter:
-    """Collect environments / zones / applications (+ connections) seen in the unfiltered flows."""
+    """Collect environments / zones / applications (+ number of flows) seen in the unfiltered flows."""
 
     KEYS = (("environments", "environment"), ("zones", "zone"), ("applications", "app"))
 
     def __init__(self) -> None:
-        self.conns: dict[str, Counter] = {k: Counter() for k, _ in self.KEYS}
+        self.flows: dict[str, Counter] = {k: Counter() for k, _ in self.KEYS}
 
-    def add(self, se: dict[str, Any], de: dict[str, Any], conns: int) -> None:
+    def add(self, se: dict[str, Any], de: dict[str, Any]) -> None:
         for facet, attr in self.KEYS:
             for v in {se.get(attr), de.get(attr)}:
                 if v:
-                    self.conns[facet][v] += conns
+                    self.flows[facet][v] += 1
 
     def result(self, endpoints: dict[str, dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
         out: dict[str, list[dict[str, Any]]] = {}
         for facet, attr in self.KEYS:
             eps = Counter(ep.get(attr) for ep in endpoints.values() if ep.get(attr))
-            names = sorted(set(eps) | set(self.conns[facet]))
-            out[facet] = [{"name": n, "endpoints": eps.get(n, 0), "connections": self.conns[facet].get(n, 0)}
+            names = sorted(set(eps) | set(self.flows[facet]))
+            out[facet] = [{"name": n, "endpoints": eps.get(n, 0), "flows": self.flows[facet].get(n, 0)}
                           for n in names]
         return out
 
 
 def finalize_graph(level: str, nodes: dict[str, dict[str, Any]], edges: list[dict[str, Any]], *,
-                   min_connections: int = 0, group_by: str | None = None) -> dict[str, Any]:
-    """Optionally aggregate into groups, apply ``min_connections`` and compute node totals.
+                   min_flows: int = 0, group_by: str | None = None) -> dict[str, Any]:
+    """Optionally aggregate into groups, apply ``min_flows`` and compute node totals.
 
     ``nodes``: id -> node dict; ``edges``: member-level edges (crossing flags already set).
     """
@@ -330,17 +325,15 @@ def finalize_graph(level: str, nodes: dict[str, dict[str, Any]], edges: list[dic
         node_list, edges = aggregate_groups(nodes, edges, group_by)
         nodes = {n["id"]: n for n in node_list}
     for n in nodes.values():
-        n["connections"] = 0
-        n["bytes"] = 0
-    out_edges = [e for e in edges if e["connections"] >= min_connections]
+        n["flows"] = 0
+    out_edges = [e for e in edges if e["flows"] >= min_flows]
     for e in out_edges:
         for key in {e["source"], e["target"]}:
-            nodes[key]["connections"] += e["connections"]
-            nodes[key]["bytes"] += e["bytes"]
-    out_edges.sort(key=lambda x: (-x["connections"], x["id"]))
+            nodes[key]["flows"] += e["flows"]
+    out_edges.sort(key=lambda x: (-x["flows"], x["id"]))
     used = {e["source"] for e in out_edges} | {e["target"] for e in out_edges}
     for n in nodes.values():  # a group with only internal traffic is still worth showing
-        if n.get("type") == "group" and n.get("internal_connections", 0) >= max(min_connections, 1):
+        if n.get("type") == "group" and n.get("internal_flows", 0) >= max(min_flows, 1):
             used.add(n["id"])
     return {
         "level": level,
@@ -357,7 +350,7 @@ def aggregate_groups(nodes: dict[str, dict[str, Any]], edges: list[dict[str, Any
                      kind: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Collapse member nodes into ``grp:<kind>:<value>`` nodes; members without a value stay individual.
 
-    Traffic inside a group becomes ``internal_connections`` / ``internal_bytes`` on the group node.
+    Traffic inside a group becomes ``internal_flows`` on the group node.
     """
     used = {e["source"] for e in edges} | {e["target"] for e in edges}
     gid_of: dict[str, str] = {}
@@ -372,29 +365,26 @@ def aggregate_groups(nodes: dict[str, dict[str, Any]], edges: list[dict[str, Any
         else:
             gid_of[nid] = nid
     traffic: Counter = Counter()
-    internal: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    internal: Counter = Counter()
     acc: dict[tuple[str, str], dict[str, Any]] = {}
     for e in edges:
-        traffic[e["source"]] += e["connections"]
+        traffic[e["source"]] += e["flows"]
         if e["target"] != e["source"]:
-            traffic[e["target"]] += e["connections"]
+            traffic[e["target"]] += e["flows"]
         s, t = gid_of[e["source"]], gid_of[e["target"]]
         if s == t and s.startswith("grp:"):
-            internal[s][0] += e["connections"]
-            internal[s][1] += e["bytes"]
+            internal[s] += e["flows"]
             continue
         a = acc.get((s, t))
         if a is None:
-            a = acc[(s, t)] = {"connections": 0, "bytes": 0, "flow_count": 0, "actions": set(), "services": Counter(),
+            a = acc[(s, t)] = {"flows": 0, "actions": set(), "services": Counter(),
                                "crosses_zone": False, "crosses_environment": False, "border_unknown": False,
                                "src_zone": set(), "dst_zone": set(), "src_environment": set(),
                                "dst_environment": set(), "member_edges": 0}
-        a["connections"] += e["connections"]
-        a["bytes"] += e["bytes"]
-        a["flow_count"] += e.get("flow_count", 0)
+        a["flows"] += e["flows"]
         a["actions"].update(e.get("actions") or [])
         for sv in e.get("services") or []:
-            a["services"][(sv["protocol"], sv["port"])] += sv.get("connections") or 0
+            a["services"][(sv["protocol"], sv["port"])] += sv.get("flows") or 0
         for flag in ("crosses_zone", "crosses_environment", "border_unknown"):
             a[flag] = a[flag] or bool(e.get(flag))
         for k in ("src_zone", "dst_zone", "src_environment", "dst_environment"):
@@ -403,9 +393,8 @@ def aggregate_groups(nodes: dict[str, dict[str, Any]], edges: list[dict[str, Any
     out_edges = []
     for (s, t), a in acc.items():
         services = sorted(a["services"].items(), key=lambda kv: (-kv[1], str(kv[0][0]), kv[0][1] if kv[0][1] is not None else -1))
-        edge = {"id": f"{s}->{t}", "source": s, "target": t, "connections": a["connections"], "bytes": a["bytes"],
-                "flow_count": a["flow_count"], "actions": sorted(a["actions"]),
-                "services": [{"protocol": p, "port": port, "connections": c} for (p, port), c in services[:MAX_SERVICES]],
+        edge = {"id": f"{s}->{t}", "source": s, "target": t, "flows": a["flows"], "actions": sorted(a["actions"]),
+                "services": [{"protocol": p, "port": port, "flows": c} for (p, port), c in services[:MAX_SERVICES]],
                 **{k: _single(a[k]) for k in ("src_zone", "dst_zone", "src_environment", "dst_environment")},
                 "crosses_zone": a["crosses_zone"], "crosses_environment": a["crosses_environment"],
                 "border_unknown": a["border_unknown"] and not (a["crosses_zone"] or a["crosses_environment"]),
@@ -421,12 +410,12 @@ def aggregate_groups(nodes: dict[str, dict[str, Any]], edges: list[dict[str, Any
         node: dict[str, Any] = {
             "id": gid, "label": value, "type": "group", "group_by": kind, "application": None, "ip": None,
             "member_count": len(mem), "endpoint_count": sum(m.get("endpoint_count") or 0 for m in mem),
-            "internal_connections": internal[gid][0], "internal_bytes": internal[gid][1],
-            "connections": 0, "bytes": 0, "ips": ips[:MAX_MEMBERS], "ips_truncated": len(ips) > MAX_MEMBERS,
+            "internal_flows": internal[gid],
+            "flows": 0, "ips": ips[:MAX_MEMBERS], "ips_truncated": len(ips) > MAX_MEMBERS,
             "members": [{"id": m["id"], "label": m.get("label"), "type": m.get("type"),
                          "application": m.get("application"), "zone": m.get("zone"),
                          "environment": m.get("environment"), "subnet": m.get("subnet"),
-                         "endpoint_count": m.get("endpoint_count"), "connections": traffic[m["id"]]}
+                         "endpoint_count": m.get("endpoint_count"), "flows": traffic[m["id"]]}
                         for m in mem_sorted[:MAX_MEMBERS]],
             "members_truncated": len(mem) > MAX_MEMBERS,
         }
@@ -563,57 +552,53 @@ def crossing_summary(
     endpoints, _ = load_endpoint_index(db)
     hidden_ips = load_infra(db, endpoints) if infra == "hide" else {}
     kinds = ("zone", "environment") if type == "any" else (type,)
-    stmt = select(Flow.src_ip, Flow.dst_ip, Flow.protocol, Flow.dst_port, Flow.connections, Flow.bytes)
+    stmt = select(Flow.src_ip, Flow.dst_ip, Flow.protocol, Flow.dst_port)
     if action != "all":
         stmt = stmt.where(Flow.action == action)
     if source:
-        stmt = stmt.join(Source, Source.id == Flow.source_id).where(Source.name == source)
+        stmt = stmt.where(seen_by(source))
     rows: dict[tuple[str, str, str], dict[str, Any]] = {}
     total = 0
-    crossing_conns = {k: 0 for k in kinds}
+    crossing_flows = {k: 0 for k in kinds}
     unknown = {k: 0 for k in kinds}
     empty: dict[str, Any] = {}
-    for src_ip, dst_ip, proto, port, conns, nbytes in db.execute(stmt):
+    for src_ip, dst_ip, proto, port in db.execute(stmt):
         if src_ip in hidden_ips or dst_ip in hidden_ips:
             continue
-        conns = conns or 0
-        total += conns
+        total += 1
         se, de = endpoints.get(src_ip, empty), endpoints.get(dst_ip, empty)
         for kind in kinds:
             a, b = se.get(kind), de.get(kind)
             if not a or not b:
-                unknown[kind] += conns
+                unknown[kind] += 1
                 continue
             if a == b:
                 continue
-            crossing_conns[kind] += conns
+            crossing_flows[kind] += 1
             r = rows.get((kind, a, b))
             if r is None:
-                r = rows[(kind, a, b)] = {"kind": kind, "src": a, "dst": b, "connections": 0, "bytes": 0,
-                                          "flow_count": 0, "services": Counter(), "applications": Counter()}
-            r["connections"] += conns
-            r["bytes"] += nbytes or 0
-            r["flow_count"] += 1
-            r["services"][(proto, port)] += conns
+                r = rows[(kind, a, b)] = {"kind": kind, "src": a, "dst": b, "flows": 0, "services": Counter(), "applications": Counter()}
+            r["flows"] += 1
+            r["services"][(proto, port)] += 1
             sa = se.get("app") or (se.get("hostname") or src_ip)
             da = de.get("app") or (de.get("hostname") or dst_ip)
-            r["applications"][f"{sa}->{da}"] += conns
+            r["applications"][f"{sa}->{da}"] += 1
     out = []
-    for r in sorted(rows.values(), key=lambda x: (-x["connections"], x["kind"], x["src"], x["dst"]))[:limit]:
+    for r in sorted(rows.values(), key=lambda x: (-x["flows"], x["kind"], x["src"], x["dst"]))[:limit]:
         services = sorted(r["services"].items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1]))[:5]
         apps = sorted(r["applications"].items(), key=lambda kv: (-kv[1], kv[0]))[:5]
         out.append({
             "kind": r["kind"], "src": r["src"], "dst": r["dst"],
-            "connections": r["connections"], "bytes": r["bytes"], "flow_count": r["flow_count"],
-            "services": [{"protocol": p, "port": port, "connections": c} for (p, port), c in services],
+            "flows": r["flows"], 
+            "services": [{"protocol": p, "port": port, "flows": c} for (p, port), c in services],
             "applications": [a for a, _ in apps],
             "application_pairs": len(r["applications"]),
         })
     return {
         "type": type,
         "action": action,
-        "total_connections": total,
-        "crossing_connections": crossing_conns,
-        "unknown_connections": unknown,
+        "total_flows": total,
+        "crossing_flows": crossing_flows,
+        "unknown_flows": unknown,
         "rows": out,
     }

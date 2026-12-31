@@ -1,7 +1,7 @@
 // Internet egress: outgoing connections by destination FQDN, checked against an allowlist, with
 // admin-defined network ranges and FQDN rule export. API: /api/v1/egress (see analysis/egress.py).
 import { api, getApplications, hasRole } from '../api.js';
-import { html, setHTML, fmtNum, fmtBytes, fmtDate, loading, emptyState, toast, toastError, openModal, confirmDialog, formData, download, copyText, debounce } from '../util.js';
+import { html, setHTML, fmtNum, fmtDate, loading, emptyState, toast, toastError, openModal, confirmDialog, formData, download, copyText, debounce } from '../util.js';
 
 const TABS = [['destinations', 'Destinations'], ['categories', 'Categories'], ['rules', 'Allowlist'], ['ranges', 'Network ranges'], ['dns', 'DNS names'], ['export', 'Export rules']];
 const STATUS = { allowed: ['allowed', 'good'], denied: ['denied by allowlist', 'bad'], unapproved: ['not approved', 'warn'] };
@@ -76,7 +76,7 @@ function renderTiles() {
     ${t('Denied by allowlist', fmtNum(s.by_status.denied), 'A deny rule matches', s.by_status.denied ? 'bad' : '')}
     ${t('New', fmtNum(s.new), `First seen in the last ${s.days_new} day(s) of the data`)}
     ${t('Named', `${fmtNum(s.named)} / ${fmtNum(s.destinations)}`, 'Destinations with an FQDN (from SNI / Host / proxy / URL logs or DNS)')}
-    ${t('Connections', fmtNum(s.connections), fmtBytes(s.bytes))}`);
+    ${t('Flows', fmtNum(s.flows), 'Different source, destination, port and action combinations')}`);
 }
 
 /* ---------------- destinations ---------------- */
@@ -113,7 +113,7 @@ function renderDestinations(body) {
       <label class="field" style="flex:1;min-width:180px">Search<input type="search" name="q" value="${f.q}" placeholder="domain, IP or application"></label>
     </div>
     <div class="chips eg-cats" id="eg-cat-chips" style="padding:0 14px 12px" aria-label="Destinations by category">
-      ${d.summary.by_category.map((c) => html`<button type="button" class="chip ${f.category === c.category ? 'active' : ''}" data-cat="${c.category}" title="${c.destinations} destinations, ${c.unapproved} not approved">${c.category} <span class="faint">${fmtNum(c.connections)}</span>${c.unapproved ? html` <span class="eg-dot" aria-label="${c.unapproved} not approved"></span>` : ''}</button>`)}
+      ${d.summary.by_category.map((c) => html`<button type="button" class="chip ${f.category === c.category ? 'active' : ''}" data-cat="${c.category}" title="${c.destinations} destinations, ${c.unapproved} not approved">${c.category} <span class="faint">${fmtNum(c.flows)}</span>${c.unapproved ? html` <span class="eg-dot" aria-label="${c.unapproved} not approved"></span>` : ''}</button>`)}
     </div>
     <div class="toolbar write-only" style="padding:0 14px 12px">
       <button class="btn small primary" type="button" id="eg-approve-sel" disabled>✓ Approve selected</button>
@@ -169,7 +169,7 @@ function renderTable(body) {
   const canWrite = hasRole('analyst');
   setHTML(box, html`<div class="table-wrap"><table class="tbl" id="eg-dest-table"><thead><tr>
       ${canWrite ? html`<th style="width:28px"><input type="checkbox" id="eg-all" aria-label="Select all"></th>` : ''}
-      <th>Status</th><th>Application</th><th>Destination</th><th>Scope</th><th>Port</th><th class="right">Connections</th><th class="right">Bytes</th>
+      <th>Status</th><th>Application</th><th>Destination</th><th>Scope</th><th>Port</th><th class="right">Flows</th>
       <th class="right">Sources</th><th>Seen</th><th>Flags</th>${canWrite ? html`<th></th>` : ''}</tr></thead>
     <tbody>${rows.map((r, i) => html`<tr data-i="${i}">
       ${canWrite ? html`<td><input type="checkbox" data-sel="${i}" ${st.selected.has(key(r)) ? 'checked' : ''} aria-label="Select"></td>` : ''}
@@ -178,7 +178,7 @@ function renderTable(body) {
       <td>${destCell(r)}</td>
       <td class="small">${r.scope}</td>
       <td class="nowrap">${r.protocol}/${r.port ?? 'any'}</td>
-      <td class="right">${fmtNum(r.connections)}</td><td class="right nowrap">${fmtBytes(r.bytes)}</td>
+      <td class="right">${fmtNum(r.flows)}</td>
       <td class="right" title="${r.source_ips.join(', ')}">${fmtNum(r.source_ip_count)}</td>
       <td class="small nowrap">${fmtDate(r.first_seen)}<div class="faint">${fmtDate(r.last_seen)}</div></td>
       <td><div class="chips">${r.flags.map((fl) => html`<span class="badge ${FLAGS[fl][1]}">${FLAGS[fl][0]}</span>`)}</div></td>
@@ -280,13 +280,13 @@ async function renderCategories(body) {
     </div>
     <div class="card flush">
       <div class="card-head" style="padding:12px 14px 0"><h2>Categories in use</h2></div>
-      <div class="table-wrap"><table class="tbl"><thead><tr><th>Category</th><th class="right">Destinations</th><th class="right">Not approved</th><th class="right">Connections</th><th>Built-in domains</th><th></th></tr></thead>
+      <div class="table-wrap"><table class="tbl"><thead><tr><th>Category</th><th class="right">Destinations</th><th class="right">Not approved</th><th class="right">Flows</th><th>Built-in domains</th><th></th></tr></thead>
         <tbody>${[...cats.names, cats.uncategorized].map((n) => {
           const s = stats.get(n);
           const builtin = cats.builtin[n] || [];
           return html`<tr class="${s ? '' : 'faint'}"><td><b>${n}</b>${custom.some((c) => c.name === n) ? html` <span class="badge accent">custom</span>` : ''}</td>
             <td class="right">${fmtNum(s ? s.destinations : 0)}</td><td class="right">${s && s.unapproved ? html`<span class="badge warn">${fmtNum(s.unapproved)}</span>` : '0'}</td>
-            <td class="right">${fmtNum(s ? s.connections : 0)}</td>
+            <td class="right">${fmtNum(s ? s.flows : 0)}</td>
             <td class="small muted" title="${builtin.join(', ')}">${builtin.slice(0, 6).join(', ')}${builtin.length > 6 ? ` +${builtin.length - 6}` : ''}</td>
             <td class="right nowrap">${s ? html`<a class="btn small" href="#/egress" data-show="${n}">Show</a>` : ''}</td></tr>`;
         })}</tbody></table></div>
@@ -341,7 +341,7 @@ async function ruleForm(rule, fromRow) {
 async function renderRules(body) {
   st.rules = (await api.get('/egress/rules')) || [];
   const hits = new Map();
-  for (const r of st.data.items) if (r.rule_id) hits.set(r.rule_id, (hits.get(r.rule_id) || 0) + r.connections);
+  for (const r of st.data.items) if (r.rule_id) hits.set(r.rule_id, (hits.get(r.rule_id) || 0) + r.flows);
   setHTML(body, html`<div class="card flush">
     <div class="card-head" style="padding:12px 14px 0"><p class="muted small" style="margin:0;flex:1">A rule for the application beats a rule for every source; among equal rules a deny beats an allow. Approve destinations on the Destinations tab or add rules here.</p>
       <button class="btn primary write-only" type="button" id="eg-rule-new">+ New rule</button></div>
@@ -349,7 +349,7 @@ async function renderRules(body) {
   body.querySelector('#eg-rule-new').onclick = () => ruleForm(null);
   const box = body.querySelector('#eg-rules');
   if (!st.rules.length) { setHTML(box, emptyState('The allowlist is empty', 'Every egress destination shows as “not approved” until a rule matches it.')); return; }
-  setHTML(box, html`<div class="table-wrap"><table class="tbl"><thead><tr><th>Action</th><th>Application</th><th>Pattern</th><th>Ports</th><th>Scope</th><th class="right">Matched connections</th><th>Description</th><th>Added by</th><th></th></tr></thead>
+  setHTML(box, html`<div class="table-wrap"><table class="tbl"><thead><tr><th>Action</th><th>Application</th><th>Pattern</th><th>Ports</th><th>Scope</th><th class="right">Matched flows</th><th>Description</th><th>Added by</th><th></th></tr></thead>
     <tbody>${st.rules.map((r) => html`<tr>
       <td><span class="badge ${r.action === 'deny' ? 'bad' : 'good'}">${r.action}</span></td>
       <td>${r.application || html`<span class="faint">every source</span>`}</td><td><code>${r.pattern}</code></td>
@@ -437,8 +437,8 @@ async function renderDns(body) {
     try {
       const res = await api.get('/egress/dns', { fqdn: body.querySelector('#eg-dns-q').value, ip: body.querySelector('#eg-dns-ip').value, limit: 500 });
       if (!res.items.length) { setHTML(box, emptyState('No DNS names yet', 'Import a DNS log, or import records with dst_fqdn and dst_ip.')); return; }
-      setHTML(box, html`<div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>IP</th><th class="right">Hits</th><th>From</th><th>Last seen</th></tr></thead>
-        <tbody>${res.items.map((r) => html`<tr><td>${r.fqdn}</td><td><code>${r.ip}</code></td><td class="right">${fmtNum(r.hits)}</td><td class="small">${r.origin === 'observed' ? 'flow records' : 'DNS log'}</td><td class="small">${fmtDate(r.last_seen)}</td></tr>`)}</tbody></table></div>
+      setHTML(box, html`<div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>IP</th><th>From</th><th>Last seen</th></tr></thead>
+        <tbody>${res.items.map((r) => html`<tr><td>${r.fqdn}</td><td><code>${r.ip}</code></td><td class="small">${r.origin === 'observed' ? 'flow records' : 'DNS log'}</td><td class="small">${fmtDate(r.last_seen)}</td></tr>`)}</tbody></table></div>
         ${res.total > res.items.length ? html`<p class="faint small">Showing ${res.items.length} of ${fmtNum(res.total)}</p>` : ''}`);
     } catch (e) { setHTML(box, emptyState('Could not load DNS names', e.message)); }
   };
