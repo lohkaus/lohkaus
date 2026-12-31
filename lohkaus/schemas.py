@@ -98,3 +98,8 @@ class ImportResult(BaseModel):
     imported: int
     failed: int
     errors: list[str] = []  # first 50 error messages, "record N: reason"
+    # Raw NSX logs only, where ``received`` counts the flows found in the lines
+    files: int | None = None
+    log_lines: int | None = None
+    skipped_lines: int | None = None  # not NSX firewall packet logs
+    skipped_examples: list[str] | None = None

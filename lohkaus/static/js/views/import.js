@@ -45,30 +45,32 @@ const SERVER_COLUMNS = [
   ['owner, description, tags', '', 'Optional; tags as "pci;team=x"'],
 ];
 
-let file = null;
+let files = [];
 let serverFile = null;
 
 export async function render(el) {
-  file = null;
+  files = [];
   serverFile = null;
   setHTML(el, html`
-    <div class="page-head"><h1>Import flows</h1><span class="sub">CSV, JSON or NDJSON in the canonical format — from any firewall, NetFlow collector or SIEM export</span></div>
+    <div class="page-head"><h1>Import flows</h1><span class="sub">CSV, JSON or NDJSON in the canonical format, from any firewall, NetFlow collector or SIEM export, or raw NSX logs from Aria</span></div>
     <div class="grid cols-2">
       <div class="stack">
         <div class="card">
-          <h2>Upload a file</h2>
+          <h2>Upload files</h2>
           <form id="imp-form">
-            <div class="dropzone" id="drop" tabindex="0" role="button" aria-label="Choose or drop a file">
+            <div class="dropzone" id="drop" tabindex="0" role="button" aria-label="Choose or drop files or folders">
               <div class="big">⇪</div>
-              <div><b>Drop a file here</b> or click to choose</div>
-              <div class="hint">.csv · .json · .ndjson / .jsonl</div>
+              <div><b>Drop files or folders here</b> or click to choose files</div>
+              <div class="hint">.csv · .json · .ndjson / .jsonl, also gzip (.gz) · raw NSX firewall logs from Aria Operations for Logs (.jsonl.gz)</div>
               <div class="file" id="fname"></div>
-              <input type="file" id="file" accept=".csv,.json,.ndjson,.jsonl,.txt,text/csv,application/json" hidden>
+              <input type="file" id="file" multiple accept=".csv,.json,.ndjson,.jsonl,.gz,.txt,text/csv,application/json" hidden>
+              <input type="file" id="folder" webkitdirectory hidden>
             </div>
+            <button class="btn small" type="button" id="pick-folder" style="margin-top:8px">Choose a folder…</button>
             <div class="form-grid" style="margin-top:14px">
               <label class="field">Source name *<input type="text" name="source" required placeholder="e.g. fw-dc1" list="imp-sources"></label>
               <label class="field">Source kind<input type="text" name="source_kind" placeholder="paloalto, fortigate, nsx, azure-firewall…" list="imp-kinds"></label>
-              <label class="field">Format<select name="format"><option value="">auto-detect</option><option value="csv">CSV</option><option value="ndjson">NDJSON</option><option value="json">JSON</option></select></label>
+              <label class="field">Format<select name="format"><option value="">auto-detect</option><option value="csv">CSV</option><option value="ndjson">NDJSON</option><option value="json">JSON</option><option value="nsx">NSX log (Aria export)</option></select></label>
             </div>
             <datalist id="imp-sources"></datalist>
             <datalist id="imp-kinds"><option value="generic"><option value="paloalto"><option value="fortigate"><option value="cisco-asa"><option value="checkpoint"><option value="iptables"><option value="nsx"><option value="azure-firewall"><option value="mellanox"><option value="netflow"><option value="akvorado"><option value="aws-vpc-flow-logs"><option value="azure-nsg"></datalist>
@@ -128,38 +130,74 @@ export async function render(el) {
 
   const drop = el.querySelector('#drop');
   const input = el.querySelector('#file');
-  const setFile = (f) => {
-    file = f || null;
-    setHTML(el.querySelector('#fname'), file ? html`${file.name} <span class="faint">(${fmtNum(file.size)} bytes)</span>` : '');
+  const folder = el.querySelector('#folder');
+  const setFiles = (list) => {
+    files = list;
+    const size = files.reduce((n, f) => n + f.size, 0);
+    const name = files.length === 1 ? files[0].name : `${fmtNum(files.length)} files`;
+    setHTML(el.querySelector('#fname'), files.length ? html`${name} <span class="faint">(${fmtNum(size)} bytes)</span>` : '');
     const src = el.querySelector('input[name=source]');
-    if (file && !src.value) src.value = file.name.replace(/\.[^.]+$/, '');
+    if (files.length === 1 && !src.value) src.value = files[0].name.replace(/\.gz$/i, '').replace(/\.[^.]+$/, '');
+  };
+  const setFolderFiles = (list) => {
+    const found = flowFiles(list);
+    if (!found.length) toast('No .csv, .json, .ndjson or .jsonl files (plain or .gz) in the folder', 'error');
+    setFiles(found);
   };
   drop.onclick = () => input.click();
   drop.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } };
-  input.onchange = () => setFile(input.files[0]);
+  input.onclick = (e) => e.stopPropagation();
+  folder.onclick = (e) => e.stopPropagation();
+  input.onchange = () => setFiles(byPath([...input.files]));
+  folder.onchange = () => setFolderFiles([...folder.files]);
+  el.querySelector('#pick-folder').onclick = () => folder.click();
   drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files.length) setFile(e.dataTransfer.files[0]); });
+  drop.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    drop.classList.remove('over');
+    const plain = [...e.dataTransfer.files];
+    const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+    if (!entries.some((x) => x.isDirectory)) { if (plain.length) setFiles(byPath(plain)); return; }
+    setHTML(el.querySelector('#fname'), 'Reading the folder…');
+    try {
+      setFolderFiles((await Promise.all(entries.map(entryFiles))).flat());
+    } catch (err) {
+      setFiles([]);
+      toastError(err);
+    }
+  });
   el.querySelector('#tpl').onclick = () => download('lohkaus-template.csv', templateCsv(), 'text/csv');
 
   el.querySelector('#imp-form').onsubmit = async (e) => {
     e.preventDefault();
     const form = e.target;
-    if (!file) { toast('Choose a file first', 'error'); return; }
+    if (!files.length) { toast('Choose a file first', 'error'); return; }
     const btn = el.querySelector('#imp-btn');
     btn.disabled = true;
     const res = el.querySelector('#imp-result');
     setHTML(res, loading('Importing…'));
+    const query = { source: form.elements.source.value.trim(), source_kind: form.elements.source_kind.value.trim(), format: form.elements.format.value };
+    const todo = files;
+    let done = 0;
+    let r = null;
     try {
-      const r = await api.upload('/flows/import/file', file, {
-        source: form.elements.source.value.trim(), source_kind: form.elements.source_kind.value.trim(), format: form.elements.format.value,
-      });
+      for (const part of uploads(todo)) {
+        if (todo.length > 1) setHTML(res, loading(`Importing… ${fmtNum(done)} of ${fmtNum(todo.length)} files done`));
+        r = addResult(r, await api.upload('/flows/import/file', part, query));
+        done += part.length;
+      }
       showResult(res, r);
       invalidate('sources', 'apps');
       toast(`Imported ${fmtNum(r.imported)} of ${fmtNum(r.received)} records`, r.failed ? 'info' : 'success');
       loadList(el);
     } catch (err) {
-      setHTML(res, '');
+      if (done) {
+        showResult(res, r);
+        res.insertAdjacentHTML('afterbegin', String(html`<p><b>Stopped after ${fmtNum(done)} of ${fmtNum(todo.length)} files.</b> Import them again to continue: flows that are already in Lohkaus are not duplicated.</p>`));
+        invalidate('sources', 'apps');
+        loadList(el);
+      } else setHTML(res, '');
       toastError(err);
     } finally {
       btn.disabled = false;
@@ -243,6 +281,63 @@ export async function render(el) {
   loadList(el);
 }
 
+const FLOW_FILE = /\.(csv|json|ndjson|jsonl)(\.gz)?$/i;
+const pathOf = (f) => f.relPath || f.webkitRelativePath || f.name;
+/* Log exports are named by time: in name order the first import of a flow has its real first seen. */
+const byPath = (list) => list.map((f) => { f.relPath = pathOf(f); return f; })
+  .sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
+const flowFiles = (list) => byPath(list.filter((f) => FLOW_FILE.test(f.name)));
+
+/** All files of a dropped file or folder. */
+async function entryFiles(entry) {
+  if (entry.isFile) {
+    const f = await new Promise((ok, fail) => { entry.file(ok, fail); });
+    f.relPath = entry.fullPath.replace(/^\//, '');
+    return [f];
+  }
+  const reader = entry.createReader();
+  const out = [];
+  for (;;) {  // readEntries returns at most 100 at a time
+    const part = await new Promise((ok, fail) => { reader.readEntries(ok, fail); });
+    if (!part.length) return out;
+    out.push(...(await Promise.all(part.map(entryFiles))).flat());
+  }
+}
+
+const UPLOAD_FILES = 1000;
+const UPLOAD_BYTES = 32 * 1024 * 1024;
+const typeOf = (f) => (f.name.match(FLOW_FILE) || [])[1];
+/** Split the files into requests of a reasonable size, each with one type of file. */
+function* uploads(list) {
+  let part = [];
+  let size = 0;
+  for (const f of list) {
+    if (part.length && (part.length >= UPLOAD_FILES || size + f.size > UPLOAD_BYTES || typeOf(f) !== typeOf(part[0]))) { yield part; part = []; size = 0; }
+    part.push(f);
+    size += f.size;
+  }
+  yield part;
+}
+
+/** Sum of the results of several requests. */
+function addResult(sum, r) {
+  if (!sum) return r;
+  const out = { ...r, errors: [...(sum.errors || []), ...(r.errors || [])], requests: (sum.requests || 1) + 1 };
+  for (const k of ['received', 'imported', 'failed', 'files', 'log_lines', 'skipped_lines']) {
+    if (sum[k] !== undefined || r[k] !== undefined) out[k] = (sum[k] || 0) + (r[k] || 0);
+  }
+  out.skipped_examples = [...(sum.skipped_examples || []), ...(r.skipped_examples || [])].slice(0, 3);
+  return out;
+}
+
+function logNote(r) {
+  if (r.log_lines === undefined) return '';
+  return html`<p class="small">Read ${fmtNum(r.log_lines)} log lines from ${fmtNum(r.files)} file${r.files === 1 ? '' : 's'}.
+    Lines of the same flow are combined${r.requests ? `. The files were sent in ${fmtNum(r.requests)} parts, and a flow seen in several parts is counted in each but stored once` : ''}.</p>
+    ${r.skipped_lines ? html`<p class="small"><b>${fmtNum(r.skipped_lines)} lines are not NSX firewall packet logs</b> and were skipped, for example:</p>
+      <div class="errors">${r.skipped_examples.map((x) => `${x}\n`)}</div>` : ''}`;
+}
+
 function showResult(box, r) {
   const errs = r.errors || [];
   setHTML(box, html`<div class="tiles" style="margin:0 0 10px">
@@ -250,6 +345,7 @@ function showResult(box, r) {
       <div class="tile"><div class="label">Imported</div><div class="value" style="color:var(--good)">${fmtNum(r.imported)}</div></div>
       <div class="tile ${r.failed ? 'warn' : ''}"><div class="label">Failed</div><div class="value">${fmtNum(r.failed)}</div></div></div>
     <div class="small muted">Batch #${r.batch_id ?? '–'} · source <b>${r.source}</b> — <a href="#/map">view on flow map →</a></div>
+    ${logNote(r)}
     ${errs.length ? html`<h3 style="margin-top:12px">Errors</h3><div class="errors">${errs.slice(0, 200).map((x) => (typeof x === 'string' ? x : JSON.stringify(x)) + '\n')}</div>` : ''}`);
 }
 

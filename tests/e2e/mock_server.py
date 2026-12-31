@@ -554,10 +554,16 @@ def create_app() -> FastAPI:
         ctype = request.headers.get("content-type", "")
         if "multipart" in ctype:
             form = await request.form()
-            up = form.get("file")
-            if up is None:
+            ups = form.getlist("file")
+            if not ups:
                 raise HTTPException(400, "missing file field")
-            raw, fname = await up.read(), up.filename or ""
+            if (ups[0].filename or "").endswith(".jsonl.gz"):  # raw NSX logs: counts only
+                batch = {"id": st.next_id("b", st.imports), "source": source, "format": "nsx", "received": 1, "imported": 1,
+                         "failed": 0, "errors": [], "created_at": datetime.now(timezone.utc).isoformat()}
+                st.imports.append(batch)
+                return {"batch_id": batch["id"], **{k: batch[k] for k in ("source", "received", "imported", "failed", "errors")},
+                        "files": len(ups), "log_lines": 10 * len(ups), "skipped_lines": 1, "skipped_examples": ["not a <firewall> line"]}
+            raw, fname = await ups[0].read(), ups[0].filename or ""
         else:
             raw, fname = await request.body(), ""
         text = raw.decode("utf-8", "replace")

@@ -53,7 +53,8 @@ The UI front page ("Summary"): how well today's production network and a planned
 ### Import / export
 - `POST /api/v1/flows/import` body `ImportRequest` `{source, source_kind?, flows: [FlowRecord]}` -> `ImportResult` `{batch_id, source, received, imported, failed, errors[]}`
   Invalid records are skipped and reported; valid ones are imported (no all-or-nothing).
-- `POST /api/v1/flows/import/file?source=<name>&source_kind=<kind>&format=csv|ndjson|json` multipart field `file` **or** raw request body. `format` defaults from file extension, then content sniffing. -> `ImportResult`
+- `POST /api/v1/flows/import/file?source=<name>&source_kind=<kind>&format=csv|ndjson|json|nsx` multipart field `file` (repeat it for more files, at most 5000) **or** raw request body. Files may be gzip. `format` defaults from file extension, then content sniffing; all files of a request must have the same format. -> `ImportResult`
+  - `format=nsx`: raw NSX firewall log lines exported from Aria Operations for Logs as JSON Lines ([details](INTEGRATIONS.md#nsx-firewall-logs-from-aria-operations-for-logs)), recognised without `format` too. Lines of the same flow are combined, so `received` and `imported` count flows. The result also has `files`, `log_lines`, `skipped_lines` (not NSX firewall packet logs) and `skipped_examples` (first 3). A damaged gzip file counts as one failed record, and what could be read of it is imported.
 - `GET /api/v1/imports` -> recent ImportBatch list `[{id, source, format, received, imported, failed, errors, created_at}]`
 - `GET /api/v1/flows/export?format=csv|ndjson|json&source=<name>` -> canonical records, one per flow, with what the source that saw it last (or `source`) logged about it. Round-trips through import.
 - `DELETE /api/v1/flows?confirm=true[&source=<name>]` -> `{"deleted": n}`. With `source` only the flows that no other source saw are deleted.

@@ -1,6 +1,7 @@
-# Integrations: Akvorado and Aerleon
+# Integrations: Akvorado, Aerleon and Aria Operations for Logs
 
-Two open-source projects plug into Lohkaus at its existing seams:
+Two open-source projects plug into Lohkaus at its existing seams (for VMware NSX, see
+[NSX firewall logs](#nsx-firewall-logs-from-aria-operations-for-logs)):
 
 | Project | Role | Seam | License / coupling |
 |---|---|---|---|
@@ -85,6 +86,23 @@ outlet:
       transform: .networks[]
       # headers: {X-API-Key: nfv_...}   # when reads need authentication (oidc mode)
 ```
+
+## NSX firewall logs from Aria Operations for Logs
+
+Raw events exported from the Aria Operations for Logs (Log Insight) API can be imported without converting them first:
+JSON Lines, one event per line with the log line in `text` and epoch milliseconds in `timestamp`, plain or gzip. An export
+is often one file per minute or second, in one folder per day.
+
+* **UI:** *Import*, then **Choose a folder…** or drop the folder. Subfolders are included, and thousands of files are sent
+  in parts of up to 1000 files or 32 MB. If it stops half way, import the same folder again: flows are stored once.
+* **API:** repeat the `file` field, or join the gzip files, which gives one valid gzip file:
+  `cat 2026-12-20/*.jsonl.gz | curl --data-binary @- "https://lohkaus.example.com/api/v1/flows/import/file?source=nsx-dfw&source_kind=nsx"`
+* **On the server:** `cat 2026-12-20/*.jsonl.gz | lohkaus import - --source nsx-dfw --kind nsx`
+
+Read are the packet logs of the distributed and the gateway firewall (NSX-V 6.x, NSX-T 3.x, NSX 4.x): `match` and
+`reason-match` with `PASS` (allow) or `DROP` / `REJECT` (deny), and `TERM`. `rule` is the NSX rule id and `device` the
+`hostname` field of the event. Other lines are skipped, counted and shown with examples. Session ends (`TERM`) add nothing
+to a flow whose start is in the export, so leave them out of the export to make it smaller.
 
 ## Aerleon policy export
 

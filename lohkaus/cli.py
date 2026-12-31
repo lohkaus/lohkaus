@@ -1,7 +1,7 @@
 """``lohkaus`` command line.
 
     lohkaus serve [--host 127.0.0.1] [--port 8000] [--db URL] [--reload]
-    lohkaus import FILE [--source NAME] [--kind KIND] [--format csv|ndjson|json] [--db URL]
+    lohkaus import FILE [--source NAME] [--kind KIND] [--format csv|ndjson|json|nsx] [--db URL]
     lohkaus import-servers FILE [--format csv|ndjson|json] [--db URL]
     lohkaus sample [--count 5000] [--seed 42] [--db URL]
     lohkaus import-akvorado [--clickhouse-url URL] [--source akvorado] [--since 24h|ISO] [--until ISO] [--db URL]
@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import sys
@@ -29,7 +30,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
 def _cmd_import(args: argparse.Namespace) -> int:
     from . import db
-    from .services.formats import detect_format, parse_records
+    from .services.flowfiles import FlowFiles
     from .services.ingest import ingest_records
 
     db.init_engine(args.db)
@@ -40,12 +41,12 @@ def _cmd_import(args: argparse.Namespace) -> int:
         with open(args.file, "rb") as fh:
             data = fh.read()
         filename = args.file
-    fmt = args.format or detect_format(filename, data)
     t0 = time.perf_counter()
+    upload = FlowFiles([(filename, io.BytesIO(data))], args.format)
     with db.SessionLocal() as session:
-        result = ingest_records(session, parse_records(data, fmt), source=args.source,
-                                source_kind=args.kind, fmt=fmt)
-    out = result.model_dump()
+        result = upload.report(ingest_records(session, upload.records, source=args.source,
+                                              source_kind=args.kind, fmt=upload.format))
+    out = result.model_dump(exclude_none=True)
     out["seconds"] = round(time.perf_counter() - t0, 2)
     print(json.dumps(out, indent=2))
     return 0 if result.imported or not result.received else 1
@@ -140,10 +141,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=_cmd_serve)
 
     i = sub.add_parser("import", help="import a flow file straight into the database")
-    i.add_argument("file", help="CSV / NDJSON / JSON file with canonical records, or - for stdin")
+    i.add_argument("file", help="CSV / NDJSON / JSON file with canonical records or raw NSX logs (.jsonl from "
+                                  "Aria), plain or gzip, or - for stdin")
     i.add_argument("--source", default="default", help="source name (firewall / collector)")
     i.add_argument("--kind", default="generic", help="source kind, e.g. paloalto, fortigate, netflow")
-    i.add_argument("--format", choices=["csv", "ndjson", "json"], help="default: from extension / content")
+    i.add_argument("--format", choices=["csv", "ndjson", "json", "nsx"], help="default: from extension / content")
     i.add_argument("--db", help="SQLAlchemy URL")
     i.set_defaults(func=_cmd_import)
 
