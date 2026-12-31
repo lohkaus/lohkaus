@@ -242,10 +242,10 @@ class Store:
         return node
 
     def infra(self) -> dict[str, str]:
-        from lohkaus.analysis.core_services import infra_ips
+        from lohkaus.analysis.core_services import detect, infra_ips
 
         eps = {e["ip"]: {**e, "core_service": (e.get("tags") or {}).get("core_service")} for e in self.endpoints}
-        return infra_ips(eps, self.graph(level="endpoint", action="allow", include_external=False))
+        return infra_ips(eps, detect(self.graph(level="endpoint", action="allow", include_external=False)))
 
     def graph(self, level="application", action="all", min_flows=0, source="", include_external=True, crossing="", flows=None):
         nodes: dict[str, dict] = {}
@@ -1266,7 +1266,7 @@ def _add_core_routes(app: FastAPI, st: Store, V: str) -> None:
     @app.get(V + "/core-services")
     def core_list(min_clients: int = 3, min_share: float = 0.1):
         g = st.graph(level="endpoint", action="allow", include_external=False)
-        return {"level": "endpoint", "items": core.detect(g, min_clients=min_clients, min_share=min_share),
+        return {"level": "endpoint", "items": core.detect(g, core.Thresholds(min_clients=min_clients, min_share=min_share)),
                 "roles": [{"role": r, "label": d["label"], "in": [f"{p}/{x}" for p, x in core.role_ports(r)[0]],
                            "out": [f"{p}/{x}" for p, x in d["out"]]} for r, d in core.ROLES.items()]}
 

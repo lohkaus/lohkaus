@@ -24,7 +24,7 @@ def stats(db: Session = DB) -> dict:
     def count(model) -> int:
         return db.scalar(select(func.count()).select_from(model)) or 0
 
-    crossing = crossing_summary(db, type="any", action="all", limit=100000)
+    crossing = crossing_summary(db, type="any", action="all", limit=100000, details=False)
     unmapped = db.scalar(
         select(func.count()).select_from(Endpoint).where(Endpoint.application_id.is_(None), Endpoint.external == False)  # noqa: E712 (T-SQL has no IS 0)
     ) or 0

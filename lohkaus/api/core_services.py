@@ -14,8 +14,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from ..analysis import core_services as core
-from ..models import Endpoint
-from ..services.graph import build_graph
+from ..models import Endpoint, SqlPort
+from ..services.graph import build_graph, detect_core_services, load_endpoint_index
 from .common import DB
 
 router = APIRouter(prefix="/api/v1/core-services", tags=["core-services"])
@@ -30,10 +30,13 @@ def list_core_services(
     db=DB,
 ) -> dict[str, Any]:
     """Detected and confirmed core services, best first, plus the role catalogue."""
-    graph = build_graph(db, level=level, action="allow", source=source, include_external=False, facets=False,
-                        detection=level == "endpoint")
-    items = core.detect(graph, min_clients=min_clients, min_share=min_share)
-    ports = {r: [[f"{p}/{port}" for p, port in side] for side in core.role_ports(r, graph.get("sql_ports") or [])] for r in core.ROLES}
+    limits = core.Thresholds(min_clients=min_clients, min_share=min_share)
+    sql_ports = sorted(db.scalars(select(SqlPort.port)))
+    if level == "endpoint":
+        items = detect_core_services(db, load_endpoint_index(db)[0], limits, source)
+    else:
+        items = core.detect(build_graph(db, level=level, action="allow", source=source, include_external=False, facets=False), limits)
+    ports = {r: [[f"{p}/{port}" for p, port in side] for side in core.role_ports(r, sql_ports)] for r in core.ROLES}
     return {
         "level": level,
         "items": items,

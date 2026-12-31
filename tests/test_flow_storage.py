@@ -116,6 +116,23 @@ def _version_0_9_24(engine) -> dict[str, Table]:
     return {"flows": flows, "fqdn": fqdn, "dns": dns}
 
 
+def _flow_indexes(engine) -> set:
+    return {i["name"] for i in inspect(engine).get_indexes("flows")} - {"uq_flow_key"}
+
+
+def test_upgrade_replaces_flow_indexes(client):
+    """0.9.28 and older had an index by address pair and one by source, which the unique key covers."""
+    engine = dbmod.get_engine()
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DROP INDEX ix_flow_service" + (" ON flows" if engine.dialect.name == "mssql" else ""))
+        conn.exec_driver_sql("CREATE INDEX ix_flow_pair ON flows (src_ip, dst_ip)")
+        conn.exec_driver_sql("CREATE INDEX ix_flows_src_ip ON flows (src_ip)")
+    for _ in range(2):
+        engine.dispose()  # as at an app start: an open SQLite connection may list the old indexes
+        dbmod.migrate(engine)
+        assert _flow_indexes(engine) == {"ix_flow_service", "ix_flows_dst_ip"}
+
+
 def test_upgrade_merges_flows_and_drops_counters(client, session):
     ingest_records(session, [{**REC, "dst_port": 1}], source="a")
     ingest_records(session, [{**REC, "dst_port": 1}], source="b")
@@ -142,7 +159,7 @@ def test_upgrade_merges_flows_and_drops_counters(client, session):
     dbmod.migrate(engine)
     test_no_counters_in_the_database(None)
     assert "flows_old" not in inspect(engine).get_table_names()
-    assert {i["name"] for i in inspect(engine).get_indexes("flows")} >= {"ix_flow_pair", "ix_flows_src_ip", "ix_flows_dst_ip"}
+    assert _flow_indexes(engine) == {"ix_flow_service", "ix_flows_dst_ip"}
 
     def stored():
         with dbmod.SessionLocal() as s:
